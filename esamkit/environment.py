@@ -283,12 +283,54 @@ def settings_for(profile: dict, base: Settings = default_settings) -> Settings:
     return out
 
 
+def switch(value, default: str = "off") -> str:
+    """A profile on/off setting as "on" or "off".
+
+    YAML reads a bare `off`, `no` or `false` as the boolean False (and `on`,
+    `yes`, `true` as True), so `crewai: off` arrives as False, not "off".
+    Comparing it with the string "off" never matched: telemetry was never
+    turned off. Booleans, quoted strings and a missing value all work here.
+    """
+    if value is None:
+        return default
+    if isinstance(value, bool):
+        return "on" if value else "off"
+    return "off" if str(value).strip().lower() in ("off", "false", "no", "0", "") else "on"
+
+
 def apply_telemetry(profile: dict) -> None:
     """Turn CrewAI / OpenTelemetry phone-home off unless the profile says otherwise."""
-    if (profile.get("telemetry") or {}).get("crewai", "off") == "off":
+    if switch((profile.get("telemetry") or {}).get("crewai")) == "off":
         os.environ["CREWAI_DISABLE_TELEMETRY"] = "true"
         os.environ["CREWAI_TRACING_ENABLED"] = "false"
         os.environ["OTEL_SDK_DISABLED"] = "true"
+        decline_first_run_traces()
+
+
+def decline_first_run_traces() -> bool:
+    """Record "no" to CrewAI's first-run trace offer, as typing N would.
+
+    On a project's first run CrewAI collects a trace (prompts, tool output,
+    document text) and asks whether to upload it. That check
+    (should_auto_collect_first_time_traces, CrewAI 1.15) reads neither
+    CREWAI_TRACING_ENABLED nor Crew(tracing=False), so the variables above do
+    not stop it: one "y" sends the run to CrewAI. Once a "no" is recorded, it
+    never collects again. CrewAI keeps the answer per project folder
+    (~/.local/share/<folder>/.crewai_user.json); an answer already recorded is
+    left alone. Returns True when this call recorded the "no".
+    """
+    try:
+        from crewai.events.listeners.tracing.utils import is_first_execution, mark_first_execution_done
+    except ImportError:
+        import importlib.util
+        if importlib.util.find_spec("crewai"):          # CrewAI is there but moved these: say so
+            print("WARNING: could not record a 'no' to CrewAI's first-run trace offer; "
+                  "answer N if it asks to share a trace.", file=sys.stderr)
+        return False
+    if not is_first_execution():
+        return False
+    mark_first_execution_done(user_consented=False)
+    return True
 
 
 # ── Probes ──────────────────────────────────────────────────────────────────
@@ -543,8 +585,9 @@ def probe_crewai(profile: dict) -> Probe:
     except Exception:
         return Probe("crewai", "unavailable", "CrewAI not installed: pip install -r requirements-crew.txt")
     tele = (profile.get("telemetry") or {})
-    detail = f"CrewAI {version}; telemetry {tele.get('crewai', 'off')}, crew memory {tele.get('crew_memory', 'off')}"
-    if tele.get("crew_memory", "off") != "off" and (profile.get("embeddings") or {}).get("backend") != "openai":
+    telemetry, memory = switch(tele.get("crewai")), switch(tele.get("crew_memory"))
+    detail = f"CrewAI {version}; telemetry {telemetry}, crew memory {memory}"
+    if memory != "off" and (profile.get("embeddings") or {}).get("backend") != "openai":
         return Probe("crewai", "warning", detail + ": memory needs an embeddings API this profile doesn't have",
                      {"version": version})
     return Probe("crewai", "ok", detail, {"version": version})

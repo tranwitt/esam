@@ -1,5 +1,8 @@
 """Environment profiles, probes that need no network, capabilities, and the usage ledger."""
 
+import json
+import os
+
 import pytest
 
 from esamkit import environment as env
@@ -80,3 +83,65 @@ def test_usage_ledger_database_sink(pg_dsn, tmp_path):
     s = summary(pg_dsn, path=tmp_path / "unused.jsonl")
     assert s["models"]["pytest-model"]["completion_tokens"] >= 7
     assert not (tmp_path / "unused.jsonl").exists()
+
+
+# ── CrewAI's first-run trace offer ──────────────────────────────────────────
+
+@pytest.fixture
+def crewai_store(tmp_path, monkeypatch):
+    """CrewAI's per-project answer file, in a temporary folder."""
+    pytest.importorskip("crewai")
+    monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path))
+    monkeypatch.setenv("CREWAI_STORAGE_DIR", "esam-test")
+    monkeypatch.delenv("CREWAI_TESTING", raising=False)          # CrewAI skips first-run collection in its own tests
+    for var in ("CREWAI_DISABLE_TELEMETRY", "CREWAI_TRACING_ENABLED", "OTEL_SDK_DISABLED"):
+        monkeypatch.setenv(var, "")                              # so apply_telemetry's settings are undone afterwards
+    from crewai_core.user_data import _user_data_file
+    return _user_data_file()
+
+
+def test_telemetry_off_declines_the_first_run_trace_offer(crewai_store):
+    from crewai.events.listeners.tracing.utils import should_auto_collect_first_time_traces
+    os.environ["CREWAI_TRACING_ENABLED"] = "false"
+    assert should_auto_collect_first_time_traces()               # the variables alone do not stop it
+    env.apply_telemetry(env.load_profile("local"))
+    assert not should_auto_collect_first_time_traces()
+    assert json.loads(crewai_store.read_text())["trace_consent"] is False
+
+
+def test_an_answer_already_given_is_left_alone(crewai_store):
+    from crewai.events.listeners.tracing.utils import mark_first_execution_done, should_enable_tracing
+    mark_first_execution_done(user_consented=True)
+    assert env.decline_first_run_traces() is False
+    assert json.loads(crewai_store.read_text())["trace_consent"] is True
+    env.apply_telemetry(env.load_profile("local"))
+    assert not should_enable_tracing()                           # the profile's "off" still wins at run time
+
+
+def test_telemetry_on_records_nothing(crewai_store):
+    env.apply_telemetry({"telemetry": {"crewai": "on"}})
+    assert not crewai_store.exists() or "trace_consent" not in json.loads(crewai_store.read_text())
+
+
+
+@pytest.mark.parametrize("name", ["local", "pilot-il5", "full-janusgraph"])
+def test_every_shipped_profile_really_turns_telemetry_off(name, monkeypatch):
+    """`crewai: off` is the boolean False to YAML; it must still mean off."""
+    for var in ("CREWAI_DISABLE_TELEMETRY", "CREWAI_TRACING_ENABLED", "OTEL_SDK_DISABLED"):
+        monkeypatch.setenv(var, "")
+    monkeypatch.setattr(env, "decline_first_run_traces", lambda: False)   # its own tests are above
+    env.apply_telemetry(env.load_profile(name))
+    assert (os.environ["CREWAI_DISABLE_TELEMETRY"], os.environ["CREWAI_TRACING_ENABLED"],
+            os.environ["OTEL_SDK_DISABLED"]) == ("true", "false", "true")
+
+
+def test_switch_reads_yaml_booleans_and_strings_alike():
+    assert [env.switch(v) for v in (False, "off", "Off", "no", None, 0)] == ["off"] * 6
+    assert [env.switch(v) for v in (True, "on", "yes", 1)] == ["on"] * 4
+
+
+def test_the_crewai_probe_reports_off_and_raises_no_memory_warning():
+    probe = env.probe_crewai(env.load_profile("local"))
+    if probe.status == "unavailable":
+        pytest.skip("CrewAI not installed")
+    assert probe.status == "ok" and "telemetry off, crew memory off" in probe.detail
