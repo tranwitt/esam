@@ -17,7 +17,7 @@ from crewai.tools import BaseTool
 from pydantic import BaseModel, Field, PrivateAttr
 
 from esamkit.ontology import part_sets
-from esamkit.traceability import level_of_id
+from esamkit.traceability import derived_from, level_of_id, sources_of
 from esamkit.usage import UsageLedger
 
 
@@ -232,19 +232,27 @@ class CheckCoverageTool(WorkbenchTool):
 
 
 class RequirementInput(BaseModel):
-    requirement_id: str = Field(..., description="Requirement id: SYS-SRS-BRK-040 (system), SW-SRS-BRK-011 (software); an unmarked SRS-BRK-011 is read as system")
+    requirement_id: str = Field(..., description="Requirement id: SYS-SRS-BRK-040 (system), SW-SRS-BRK-011 (software); an unmarked SRS-BRK-011 is read as system. Or a document id (SSDD-SUSP-001) to list the requirements derived from it")
 
 
 class VerifiedByTool(WorkbenchTool):
     name: str = "verified_by"
     description: str = ("The requirement's text, its level (system or software), the test cases that verify it "
-                        "(none = untested), and its trace: the system requirements it derives from, or the "
-                        "software requirements that derive from it.")
+                        "(none = untested), and its trace: the system requirements it derives from, the "
+                        "software requirements that derive from it, and the documents it was derived from "
+                        "(e.g. a system or vehicle SSDD section). Given a DOCUMENT id instead (SSDD-LTV-001), "
+                        "the requirements derived from that document and the subsystem each is allocated to.")
     args_schema: type[BaseModel] = RequirementInput
 
     def _call(self, requirement_id: str, **_) -> str:
         g = self._wb.graph
         req = next((v for v in g.snapshot()["vertices"] if v["eid"] == requirement_id and v["label"] == "Requirement"), None)
+        doc = next((v for v in g.snapshot()["vertices"] if v["eid"] == requirement_id and v["label"] == "DesignArtifact"), None)
+        if doc:            # asked about a document: the requirements derived from it, and where each was allocated
+            found = derived_from(g.snapshot(), requirement_id)
+            return _dump({"document": requirement_id, "name": doc["props"].get("name"), "type": doc["props"].get("artifact_type"),
+                          "requirements_derived_from_it": found,
+                          "note": None if found else "no requirement names this document on its Traces to: line"})
         if not req:
             return f"{requirement_id} is not a requirement in the graph."
         edges = [e for e in g.snapshot()["edges"] if e["type"] == "TRACES_TO"]
@@ -254,7 +262,9 @@ class VerifiedByTool(WorkbenchTool):
                       "document": req["props"].get("source_artifact"), "verified_by": g.verified_by(requirement_id),
                       # software -> system: the higher-level requirements it is derived from, and what derives from it
                       "traces_to": sorted(e["to_eid"] for e in edges if e["from_eid"] == requirement_id),
-                      "traced_by": sorted(e["from_eid"] for e in edges if e["to_eid"] == requirement_id)})
+                      "traced_by": sorted(e["from_eid"] for e in edges if e["to_eid"] == requirement_id),
+                      # the documents on its Traces to: line, with the sections cited and what each is attached to
+                      "derived_from_documents": sources_of(g.snapshot(), requirement_id)})
 
 
 def health_summary(rep: dict) -> dict:

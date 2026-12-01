@@ -89,6 +89,7 @@ def health_report(graph: GraphStore, onto: Ontology, baseline_data: dict, docume
     # 4. Traceability
     reqs = {e for e, v in V.items() if v["label"] == "Requirement"}
     req_id = re.compile(onto.classes["Requirement"]["id_pattern"])
+    doc_id = re.compile(onto.classes["DesignArtifact"]["id_pattern"])
     f4 = [_f(r["eid"], f"{r.get('level') or level_of_id(r['eid']) or 'system'} requirement: no test case verifies it "
                        f"({r['subsystem']}, {r['document']})", sc(r["subsystem"]))
           for r in graph.untested_requirements()]
@@ -103,6 +104,11 @@ def health_report(graph: GraphStore, onto: Ontology, baseline_data: dict, docume
                 for parent in _ID.findall(ref):
                     if req_id.match(parent) and parent not in reqs:
                         f4.append(_f(e, f"traces to {parent}, which no SRS defines", sc(v["props"].get("subsystem"))))
+                    elif doc_id.match(parent) and parent != v["props"].get("source_artifact") \
+                            and V.get(parent, {}).get("label") != "DesignArtifact":
+                        f4.append(_f(e, f"traces to {ref}, but {parent} is not a document in the baseline: the requirement "
+                                        "has no link to its source in the graph until it is ingested",
+                                     sc(v["props"].get("subsystem"))))
 
     # 5. Integrity (blocks)
     f5 = [_f(x.where, f"baseline vs ontology: {x.message}") for x in

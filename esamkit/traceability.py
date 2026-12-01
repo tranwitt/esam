@@ -8,6 +8,7 @@ module reads them out, deterministically (no AI), and turns them into:
     Requirement ──SPECIFIED_IN──► DesignArtifact (its SRS)
     Requirement ──ALLOCATED_TO──► Subsystem      (the SRS's subsystem)
     Requirement ──TRACES_TO─────► Requirement    (its parent, from `Traces to:`)
+    Requirement ──SOURCED_FROM──► DesignArtifact (a document on its `Traces to:` line, with the sections cited)
     TestCase    ──SPECIFIED_IN──► DesignArtifact (its STD)
     TestCase    ──VERIFIES──────► Requirement
 
@@ -31,6 +32,16 @@ assumed), and reported.
 A software requirement whose `Traces to:` names a system requirement gets a
 TRACES_TO link to it, which answers "which system requirements has no
 software requirement picked up?".
+
+A requirement whose `Traces to:` names a DOCUMENT ("SSDD-LTV-001 §4",
+"ICD-BRK-001 §2.1") gets a SOURCED_FROM link to that document, carrying
+the sections it cites. That is how a requirement written for one subsystem
+points back to the system-level or vehicle-level design description (or the
+ICD) it was derived from, and how "what was derived from this SSDD?" is
+answered from the graph (`derived_from`). The link is made only to a
+document the baseline lists; a document cited but not ingested yet is
+reported (`sources_not_in_graph`) and linked at the next graph reload after
+it is.
 
 Every extracted vertex records `source_artifact` (the document it came
 from), so reloading a document first removes what its previous revision
@@ -65,6 +76,10 @@ _SECTION = re.compile(r"^#{2,6}\s+(?P<title>.+)$")
 _TC_HEAD = re.compile(r"^#{2,6}\s+(?P<id>TC-[A-Z0-9]+-\d{3})\s*[—–-]\s*(?P<title>.+)$")
 _FIELD = re.compile(r"^(?P<key>Verifies|Method|Steps|Pass criteria):\s*(?P<value>.*)$", re.I)
 _ID = re.compile(rf"\b{ID_FORM}\b")
+# A requirement's id: 010-099 after SRS-<code>-; 001-009 are documents (the ontology's Requirement.id_pattern).
+_REQUIREMENT = re.compile(r"^((SYS|SW)-)?SRS-[A-Z0-9]+-0[1-9]\d$")
+# One entry of a Traces to: line that points at a document, with or without a section: "SSDD-LTV-001 §4", "ICD-BRK-001".
+_DOC_REF = re.compile(rf"(?P<doc>{ID_FORM})(?:\s*§\s*(?P<sec>\d+(?:\.\d+)*))?")
 # The attribute line under a requirement (SE manual §9.4):
 #   Safety: SwCI 2 | Timing: 20 ms max | Verification: T | Traces to: SSF-ENG-01 | Basis: MIL-STD-882E 4.4.2
 _ATTR = re.compile(r"^(?P<key>Safety|Timing|Verification|Traces to|Basis|Level):\s*(?P<value>.*)$", re.I)
@@ -199,6 +214,14 @@ def read_requirements(text: str, artifact_id: str, subsystem: str, rules: dict |
             # A parent that is written as a requirement id; kept only if that requirement exists (load_traceability).
             out.edges += [Edge(cur["id"], parent, "TRACES_TO") for parent in dict.fromkeys(
                 p for ref in cur["attrs"].get("traces_to", []) for p in _ID.findall(ref)) if parent != cur["id"]]
+            # A parent that is written as a document, with the sections cited; kept only if that document is in the baseline.
+            cited: dict[str, list[str]] = {}
+            for ref in cur["attrs"].get("traces_to", []):
+                if (m := _DOC_REF.fullmatch(ref.strip())) and m["doc"] != artifact_id and not _REQUIREMENT.match(m["doc"]):
+                    cited.setdefault(m["doc"], [])
+                    if m["sec"] and m["sec"] not in cited[m["doc"]]:
+                        cited[m["doc"]].append(m["sec"])
+            out.edges += [Edge(cur["id"], doc, "SOURCED_FROM", {"sections": secs}) for doc, secs in cited.items()]
 
     for line in text.splitlines():
         if m := _SECTION.match(line):
@@ -272,6 +295,13 @@ def extract(baseline: Baseline, documents_dir: Path, only: set[str] | None = Non
     return out
 
 
+def kept_links(edges: list[Edge], known: set[str], requirement_ids: set[str], document_ids: set[str]) -> list[Edge]:
+    """The links read out of the documents that go into the graph: both ends
+    exist, a TRACES_TO ends at a requirement and a SOURCED_FROM at a document."""
+    return [e for e in edges if e.to_eid in known and (e.type != "TRACES_TO" or e.to_eid in requirement_ids)
+            and (e.type != "SOURCED_FROM" or e.to_eid in document_ids)]
+
+
 def load_traceability(graph: GraphStore, baseline: Baseline, documents_dir: Path,
                       only: set[str] | None = None) -> dict:
     """Replace what the given documents contribute to the graph. Edges to a
@@ -285,8 +315,13 @@ def load_traceability(graph: GraphStore, baseline: Baseline, documents_dir: Path
     known = ({v.eid for v in baseline.vertices} | {v.eid for v in ex.vertices}
              | graph.existing_ids("Requirement") | graph.existing_ids("DesignArtifact"))
     requirement_ids = {v.eid for v in ex.vertices if v.label == "Requirement"} | graph.existing_ids("Requirement")
-    # TRACES_TO only between requirements: a parent that is a document, a safety function or a typo is not a link.
-    edges = [e for e in ex.edges if e.to_eid in known and (e.type != "TRACES_TO" or e.to_eid in requirement_ids)]
+    document_ids = {v.eid for v in baseline.vertices if v.label == "DesignArtifact"} | graph.existing_ids("DesignArtifact")
+    # TRACES_TO only between requirements, SOURCED_FROM only to a document: a parent that is a safety function or a
+    # typo is not a link, and a document that is not in the baseline has no vertex to link to.
+    edges = kept_links(ex.edges, known, requirement_ids, document_ids)
+    doc_form = _document_form()
+    not_in_graph = [{"requirement": e.from_eid, "cites": e.to_eid} for e in ex.edges
+                    if e.type == "SOURCED_FROM" and e.to_eid not in document_ids and doc_form.match(e.to_eid)]
     unresolved = [{"test_case": e.from_eid, "cites": e.to_eid} for e in ex.edges
                   if e.type == "VERIFIES" and e.to_eid not in known]
     graph.load(Baseline(metadata={}, vertices=ex.vertices, edges=edges, artifacts=[]))
@@ -294,5 +329,41 @@ def load_traceability(graph: GraphStore, baseline: Baseline, documents_dir: Path
     return {"requirements": sum(v.label == "Requirement" for v in ex.vertices),
             "system_requirements": by_level("system"), "software_requirements": by_level("software"),
             "traces": sum(e.type == "TRACES_TO" for e in edges),
+            "sourced": sum(e.type == "SOURCED_FROM" for e in edges), "sources_not_in_graph": not_in_graph,
             "test_cases": sum(v.label == "TestCase" for v in ex.vertices),
             "verifies": sum(e.type == "VERIFIES" for e in edges), "unresolved": unresolved}
+
+
+# ── Requirements and the documents they were derived from ────────────────────
+
+def _document_form() -> "re.Pattern":
+    """The form of a document id (the ontology's DesignArtifact.id_pattern)."""
+    try:
+        from .ontology import default_ontology
+        return re.compile(default_ontology().classes["DesignArtifact"]["id_pattern"])
+    except Exception:
+        return re.compile(r"^(ICD|SRS|SDD|SSDD|STD|STP|STR)-[A-Z0-9]+-00[1-9]$")
+
+
+def sources_of(snapshot: dict, requirement_id: str) -> list[dict]:
+    """The documents a requirement was derived from: [{"document", "name", "type", "attached_to", "sections"}]."""
+    V = {v["eid"]: v for v in snapshot["vertices"]}
+    owner = {e["to_eid"]: e["from_eid"] for e in snapshot["edges"] if e["type"] == "HAS_ARTIFACT"}
+    return [{"document": e["to_eid"], "name": V.get(e["to_eid"], {}).get("props", {}).get("name", ""),
+             "type": V.get(e["to_eid"], {}).get("props", {}).get("artifact_type", ""),
+             "attached_to": owner.get(e["to_eid"]), "sections": list(e.get("props", {}).get("sections") or [])}
+            for e in snapshot["edges"] if e["type"] == "SOURCED_FROM" and e["from_eid"] == requirement_id]
+
+
+def derived_from(snapshot: dict, document_id: str) -> list[dict]:
+    """The requirements derived from a document, with where each landed:
+    [{"requirement", "level", "text", "sections", "allocated_to", "specified_in"}], by requirement id."""
+    V = {v["eid"]: v for v in snapshot["vertices"]}
+    out = []
+    for e in snapshot["edges"]:
+        if e["type"] == "SOURCED_FROM" and e["to_eid"] == document_id:
+            p = V.get(e["from_eid"], {}).get("props", {})
+            out.append({"requirement": e["from_eid"], "level": p.get("level"), "text": p.get("text", ""),
+                        "sections": list(e.get("props", {}).get("sections") or []),
+                        "allocated_to": p.get("subsystem"), "specified_in": p.get("source_artifact")})
+    return sorted(out, key=lambda r: r["requirement"])

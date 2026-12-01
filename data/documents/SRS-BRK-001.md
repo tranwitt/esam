@@ -38,16 +38,18 @@
 These are what the Brake Control ECU as a whole must do, whatever mix of hardware and software
 does it. Their ids start with `SYS-` (`SYS-SRS-BRK-…`). The software requirements in
 sections 1 to 3 start with `SW-` (`SW-SRS-BRK-…`) and name the system requirement they derive from on a `Traces to:` line.
+A system requirement names, the same way, the section of the system design description (SSDD) or interface
+document it was derived from.
 
 - **SYS-SRS-BRK-040** The Brake Control ECU shall prevent sustained lock-up of any braked wheel
   during service braking at speeds above 8 km/h.
   Safety: SwCI 1 | Verification: T, A
 - **SYS-SRS-BRK-041** The Brake Control ECU shall revert to conventional braking when it can no
   longer modulate brake pressure.
-  Safety: SwCI 1 | Verification: T
+  Safety: SwCI 1 | Verification: T | Traces to: SSDD-SUSP-001 §2.1
 - **SYS-SRS-BRK-042** The Brake Control ECU shall report its anti-lock state and its faults to
   the vehicle over the J1939 backbone.
-  Verification: T
+  Verification: T | Traces to: SSDD-SUSP-001 §4, ICD-BRK-001 §3.1
 - **SYS-SRS-BRK-043** The Brake Control ECU shall complete its power-up self-test within 500 ms
   of ignition on.
   Timing: 500 ms max | Verification: T

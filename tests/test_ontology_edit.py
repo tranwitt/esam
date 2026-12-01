@@ -14,6 +14,9 @@ from esamkit.baseline import load_baseline
 from esamkit.config import settings
 from esamkit.ontology import Ontology, check_baseline, load_ontology
 
+# The shipped ontology's version, "0.<N>": each change made here takes it one step on from there.
+N = int(load_ontology().data["metadata"]["version"].split(".")[1])
+
 
 @pytest.fixture
 def s(tmp_path):
@@ -46,7 +49,7 @@ def test_the_sample_ontology_has_its_sections_where_they_belong():
 def test_values_and_value_sets(s):
     before = s.ontology_yaml.read_text()
     res = edit(s).add_value("os_class", "hypervisor", "Separation  kernel hosting several partitions")
-    assert res["version"] == "0.14" and res["written"] and res["baseline_errors"] == []
+    assert res["version"] == f"0.{N + 1}" and res["written"] and res["baseline_errors"] == []
     assert diff(before, s.ontology_yaml.read_text()) == ([], ['    hypervisor: "Separation kernel hosting several partitions"'])
     assert list(onto(s).value_sets["os_class"])[-1] == "hypervisor"
     # the baseline editor takes the new value straight away
@@ -186,7 +189,7 @@ def test_document_types_rules_and_what_they_bring(s):
     assert "may no longer start with SSS-" in res["notes"][0]
     # back to where it started, but for the version and the order of the rules
     assert diff(before, s.ontology_yaml.read_text()) == ([], [])
-    assert onto(s).data["metadata"]["version"] == "0.18"
+    assert onto(s).data["metadata"]["version"] == f"0.{N + 5}"
 
 
 def test_word_lists(s):
@@ -234,7 +237,7 @@ def test_dry_run_and_what_stays(s):
 def test_show(s):
     o = onto(s)
     everything = "\n".join(oe.show(o))
-    assert everything.startswith("ESAM ontology v0.13") and "── Required-document rules ──" in everything
+    assert everything.startswith(f"ESAM ontology v0.{N}") and "── Required-document rules ──" in everything
     assert oe.show(o, "rules")[1] == "2. when software, safety_critical: require std  — Safety-critical software must have a documented test description."
     assert oe.show(o, "os_class")[0] == "os_class:" and any(ln.split()[0] == "rtos" for ln in oe.show(o, "os_class"))
     sub = oe.show(o, "Subsystem")
@@ -267,7 +270,7 @@ def test_command_line(s, capsys):
     out = capsys.readouterr().out
     assert "Would change: value 'hypervisor' added to os_class" in out and "Nothing was written" in out
     assert run("add", "value", "os_class", "hypervisor", "Separation kernel") == 0
-    assert "(now version 0.14)" in capsys.readouterr().out
+    assert f"(now version 0.{N + 1})" in capsys.readouterr().out
     assert run("add", "attribute", "Subsystem", "supplier", "--description", "Who builds it") == 0
     assert '      supplier: { type: text, description: "Who builds it" }' in capsys.readouterr().out
     assert run("add", "attribute", "Subsystem", "tier", "--type", "enum") == 1

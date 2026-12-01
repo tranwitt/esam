@@ -418,7 +418,34 @@ a *System requirements* section (`SYS-SRS-BRK-040` … `043`, `SYS-SRS-DCL-040`,
 are `SW-SRS-BRK-010` … `032` and `SW-SRS-DCL-010` … `031`, and trace to them. `SYS-SRS-BRK-043` is deliberately traced to by nothing, so the flow-down gap shows.
 
 Each requirement in the graph carries `level` (and `level_source: id`). `Traces to:` from a software requirement
-to a system requirement becomes a `TRACES_TO` link. The review of an SRS lists the two levels apart with counts,
+to a system requirement becomes a `TRACES_TO` link.
+
+**From a requirement back to the document it came from.** A document named on a `Traces to:` line, with or
+without a section (`SSDD-LTV-001 §4`, `ICD-BRK-001 §3.1`, `SSDD-PWR-001`), becomes a `SOURCED_FROM` link from the
+requirement to that document, carrying the sections cited. This is how a requirement written for one subsystem
+points back to the system-level or vehicle-level SSDD it was derived from:
+
+```
+- **SYS-SRS-BRK-042** The Brake Control ECU shall report its anti-lock state and its faults to
+  the vehicle over the J1939 backbone.
+  Verification: T | Traces to: SSDD-SUSP-001 §4, ICD-BRK-001 §3.1
+```
+
+gives `SYS-SRS-BRK-042 —SOURCED_FROM→ SSDD-SUSP-001` (§4) and `→ ICD-BRK-001` (§3.1), beside its
+`ALLOCATED_TO → SUB-BRK-ECU`. So the graph answers both ways: `verified_by SYS-SRS-BRK-042` lists
+`derived_from_documents` (each with what it is attached to: a subsystem, a system or the vehicle), and
+`verified_by SSDD-SUSP-001` lists the requirements derived from that document and the subsystem each is
+allocated to. The Cockpit shows "Derived from" on a requirement and "Requirements derived from it" on a
+document. In Pipeline B, list the SSDD under `sources:` in the brief; the draft's `Traces to:` entries then
+become these links when the SRS is ingested.
+
+- The link is made only to a document the baseline lists. One that is cited but not ingested yet is named by the
+  review of the SRS, by the health report (check 4) and by `graph reload` ("not linked: …"), and is linked by
+  the reload that follows its ingestion (every ingest reloads the graph).
+- `TRACES_TO` stays requirement-to-requirement; a requirement id, a safety function (`SSF-…`) and the SRS itself
+  on a `Traces to:` line are not sources.
+- Each requirement is still allocated to the one subsystem its SRS belongs to. A vehicle SSDD that allocates
+  functions to several subsystems flows down through one SRS per subsystem, each citing its section. The review of an SRS lists the two levels apart with counts,
 shows each parent's text, and says which system requirements no software requirement traces to. The health
 report, `verified_by`, `graph reload` and the Cockpit's requirement coverage show the two apart as well. Test
 cases cite either kind on their `Verifies:` line.

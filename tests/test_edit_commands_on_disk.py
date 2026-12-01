@@ -114,7 +114,7 @@ def test_ontology_commands_change_the_file_on_disk(files):
         (("add", "answer", "icd", "can bus"), lambda d: d["document_types"]["icd"]["answers"][-1] == "can bus"),
         (("add", "synonym", "icd", "Interface Sheet"), lambda d: d["document_types"]["icd"]["synonyms"][-1] == "Interface Sheet"),
     ]
-    version = 13
+    version = int(yaml.safe_load(onto.read_text())["metadata"]["version"].split(".")[1])
     for argv, holds in steps:
         before = digest(onto)
         got = command(files, "crew.ontology_admin", *argv)
@@ -243,7 +243,7 @@ def test_ontology_changes_can_be_undone_and_not_from_under_the_baseline(files):
     for step in (3, 2, 1):
         assert command(files, "crew.ontology_admin", "undo").returncode == 0
         assert onto.read_text() == states[step]
-    assert yaml.safe_load(onto.read_text())["metadata"]["version"] == "0.14"                    # the version went back with it
+    assert yaml.safe_load(onto.read_text())["metadata"]["version"] == yaml.safe_load(states[1])["metadata"]["version"]   # the version went back with it
 
     # a baseline entry now uses the attribute: taking the attribute back is refused until the entry is
     assert command(files, "crew.baseline_admin", "add", "subsystem", "Winch", "--in", "SYS-PWR", "--safety-critical", "no",

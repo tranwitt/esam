@@ -98,7 +98,7 @@ Branch `feature/word-diagrams-endpoint-failover` (not merged).
   Microsoft Word itself, an embedded OLE object (Visio, chart), PICT pictures, Word-written grouped shapes.
 - **Sample Word documents in the corpus**: `data/documents/originals/SSDD-SUSP-001.doc` and `SSDD-PWR-001.doc`
   (+ their `.md`, baseline lines attached to `SYS-SUSP` / `SYS-PWR`; generator `tests/fixtures/word/make_samples.py`).
-  The baseline is now 22 vertices / 24 edges (7 documents), the graph with traceability 44 / 78, and the corpus
+  The baseline is now 22 vertices / 24 edges (7 documents), the graph with traceability 44 / 81 (78 before the three `SOURCED_FROM` links below), and the corpus
   chunks to 46 pieces (8+6+6+7+6 and 7+6 for the two SSDDs, counted with `chunk_markdown`, not ingested). Counts
   were updated in the DB-backed tests (`test_graph_store`, `test_cockpit`, `test_confidence`) WITHOUT running them.
   To bring a database in step: `python -m crew.main ingest reload --with-graph`.
@@ -131,6 +131,15 @@ Branch `feature/word-diagrams-endpoint-failover` (not merged).
   before, a SHA-256 of the file after). Undo restores the newest record only if the file still has that hash
   (else `--force`), and for the ontology only if the baseline gains no finding under the earlier ontology.
   `tests/test_edit_commands_on_disk.py` runs the real commands in subprocesses and re-reads the files.
+- **Requirement → source document link**: a document on a `Traces to:` line (`SSDD-LTV-001 §4`) becomes a
+  `SOURCED_FROM` edge Requirement → DesignArtifact with `sections` (ontology v0.14; `traceability.read_requirements`,
+  `kept_links`, `sources_of`, `derived_from`; `load_traceability` returns `sourced` and `sources_not_in_graph`).
+  `graph_admin.expected` uses the same `kept_links` rule. Shown by `verified_by` (also accepts a document id), the
+  review (`derived_from` per requirement), health check 4 (cited but not in the baseline), `graph reload` and the
+  Cockpit. Sample: `SRS-BRK-001.md` SYS-SRS-BRK-041/042 cite `SSDD-SUSP-001` and `ICD-BRK-001` (Word fixture
+  `tests/fixtures/word/SRS-BRK-001.doc` regenerated). Tests: `tests/test_requirement_sources.py`. NOT run:
+  PostgreSQL (the edge type is new but uses the generic edge table; `test_confidence` count updated to 81 unrun),
+  the Cockpit in a browser (checked with a stub-DOM script), the drafting agent.
 - **Search-store utility**: `python -m crew.main ingest status | reload [--only ID …] [--fresh] [--with-graph] |
   reset --yes` (`crew/ingest_admin.py`, `tests/test_ingest_admin.py` with an in-memory store and embedder). New
   store helpers `sources()`, `collection_model()`, `drop_collection()` in `vectorstores/pgvector_store.py`. NOT run
