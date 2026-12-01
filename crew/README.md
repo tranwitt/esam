@@ -444,6 +444,27 @@ become these links when the SRS is ingested.
   the reload that follows its ingestion (every ingest reloads the graph).
 - `TRACES_TO` stays requirement-to-requirement; a requirement id, a safety function (`SSF-…`) and the SRS itself
   on a `Traces to:` line are not sources.
+- **A source from the wrong part of the vehicle is pointed out.** A system-level or vehicle-level document
+  describes what is under it, so citing one the subsystem is *not* under (the power package's SSDD for the driver
+  display) gets a warning from the brief check, an issue in the SRS review and a finding in health check 4, each
+  naming where the document is attached and where the subsystem sits. The link is still made: the SE decides.
+  The vehicle's own SSDD never warns (everything is under the vehicle), nor does a document attached to another
+  subsystem (a receiver rightly cites the sender's ICD).
+- **Worked example: a requirement linked to the vehicle-level SSDD.** The authoring example
+  (`data/briefs/SRS-ENG-001.yaml`) names the vehicle's `SSDD-LTV-001` as a source, and its reference draft
+  (`tests/fixtures/SRS-ENG-001_reference.md`) has:
+
+  ```
+  - **SYS-SRS-ENG-041** The Engine Control Module shall keep controlling the engine, in a defined degraded mode, when it loses the J1939 backbone.
+    Verification: T | Traces to: SSDD-LTV-001 §2
+  ```
+
+  `SSDD-LTV-001 §2` is the vehicle-wide decision that a subsystem losing the backbone keeps its own function.
+  With both documents ingested the graph holds `SYS-SRS-ENG-041 —SOURCED_FROM→ SSDD-LTV-001` (§2, attached to
+  `V-001`) and `—ALLOCATED_TO→ SUB-ENG-ECM`, and the software requirement `SW-SRS-ENG-021` reaches the vehicle
+  document through it (`TRACES_TO SYS-SRS-ENG-041`). `SSDD-LTV-001` is one of lesson 06's staged documents, so
+  it is not in the sample graph until ingested:
+  `python -m crew.main review lessons/06_missing_document/staged/SSDD-LTV-001.md`, then `approve`.
 - Each requirement is still allocated to the one subsystem its SRS belongs to. A vehicle SSDD that allocates
   functions to several subsystems flows down through one SRS per subsystem, each citing its section. The review of an SRS lists the two levels apart with counts,
 shows each parent's text, and says which system requirements no software requirement traces to. The health

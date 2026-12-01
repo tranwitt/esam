@@ -34,6 +34,8 @@ No states or modes are required.
 
 - **SYS-SRS-ENG-040** The Engine Control Module shall reduce engine torque when the brake ECU requests traction control.
   Verification: T | Traces to: ICD-ENG-001 §2.1
+- **SYS-SRS-ENG-041** The Engine Control Module shall keep controlling the engine, in a defined degraded mode, when it loses the J1939 backbone.
+  Verification: T | Traces to: SSDD-LTV-001 §2
 - **SW-SRS-ENG-010** While ASR engine control active is 01 in EBC1, the software shall limit engine torque to the level requested for traction control.
   Safety: SwCI 3 | Verification: T | Traces to: SSF-ENG-02, ICD-ENG-001 §2.1, SYS-SRS-ENG-040 | Basis: MIL-STD-882E 4.4.2
 
@@ -63,7 +65,7 @@ No requirements.
 - **SW-SRS-ENG-020** While ABS active is 01 in EBC1, the software shall inhibit the engine compression brake within 20 ms.
   Safety: SwCI 2 | Timing: 20 ms max | Verification: T | Traces to: SSF-ENG-01, ICD-ENG-001 §2.1 | Basis: MIL-STD-882E 4.4.2, DI-IPSC-81433A 3.7
 - **SW-SRS-ENG-021** If no EBC1 frame is received for 300 ms, the software shall set a lost-communication trouble code in DM1.
-  Safety: SwCI 2 | Timing: 300 ms timeout | Verification: T | Traces to: SSF-ENG-03, ICD-ENG-001 §2.1 | Basis: MIL-STD-882E B.2.2.5a
+  Safety: SwCI 2 | Timing: 300 ms timeout | Verification: T | Traces to: SSF-ENG-03, ICD-ENG-001 §2.1, SYS-SRS-ENG-041 | Basis: MIL-STD-882E B.2.2.5a
 
 ### 3.8 Security and privacy requirements
 

@@ -35,7 +35,7 @@ import yaml
 from .traceability import classification_rules, id_for, id_parts, shall_subject
 from .config import PROJECT_ROOT, Settings, settings as default_settings
 from .graphstores.base import GraphStore
-from .intake import ontology_check, read_header
+from .intake import ontology_check, read_header, source_outside
 from .ontology import Ontology
 from .readers import read_document
 from .standards import Library
@@ -126,6 +126,9 @@ def check_brief(brief: dict, lib: Library, onto: Ontology, s: Settings = default
             if "NOT in the baseline" in got[1]:
                 findings.append(_f("warning", "sources", src["id"],
                                    "used from the brief's file; ingest it (Pipeline A) so the SRS cites a baselined document"))
+            elif why := source_outside(yaml.safe_load(s.baseline_yaml.read_text()), doc.get("subsystem"), src["id"]):
+                findings.append(_f("warning", "sources", src["id"], f"{why}. Requirements for {doc.get('subsystem')} derived "
+                                   "from it will be linked to it all the same: check that this is the document meant"))
     sub = oc["subsystem"]
     critical = [x for x in ssfs if x["severity"] in ("Catastrophic", "Critical")]
     if critical and not sub["safety_critical"]:

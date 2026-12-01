@@ -140,6 +140,10 @@ Branch `feature/word-diagrams-endpoint-failover` (not merged).
   `tests/fixtures/word/SRS-BRK-001.doc` regenerated). Tests: `tests/test_requirement_sources.py`. NOT run:
   PostgreSQL (the edge type is new but uses the generic edge table; `test_confidence` count updated to 81 unrun),
   the Cockpit in a browser (checked with a stub-DOM script), the drafting agent.
+  `intake.source_outside` warns (brief check, SRS review, health check 4) when a system- or vehicle-level source is
+  attached somewhere the subsystem is not under; documents of other subsystems and the vehicle's own never warn.
+  Worked example of a vehicle-level link: `data/briefs/SRS-ENG-001.yaml` now lists `SSDD-LTV-001` (staged) and the
+  reference draft has `SYS-SRS-ENG-041 … Traces to: SSDD-LTV-001 §2` with `SW-SRS-ENG-021` under it.
 - **Search-store utility**: `python -m crew.main ingest status | reload [--only ID …] [--fresh] [--with-graph] |
   reset --yes` (`crew/ingest_admin.py`, `tests/test_ingest_admin.py` with an in-memory store and embedder). New
   store helpers `sources()`, `collection_model()`, `drop_collection()` in `vectorstores/pgvector_store.py`. NOT run
