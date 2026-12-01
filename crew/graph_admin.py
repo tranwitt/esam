@@ -39,7 +39,7 @@ from esamkit.baseline import Baseline, load_baseline  # noqa: E402
 from esamkit.config import Settings, settings as default_settings  # noqa: E402
 from esamkit.graphstores.base import GraphStore  # noqa: E402
 from esamkit.ontology import check_baseline, load_ontology  # noqa: E402
-from esamkit.traceability import extract, load_traceability  # noqa: E402
+from esamkit.traceability import extract, kept_links, load_traceability  # noqa: E402
 
 
 class GraphAdminError(RuntimeError):
@@ -59,7 +59,10 @@ def expected(s: Settings = default_settings) -> tuple[Baseline, set[str], set[tu
     base = load_baseline(s.baseline_yaml)
     ex = extract(base, s.documents_dir)
     ids = {v.eid for v in base.vertices} | {v.eid for v in ex.vertices}
-    edges = {(e.from_eid, e.type, e.to_eid) for e in list(base.edges) + list(ex.edges) if e.to_eid in ids}
+    requirements = {v.eid for v in ex.vertices if v.label == "Requirement"}
+    documents = {v.eid for v in base.vertices if v.label == "DesignArtifact"}
+    derived = kept_links(list(ex.edges), ids, requirements, documents)       # the loader's own rule for what is kept
+    edges = {(e.from_eid, e.type, e.to_eid) for e in list(base.edges) + derived if e.to_eid in ids}
     return base, ids, edges
 
 
@@ -180,7 +183,10 @@ def run(args, graph: GraphStore | None = None, s: Settings | None = None) -> int
     t = res["traceability"]
     print(f"Traceability (from the documents): {t['requirements']} requirements "
           f"({t['system_requirements']} system, {t['software_requirements']} software), {t['test_cases']} test cases, "
-          f"{t['verifies']} verifies links, {t['traces']} software-to-system traces")
+          f"{t['verifies']} verifies links, {t['traces']} software-to-system traces, "
+          f"{t.get('sourced', 0)} links to source documents")
+    for miss in t.get("sources_not_in_graph") or []:
+        print(f"  not linked: {miss['requirement']} traces to {miss['cites']}, which is not a document in the baseline")
     for u in t["unresolved"]:
         print(f"  ! {u['test_case']} verifies {u['cites']}, which no SRS defines")
     if res["ontology_errors"]:

@@ -27,7 +27,7 @@
 
 metadata:
   name: "ESAM ontology"
-  version: "0.13"
+  version: "0.14"
   owner: "SE team"
   standards:
     - "MIL-STD-881F Appendix G: WBS structure and codes"
@@ -225,7 +225,7 @@ classes:
       verification: { type: text_list, values: verification_method, description: "Verification: I, A, D or T (DI-IPSC-81433A 4)" }
       safety: { type: enum, values: software_criticality, description: "Safety: the SwCI, MIL-STD-882E Table V" }
       timing: { type: text, description: "Timing: a value with units, e.g. '20 ms max'" }
-      traces_to: { type: text_list, description: "Traces to: parent ids (DI-IPSC-81433A 5.a). A parent that is a requirement (the system requirement a software requirement derives from) becomes a TRACES_TO link" }
+      traces_to: { type: text_list, description: "Traces to: parent ids (DI-IPSC-81433A 5.a). A parent that is a requirement (the system requirement a software requirement derives from) becomes a TRACES_TO link; a parent that is a document ('SSDD-LTV-001 §4') becomes a SOURCED_FROM link to it" }
       basis: { type: text_list, description: "Basis: standard clauses from the standards library" }
   TestCase:
     description: "One test case in an STD, read from its 'TC-…' heading and fixed fields."
@@ -259,6 +259,7 @@ relationships:
   VERIFIES:      { from: [TestCase], to: [Requirement], meaning: "test case verifies requirement (from its Verifies: line)" }
   SPECIFIED_IN:  { from: [Requirement, TestCase], to: [DesignArtifact], meaning: "item is stated in document" }
   ALLOCATED_TO:  { from: [Requirement], to: [Subsystem], meaning: "requirement is met by subsystem (the SRS's subsystem)" }
+  SOURCED_FROM:  { from: [Requirement], to: [DesignArtifact], meaning: "requirement is derived from that document (a document on its Traces to: line, e.g. 'SSDD-LTV-001 §4'); the link carries the sections cited" }
   TRACES_TO:     { from: [Requirement], to: [Requirement], meaning: "requirement is derived from another (from its Traces to: line): software requirement -> system requirement" }
 
 # ── Kinds of documents ───────────────────────────────────────────────────────

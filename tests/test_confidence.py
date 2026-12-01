@@ -54,6 +54,6 @@ def test_restore_removes_scenario_documents(stack, baseline):
     restore(_scenarios(), store, graph, baseline)
     # the baseline (22 vertices, 24 edges) plus the 22 requirements read from the two SRSs (6 system, 16 software):
     # each has a SPECIFIED_IN and an ALLOCATED_TO edge, and 10 software requirements trace to a system requirement
-    assert graph.load(baseline) == {"vertices": 44, "edges": 78}
+    assert graph.load(baseline) == {"vertices": 44, "edges": 81}
     assert graph.existing_ids("TestCase") == set()                  # the scenario STD's test cases are gone
     assert not store.search(emb.embed_query("test case"), k=50, where={"artifact_id": "STD-BRK-001"})

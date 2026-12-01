@@ -217,7 +217,10 @@ b2_draft_srs:
        Safety only for safety requirements (all of 3.7), and equal to the SwCI of the
        SSF it traces to. Verification is I, A, D or T. Traces to lists SSF ids,
        source sections written "ICD-ENG-001 §2.1", and system requirement ids of this
-       document. Basis lists ONLY standard
+       document. A source may be a system-level or vehicle-level design description:
+       write it the same way ("SSDD-LTV-001 §4"). Each source section named becomes a
+       link in the graph from the requirement to that document, so name the section
+       the requirement really comes from. Basis lists ONLY standard
        clauses that standard_clause returns (never a source document); every
        safety requirement cites MIL-STD-882E.
     4. Every SSF is implemented by at least one requirement; every source section

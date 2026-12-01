@@ -43,7 +43,7 @@ from .ingest import ingest_file, make_chunks
 from .diagram_baseline import DiagramBaselineError
 from .ontology import Ontology, check_baseline, find_node, part_sets
 from .readers import PICTURES, convert
-from .traceability import (_ID, LEVELS, classification_rules, id_for, id_parts, load_traceability, read_requirements,
+from .traceability import (_DOC_REF, _ID, LEVELS, classification_rules, id_for, id_parts, load_traceability, read_requirements,
                            read_test_cases, shall_subject)
 from .vectorstores.base import VectorStore
 
@@ -270,6 +270,7 @@ def review_document(text: str, entry: dict, graph: GraphStore, s: Settings = def
         rules = classification_rules()
         markers = rules["id_marker"]
         found = read_requirements(text, aid, entry.get("attached_to", "")).vertices
+        documents = {v["eid"] for v in snap["vertices"] if v["label"] == "DesignArtifact"}
         others = {r for r, p in reqs.items() if p.get("source_artifact") != aid}
         here = {v.eid: v.props for v in found}
         level_of = lambda rid: (here.get(rid) or reqs.get(rid) or {}).get("level")            # noqa: E731
@@ -279,8 +280,16 @@ def review_document(text: str, entry: dict, graph: GraphStore, s: Settings = def
             parents = [{"id": r, "exists": r in here or r in reqs, "level": level_of(r),
                         "text": (here.get(r) or reqs.get(r) or {}).get("text", "")}
                        for ref in p.get("traces_to", []) for r in _ID.findall(ref) if _REQ_ID.match(r)]
+            # the documents it is derived from ("SSDD-LTV-001 §4"): each becomes a SOURCED_FROM link if the document is listed
+            sources = [{"document": m["doc"], "section": m["sec"], "in_baseline": m["doc"] in documents}
+                       for ref in p.get("traces_to", []) if (m := _DOC_REF.fullmatch(ref.strip()))
+                       and m["doc"] != aid and not _REQ_ID.match(m["doc"])]
             out["requirements"].append({"id": v.eid, "level": p["level"], "level_source": p["level_source"],
-                                        "text": p["text"], "section": p["section"], "traces_to": parents})
+                                        "text": p["text"], "section": p["section"], "traces_to": parents,
+                                        "derived_from": sources})
+            out["issues"] += [f"{v.eid}: traces to {x['document']}" + (f" §{x['section']}" if x["section"] else "")
+                              + f", but {x['document']} is not a document in the baseline: ingest it first, or the "
+                                "requirement will have no link to it in the graph" for x in sources if not x["in_baseline"]]
             if p.get("level_as_written"):
                 out["issues"].append(f"{v.eid}: Level: {p['level_as_written']!r} is not 'system' or 'software'")
             if p.get("level_expected"):
