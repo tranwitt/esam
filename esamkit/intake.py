@@ -271,6 +271,7 @@ def review_document(text: str, entry: dict, graph: GraphStore, s: Settings = def
         markers = rules["id_marker"]
         found = read_requirements(text, aid, entry.get("attached_to", "")).vertices
         documents = {v["eid"] for v in snap["vertices"] if v["label"] == "DesignArtifact"}
+        base_data = yaml.safe_load(s.baseline_yaml.read_text())
         others = {r for r, p in reqs.items() if p.get("source_artifact") != aid}
         here = {v.eid: v.props for v in found}
         level_of = lambda rid: (here.get(rid) or reqs.get(rid) or {}).get("level")            # noqa: E731
@@ -290,6 +291,9 @@ def review_document(text: str, entry: dict, graph: GraphStore, s: Settings = def
             out["issues"] += [f"{v.eid}: traces to {x['document']}" + (f" §{x['section']}" if x["section"] else "")
                               + f", but {x['document']} is not a document in the baseline: ingest it first, or the "
                                 "requirement will have no link to it in the graph" for x in sources if not x["in_baseline"]]
+            for doc in dict.fromkeys(x["document"] for x in sources):
+                if why := source_outside(base_data, entry.get("attached_to"), doc):
+                    out["issues"].append(f"{v.eid}: traces to {doc}, but {why}. Check that this is the document meant")
             if p.get("level_as_written"):
                 out["issues"].append(f"{v.eid}: Level: {p['level_as_written']!r} is not 'system' or 'software'")
             if p.get("level_expected"):
@@ -356,6 +360,33 @@ def _remove_line(baseline_yaml: Path, line: str) -> bool:
     lines.remove(line)
     baseline_yaml.write_text("\n".join(lines) + "\n")
     return True
+
+
+def source_outside(baseline_data: dict, subsystem_id: str | None, document_id: str) -> str | None:
+    """Why a document is an unexpected source for a subsystem's requirements, or None.
+
+    A system-level or vehicle-level document (an SSDD attached to a system,
+    a variant, a family or the vehicle) describes what is under it. Citing
+    one that the subsystem is NOT under (the power package's SSDD for a
+    display in vehicle electronics) is usually a slip, so it is pointed
+    out. A document attached to ANOTHER SUBSYSTEM is not: a receiver
+    rightly cites the sender's ICD. Documents not in the baseline are for
+    the other checks."""
+    from .baseline_edit import nodes
+    art = next((a for a in baseline_data.get("artifacts") or [] if a.get("id") == document_id), None)
+    tree = {n["id"]: n for n in nodes(baseline_data)}
+    if not art or subsystem_id not in tree or art.get("attached_to") not in tree:
+        return None
+    owner = tree[art["attached_to"]]
+    above, at = set(), subsystem_id
+    while at:
+        above.add(at)
+        at = tree[at]["parent"]
+    if owner["id"] in above or owner["class"] == "Subsystem":
+        return None
+    mine = next((tree[x] for x in above if tree[x]["class"] == owner["class"]), None)
+    return (f"{document_id} is attached to the {owner['class'].lower()} {owner['id']} ({owner['name']}), and {subsystem_id} "
+            f"is not part of it" + (f" (it is under {mine['id']}, {mine['name']})" if mine else ""))
 
 
 def reload_graph(graph: GraphStore, s: Settings = default_settings) -> dict:

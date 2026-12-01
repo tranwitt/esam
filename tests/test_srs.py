@@ -47,9 +47,11 @@ def test_brief_swci_from_table_v(ctx):
 def test_reference_draft_passes(ctx):
     r = _lint(ctx, DRAFT)
     assert r["ok"], [f for f in r["findings"] if f["level"] == "error"]
-    assert len(r["requirements"]) == 5 and r["levels"] == {"system": 1, "software": 4}
+    assert len(r["requirements"]) == 6 and r["levels"] == {"system": 2, "software": 4}
+    # SYS-SRS-ENG-041 is derived from the VEHICLE-level design description, a source in the brief
+    assert next(q for q in r["requirements"] if q["id"] == "SYS-SRS-ENG-041")["traces_to"] == ["SSDD-LTV-001 §2"]
     assert {x["id"]: x["level"] for x in r["requirements"]} == {
-        "SYS-SRS-ENG-040": "system", "SW-SRS-ENG-010": "software", "SW-SRS-ENG-030": "software",
+        "SYS-SRS-ENG-040": "system", "SYS-SRS-ENG-041": "system", "SW-SRS-ENG-010": "software", "SW-SRS-ENG-030": "software",
         "SW-SRS-ENG-020": "software", "SW-SRS-ENG-021": "software"}
     assert not [f for f in r["findings"] if f["rule"] in ("requirement level", "flow-down")]      # ids, wording and traces agree
 
@@ -111,9 +113,9 @@ def test_evidence_pack(ctx, tmp_path):
     matrix = (tmp_path / "compliance_matrix.md").read_text()
     assert "| SSF-ENG-01 |" in matrix and "SwCI 2" in matrix and "4.4.2 Software Safety Criticality Matrix" in matrix
     rows = (tmp_path / "traceability_matrix.csv").read_text().splitlines()
-    assert rows[0].startswith("requirement,level,section,") and len(rows) == 6
+    assert rows[0].startswith("requirement,level,section,") and len(rows) == 7
     assert rows[1].startswith("SYS-SRS-ENG-040,system,3.2,") and sum(",software," in r for r in rows) == 4
-    assert "| Requirements | 5: 1 system, 4 software (3 safety) |" in index
+    assert "| Requirements | 6: 2 system, 4 software (3 safety) |" in index
     assert set(files) == {"draft", "traceability_matrix", "compliance_matrix", "lint", "evidence_pack"}
 
 
@@ -132,7 +134,7 @@ def test_an_unmarked_id_is_accepted_as_a_system_requirement(ctx):
 
 def test_an_unmarked_id_worded_as_software_is_told_to_take_the_software_marker(ctx):
     r = _lint(ctx, DRAFT.replace("**SW-SRS-ENG-030**", "**SRS-ENG-030**"))
-    assert r["ok"] and r["levels"] == {"system": 2, "software": 3}             # accepted, as a system requirement first
+    assert r["ok"] and r["levels"] == {"system": 3, "software": 3}             # accepted, as a system requirement first
     assert _level(r)["SRS-ENG-030"] == (
         'the id has no SYS- or SW- marker, so it is read as a system requirement, but its wording reads as a software '
         'requirement ("the software shall"): if it is a software requirement, number it SW-SRS-ENG-030')

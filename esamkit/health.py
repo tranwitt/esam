@@ -31,6 +31,7 @@ import yaml
 from .traceability import _ID, level_of_id
 from .config import Settings, settings
 from .graphstores.base import GraphStore
+from .intake import source_outside
 from .ontology import Ontology, check_baseline, default_ontology
 
 
@@ -109,6 +110,8 @@ def health_report(graph: GraphStore, onto: Ontology, baseline_data: dict, docume
                         f4.append(_f(e, f"traces to {ref}, but {parent} is not a document in the baseline: the requirement "
                                         "has no link to its source in the graph until it is ingested",
                                      sc(v["props"].get("subsystem"))))
+                    elif doc_id.match(parent) and (why := source_outside(baseline_data, v["props"].get("subsystem"), parent)):
+                        f4.append(_f(e, f"traces to {ref}, but {why}", sc(v["props"].get("subsystem"))))
 
     # 5. Integrity (blocks)
     f5 = [_f(x.where, f"baseline vs ontology: {x.message}") for x in
