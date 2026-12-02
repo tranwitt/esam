@@ -183,6 +183,15 @@ command lists the choices; `--id` gives the id yourself; `--set key=value` sets 
 has for that kind of entry; `--dry-run` shows the lines and writes nothing; `--reload-graph` rebuilds the graph
 afterwards.
 
+- **What is added is told which documents it needs.** After a system, subsystem or vehicle is written, the
+  command lists what the ontology's rules require of it and whether it is there: `SSDD  MISSING`, `has
+  SSDD-SUSP-001`, or `covered by SSDD-LTV-001 (on V-001)` when what it is part of has one. Every system and
+  every vehicle needs an SSDD; a subsystem needs what its attributes bring (software: SRS and SDD;
+  safety-critical software: STD; an interface: ICD). `baseline show ID` says the same for any entry. The entry
+  is not refused for lacking them: the health report (check 1, and the roll-up, where a system and the vehicle
+  now count their own documents) and the Cockpit ("System-level documents") list them as missing until they
+  are ingested with `python -m crew.main review <file>`. One function decides it for all of them:
+  `esamkit.coverage.document_needs`.
 - **The file stays yours.** The entry is written as text at the end of the list it belongs to, in the form an SE
   would type. No other line moves and every comment stays, so `git diff` shows exactly the addition.
 - **Checked before it is written.** The result must be valid YAML, the entry must sit where it was meant to, the
@@ -258,6 +267,7 @@ python -m crew.main ontology add attribute Subsystem supplier --description "Who
 python -m crew.main ontology add attribute Subsystem tier --type enum --values supplier_tier
 python -m crew.main ontology add document-type sss "System/Subsystem Specification" --attaches-to Vehicle System
 python -m crew.main ontology add rule --when software has_interfaces --require icd --why "Interfaced software has an ICD."
+python -m crew.main ontology add rule --applies-to System --require ssdd --why "Each system has a design description."
 python -m crew.main ontology add word software bootloader
 python -m crew.main ontology add answer icd "can bus" "baud rate"
 python -m crew.main ontology add synonym icd "interface sheet"
@@ -284,6 +294,12 @@ python -m crew.main ontology history
 | `word` | words that mark the subject of a "shall" as `software` or `system` | | |
 | `answer`, `synonym` | words in a question that point to a document type; other names for it | | |
 
+- **Rules cover subsystems, systems and vehicles.** A rule is about subsystems unless `--applies-to System`
+  (or `Vehicle`) says otherwise; `--when` may then be left out, meaning every system. The shipped rules require
+  an SSDD of every system and every vehicle. A condition on a system or vehicle holds when it holds for a
+  subsystem under it (`--applies-to System --when safety_critical`: systems with a safety-critical subsystem).
+  A rule that could never be met is refused: one about a class documents cannot be attached to, or requiring
+  a type that cannot be attached to that class (an ICD of every system, while ICDs attach to subsystems only).
 - **The file stays yours.** Only the line or block concerned is added, rewritten or taken out; every other line
   and every comment stays, so `git diff` shows exactly the change.
 - **Checked before it is written.** The result must be valid YAML, the change must be where it was meant to be,
@@ -291,7 +307,7 @@ python -m crew.main ontology history
 - **The baseline is checked against the result.** A change that would make the baseline fail (an attribute made
   required that entries lack, a value removed that entries use) is refused with the entries named. `--force`
   writes it anyway and lists what now fails, for when the baseline is fixed next.
-- **The version goes up one step** (`0.13` → `0.14`) with each change; `--keep-version` leaves it. `--dry-run`
+- **The version goes up one step** (`0.15` → `0.16`) with each change; `--keep-version` leaves it. `--dry-run`
   shows the change and writes nothing.
 - **`undo`** takes the last change back (the version with it); run it again for the one before. `history` lists
   what can be undone. It is refused when the file was edited since, or when a baseline entry now uses what the

@@ -287,12 +287,12 @@ ESAM checks the baseline, its documents and the graph, and shows the result at t
 
 | # | Check | What it finds (SYNTH-LTV today) | Effect |
 |---|---|---|---|
-| 1 | **Required documents**, from the ontology's rules (§8.4) | Brake ECU has no STD; the J1939 backbone, the cluster and the engine ECM have no ICD | Reported |
+| 1 | **Required documents**, from the ontology's rules (§8.4) | Brake ECU has no STD; the J1939 backbone, the cluster and the engine ECM have no ICD; the Vehicle Electronics system and the vehicle have no SSDD | Reported |
 | 2 | **Interfaces** | A subsystem receives a message but has no interface document saying how it uses it; a confirmed link that cites no interface document; a message nobody originates | Reported |
 | 3 | **Awaiting SE review** | Candidate links: "EBC1 to the engine ECM is a candidate" | Reported |
 | 4 | **Traceability** (§10) | Requirements no test case verifies (16 today); a test case whose `Verifies:` line names a requirement that doesn't exist | Reported |
 | 5 | **Integrity** | The baseline breaks the ontology; a listed document file is missing; the graph is out of step with the baseline; a document has no searchable text, or searchable text exists for a document the baseline no longer lists | **Blocks approval** |
-| 6 | **Roll-up**, walking *up* the tree (§4) | Suspension/Steering 75%, Vehicle Electronics 50%, Power Pack/Drive Train 0%, the whole vehicle 56% of required documents | Reported |
+| 6 | **Roll-up**, walking *up* the tree (§4) | Suspension/Steering 80%, Vehicle Electronics 40%, Power Pack/Drive Train 50%, the whole vehicle 54% of required documents (each system and the vehicle count their own SSDD) | Reported |
 
 Gaps are normal mid-programme, so checks 1–4 and 6 inform you and never block. Check 5 means the load itself is broken (what ESAM searches no longer matches what the baseline says), so it blocks approval until fixed. Findings on safety-critical items are marked ⚠.
 
@@ -449,7 +449,7 @@ For SYNTH-LTV, these rules give:
 | Driver cluster (software, interfaces) | SRS, SDD, ICD | SRS, SDD | ICD |
 | Engine ECM (interfaces) | ICD | none | ICD |
 
-That's 9 required documents, 5 present and 4 missing, 2 of them on safety-critical subsystems. A fixed checklist of four types for every subsystem would report 16 required and 11 missing, most of them documents nobody needs (an SDD for a CAN backbone).
+That's 9 required documents on subsystems, 5 present and 4 missing, 2 of them on safety-critical subsystems. (Each system and the vehicle also need an SSDD: rules 4 and 5.) A fixed checklist of four types for every subsystem would report 16 required and 11 missing, most of them documents nobody needs (an SDD for a CAN backbone).
 
 The rules are SE policy. Change them in the ontology and every check that uses them changes with it.
 

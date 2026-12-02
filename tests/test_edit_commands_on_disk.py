@@ -108,8 +108,8 @@ def test_ontology_commands_change_the_file_on_disk(files):
          lambda d: d["classes"]["Subsystem"]["attributes"]["j1939_source_address"]["max"] == 255),
         (("add", "document-type", "sss", "System/Subsystem Specification", "--attaches-to", "Vehicle", "System"),
          lambda d: d["document_types"]["sss"]["attaches_to"] == ["Vehicle", "System"] and "|SSS)" in d["classes"]["DesignArtifact"]["id_pattern"]),
-        (("add", "rule", "--when", "software", "has_interfaces", "--require", "sss", "--why", "Interfaced software has one."),
-         lambda d: d["rules"]["required_documents"][-1] == {"when": ["software", "has_interfaces"], "require": ["sss"], "why": "Interfaced software has one."}),
+        (("add", "rule", "--applies-to", "System", "--require", "sss", "--why", "Each system has a specification."),
+         lambda d: d["rules"]["required_documents"][-1] == {"applies_to": ["System"], "when": [], "require": ["sss"], "why": "Each system has a specification."}),
         (("add", "word", "software", "bootloader"), lambda d: d["requirement_classification"]["subjects"]["software"][-1] == "bootloader"),
         (("add", "answer", "icd", "can bus"), lambda d: d["document_types"]["icd"]["answers"][-1] == "can bus"),
         (("add", "synonym", "icd", "Interface Sheet"), lambda d: d["document_types"]["icd"]["synonyms"][-1] == "Interface Sheet"),
@@ -137,7 +137,7 @@ def test_ontology_commands_change_the_file_on_disk(files):
     assert command(files, "crew.ontology_admin", "remove", "attribute", "Subsystem", "supplier").returncode == 1     # SUB-WC has it
     assert command(files, "crew.ontology_admin", "add", "word", "software", "kernel", "--dry-run").returncode == 0
     assert digest(onto) == before
-    for argv, gone in [(("remove", "rule", "4"), lambda d: len(d["rules"]["required_documents"]) == 3),
+    for argv, gone in [(("remove", "rule", "6"), lambda d: len(d["rules"]["required_documents"]) == 5),
                        (("remove", "document-type", "sss"), lambda d: "sss" not in d["document_types"]),
                        (("remove", "word", "software", "bootloader"), lambda d: "bootloader" not in d["requirement_classification"]["subjects"]["software"]),
                        (("remove", "answer", "icd", "can bus"), lambda d: "can bus" not in d["document_types"]["icd"]["answers"]),

@@ -158,9 +158,14 @@ def test_document_types_rules_and_what_they_bring(s):
     assert o.classes["DesignArtifact"]["id_pattern"] == r"^(ICD|SRS|SDD|SSDD|STD|STP|STR|SSS)-[A-Z0-9]+-00[1-9]$"
     assert o.check_self() == [] and "sss" in o.allowed("document_types")
 
-    res = edit(s).add_rule(["software", "safety_critical"], ["sss", "icd"], "Safety-critical software has a system spec.")
-    assert res["change"] == "rule 4 added: when software, safety_critical require sss, icd"
-    assert onto(s).required_documents({"os_class": "rtos", "safety_critical": True}, False).keys() >= {"srs", "sdd", "std", "sss", "icd"}
+    res = edit(s).add_rule([], ["sss"], "Each system has a specification.", applies_to=["System"])
+    assert res["change"] == "rule 6 added: every system: require sss"
+    assert res["text"].split("\n") == ["    - applies_to: [System]", "      when: []", "      require: [sss]",
+                                       '      why: "Each system has a specification."']
+    assert "the systems the rule covers now show these documents as missing" in res["notes"][0]
+    assert onto(s).required_documents({}, False, "System").keys() == {"ssdd", "sss"}
+    assert onto(s).required_documents({}, False, "Vehicle").keys() == {"ssdd"}
+    assert onto(s).required_documents({"os_class": "rtos", "safety_critical": True}, False).keys() == {"srs", "sdd", "std"}
 
     for call, why in [(lambda e: e.add_document_type("sss", "Again"), "sss is already there"),
                       (lambda e: e.add_document_type("x", "Too short"), "2 to 8 letters or digits"),
@@ -171,18 +176,23 @@ def test_document_types_rules_and_what_they_bring(s):
                       (lambda e: e.add_rule(["armoured"], ["srs"], "x"), "'armoured' is not a condition. The conditions: software"),
                       (lambda e: e.add_rule(["software"], ["nope"], "x"), "there is no document type 'nope'"),
                       (lambda e: e.add_rule(["software"], ["std"], " "), "a rule needs --when"),
-                      (lambda e: e.remove_rule(9), "there are 4 rules"),
-                      (lambda e: e.remove_document_type("sss"), "was not removed: rule 4 requires it"),
-                      (lambda e: e.remove_document_type("icd"), "document ICD-BRK-001 is one; rule 3 requires it; rule 4")]:
+                      (lambda e: e.add_rule([], ["srs"], "x"), "For a rule about every system or vehicle, give --applies-to"),
+                      (lambda e: e.add_rule(["software"], ["sss"], "x"), "A rule requiring one of every Subsystem could never be met"),
+                      (lambda e: e.add_rule([], ["icd"], "x", ["System"]), "A rule requiring one of every System could never be met"),
+                      (lambda e: e.add_rule([], ["ssdd"], "x", ["Function"]), "a rule cannot apply to 'Function'"),
+                      (lambda e: e.add_rule([], ["ssdd"], "x", ["System"]), "rule 5 already says that: every system: require ssdd"),
+                      (lambda e: e.remove_rule(9), "there are 6 rules"),
+                      (lambda e: e.remove_document_type("sss"), "was not removed: rule 6 requires it"),
+                      (lambda e: e.remove_document_type("icd"), "document ICD-BRK-001 is one; rule 3 requires it")]:
         kept = s.ontology_yaml.read_bytes()
         with pytest.raises(oe.OntologyEditError, match=why):
             call(edit(s))
         assert s.ontology_yaml.read_bytes() == kept
 
-    assert edit(s).remove_rule(4)["text"].split("\n")[0] == "    - when: [software, safety_critical]"
-    assert len(onto(s).rules["required_documents"]) == 3
-    assert edit(s).remove_rule(2)["change"] == "rule 2 removed (when software, safety_critical require std)"
-    assert [r["require"] for r in onto(s).rules["required_documents"]] == [["srs", "sdd"], ["icd"]]
+    assert edit(s).remove_rule(6)["text"].split("\n")[0] == "    - applies_to: [System]"
+    assert len(onto(s).rules["required_documents"]) == 5
+    assert edit(s).remove_rule(2)["change"] == "rule 2 removed (a subsystem when software, safety_critical: require std)"
+    assert [r["require"] for r in onto(s).rules["required_documents"]] == [["srs", "sdd"], ["icd"], ["ssdd"], ["ssdd"]]
     edit(s, keep_version=True).add_rule(["software", "safety_critical"], ["std"],
                                         "Safety-critical software must have a documented test description.")
     res = edit(s).remove_document_type("sss")
@@ -238,7 +248,7 @@ def test_show(s):
     o = onto(s)
     everything = "\n".join(oe.show(o))
     assert everything.startswith(f"ESAM ontology v0.{N}") and "── Required-document rules ──" in everything
-    assert oe.show(o, "rules")[1] == "2. when software, safety_critical: require std  — Safety-critical software must have a documented test description."
+    assert oe.show(o, "rules")[1] == "2. a subsystem when software, safety_critical: require std  — Safety-critical software must have a documented test description."
     assert oe.show(o, "os_class")[0] == "os_class:" and any(ln.split()[0] == "rtos" for ln in oe.show(o, "os_class"))
     sub = oe.show(o, "Subsystem")
     assert sub[0] == "Subsystem  (id ^SUB-[A-Z0-9-]+$; part of System)"
@@ -286,7 +296,11 @@ def test_command_line(s, capsys):
 
     assert run("add", "document-type", "sss", "System/Subsystem Specification", "--attaches-to", "Vehicle", "System",
                "--answers", "system requirement", "--synonyms", "system spec") == 0
-    assert run("add", "rule", "--when", "software", "has_interfaces", "--require", "sss", "--why", "Interfaced software has one.") == 0
+    capsys.readouterr()
+    assert run("add", "rule", "--when", "software", "has_interfaces", "--require", "sss", "--why", "Interfaced software has one.") == 1
+    assert "A rule requiring one of every Subsystem could never be met" in capsys.readouterr().out
+    assert run("add", "rule", "--applies-to", "System", "--require", "sss", "--why", "Each system has a specification.") == 0
+    assert "Changed: rule 6 added: every system: require sss" in capsys.readouterr().out
     assert run("add", "word", "software", "bootloader") == 0
     assert run("add", "answer", "sss", "capability") == 0
     assert run("add", "synonym", "sss", "A-spec") == 0
@@ -302,7 +316,7 @@ def test_command_line(s, capsys):
     capsys.readouterr()
     assert run("remove", "attribute", "Subsystem", "supplier") == 1
     assert "is set on SUB-WC in the baseline" in capsys.readouterr().out
-    for argv in (["remove", "rule", "4"], ["remove", "document-type", "sss"], ["remove", "word", "software", "bootloader"],
+    for argv in (["remove", "rule", "6"], ["remove", "document-type", "sss"], ["remove", "word", "software", "bootloader"],
                  ["add", "value", "os_class", "bare_metal", "No operating system"], ["remove", "value", "os_class", "bare_metal"]):
         assert run(*argv) == 0, argv
     assert "Changed: value 'bare_metal' removed from os_class" in capsys.readouterr().out

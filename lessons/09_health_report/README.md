@@ -11,7 +11,7 @@ It also shows at the top of the Cockpit Dashboard (`GET /api/health-report`), an
 at the end of `lessons/03_vector_store/ingest.py` and `lessons/04_graph/load_graph.py`:
 
 ```
-Health: nothing blocks; required documents 4 (2 ⚠), interfaces 3 (1 ⚠), awaiting SE review 1 (1 ⚠), traceability 16 (9 ⚠), roll-up 3. Details: python -m esamkit.health
+Health: nothing blocks; required documents 6 (2 ⚠), interfaces 3 (1 ⚠), awaiting SE review 1 (1 ⚠), traceability 16 (9 ⚠), roll-up 3. Details: python -m esamkit.health
 ```
 
 | # | Check | Built from | Blocks? |

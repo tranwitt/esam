@@ -926,7 +926,7 @@ SELECT depth, id, name, wbs FROM up;
 <tr>
 <td data-label="#">1</td>
 <td data-label="Check"><strong>Required documents</strong>, from the ontology's rules (<a class="xref" href="#84-rules-what-each-subsystem-must-have" data-tip="§8.4 Rules: what each subsystem must have">§8.4</a>)</td>
-<td data-label="What it finds (SYNTH-LTV today)">Brake ECU has no STD; the J1939 backbone, the cluster and the engine ECM have no ICD</td>
+<td data-label="What it finds (SYNTH-LTV today)">Brake ECU has no STD; the J1939 backbone, the cluster and the engine ECM have no ICD; the Vehicle Electronics system and the vehicle have no SSDD</td>
 <td data-label="Effect"><span class="chip-s info">Reported</span></td>
 </tr>
 <tr>
@@ -956,7 +956,7 @@ SELECT depth, id, name, wbs FROM up;
 <tr>
 <td data-label="#">6</td>
 <td data-label="Check"><strong>Roll-up</strong>, walking <em>up</em> the tree (<a class="xref" href="#4-how-esam-walks-the-baseline-recursive-ctes" data-tip="§4 How ESAM walks the baseline (recursive CTEs)">§4</a>)</td>
-<td data-label="What it finds (SYNTH-LTV today)">Suspension/Steering 75%, Vehicle Electronics 50%, Power Pack/Drive Train 0%, the whole vehicle 56% of required documents</td>
+<td data-label="What it finds (SYNTH-LTV today)">Suspension/Steering 80%, Vehicle Electronics 40%, Power Pack/Drive Train 50%, the whole vehicle 54% of required documents (each system and the vehicle count their own SSDD)</td>
 <td data-label="Effect"><span class="chip-s info">Reported</span></td>
 </tr>
 </tbody>
@@ -1244,7 +1244,7 @@ SELECT depth, id, name, wbs FROM up;
 </tr>
 </tbody>
 </table></div>
-<p>That's 9 required documents, 5 present and 4 missing, 2 of them on safety-critical subsystems. A fixed checklist of four types for every subsystem would report 16 required and 11 missing, most of them documents nobody needs (an SDD for a CAN backbone).</p>
+<p>That's 9 required documents on subsystems, 5 present and 4 missing, 2 of them on safety-critical subsystems. (Each system and the vehicle also need an SSDD: rules 4 and 5.) A fixed checklist of four types for every subsystem would report 16 required and 11 missing, most of them documents nobody needs (an SDD for a CAN backbone).</p>
 <p>The rules are SE policy. Change them in the ontology and every check that uses them changes with it.</p>
 <p class="seealso">↗ Try these rules interactively in the <a href="#fig-coverage">coverage figure</a> (<a class="xref" href="#52-the-baseline-health-report" data-tip="§5.2 The baseline health report">§5.2</a>).</p></div><div class="sub"><h3 id="85-checking-the-baseline-against-the-ontology">8.5 Checking the baseline against the ontology<a class="hlink" href="#85-checking-the-baseline-against-the-ontology" aria-label="Link to this section">#</a></h3>
 <p>ESAM checks the baseline against the ontology and reports:</p>

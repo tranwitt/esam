@@ -347,6 +347,7 @@ footer { color: var(--ink-2); font-size: 12px; }
         <div class="rules" id="rules"></div>
         <h3 class="subhead">System-level documents</h3>
         <p class="sub" id="syslevel-note"></p>
+        <div class="scroll"><table id="sysneeds"></table></div>
         <div class="scroll"><table id="syslevel"></table></div>
       </div>
       <div class="panel">
@@ -631,8 +632,8 @@ function renderDashboard() {
   });
   $("#coverage").replaceChildren(h("thead", {}, head), h("tbody", {}, rows));
   const rules = data.rules || [];
-  $("#rules").replaceChildren(...(rules.length ? [h("span", {}, "Rules (SE-owned, in the ontology): a subsystem must have every document required by every rule that applies to it."),
-    h("ol", {}, rules.map((r) => h("li", {}, "When ", h("b", {}, r.when.map((c) => c.replace(/_/g, " ")).join(" + ")),
+  $("#rules").replaceChildren(...(rules.length ? [h("span", {}, "Rules (SE-owned, in the ontology): a subsystem, system or vehicle must have every document required by every rule that applies to it."),
+    h("ol", {}, rules.map((r) => h("li", {}, ruleScope(r), h("b", {}, (r.when || []).map((c) => c.replace(/_/g, " ")).join(" + ")),
       " → ", h("b", {}, r.require.map((t) => t.toUpperCase()).join(", ")), r.why ? ` · ${r.why}` : "")))] : []));
 
   renderSystemLevel();
@@ -656,6 +657,19 @@ function renderDashboard() {
 const attachClasses = (t) => ((M.data.ontology?.data?.document_types || {})[t] || {}).attaches_to || ["Subsystem"];
 const className = (c) => (TYPES[c]?.name || c).toLowerCase();
 const ownerOf = (doc) => M.byId.get(M.parent.get(doc.eid));
+// "Every system → " or "A subsystem when " in front of a rule's conditions.
+const ruleScope = (r) => {
+  const who = (r.applies_to || ["Subsystem"]).map((c) => c.toLowerCase()).join(" or ");
+  return (r.when || []).length ? `A ${who} when ` : `Every ${who}`;
+};
+// What the rules require of systems and vehicles (subsystems have the coverage table): one row per entry and type.
+function systemLevelNeeds() {
+  const rank = (v) => TYPES[v.label]?.rank ?? 9;
+  return Object.entries(M.data.needs || {}).filter(([, n]) => n.class !== "Subsystem")
+    .flatMap(([eid, n]) => Object.entries(n.required).map(([t, r]) => ({ owner: M.byId.get(eid), eid, t, r })))
+    .filter((x) => x.owner)
+    .sort((a, b) => rank(a.owner) - rank(b.owner) || a.eid.localeCompare(b.eid) || a.t.localeCompare(b.t));
+}
 function systemLevelDocs() {
   const rank = (v) => TYPES[v.label]?.rank ?? 9;
   return [...M.docsOf].filter(([owner]) => M.byId.get(owner)?.label !== "Subsystem")
@@ -673,6 +687,16 @@ function renderSystemLevel() {
   $("#syslevel-note").textContent = "Documents attached to the vehicle system or to one system, not to a subsystem. "
     + (allowed ? `The ontology allows this for: ${allowed}.` : "The ontology allows no document type above a subsystem.")
     + (rows.length ? "" : " None in the baseline yet.");
+  const needs = systemLevelNeeds();
+  $("#sysneeds").replaceChildren(...(needs.length ? [h("thead", {}, h("tr", {}, ["Required of", "Class", "Document", "State", "Why"].map((x) => h("th", {}, x)))),
+    h("tbody", {}, needs.map(({ owner, eid, t, r }) => h("tr", {},
+      h("td", {}, h("div.who", {}, h("span", {}, owner.props.name || ""), nodeLink(eid))),
+      h("td.cell", {}, className(owner.label)),
+      h("td.cell", { title: (M.data.doc_type_names || {})[t] || "" }, t.toUpperCase()),
+      h("td.cell", {}, r.documents.length ? r.documents.map((d) => nodeLink(d))
+        : r.covered_by.length ? [h("span.note", {}, "covered by "), ...r.covered_by.map((c) => nodeLink(c.document))]
+        : h("span.state.miss", { title: "No document of this type on it or on what it is part of" }, "missing")),
+      h("td", {}, h("span.note", {}, (r.why || []).join(" "))))))] : []));
   if (!rows.length) { $("#syslevel").replaceChildren(); return; }
   const head = h("tr", {}, ["Document", "Type", "Part", "Rev", "Attached to", "WBS"].map((x) => h("th", {}, x)));
   $("#syslevel").replaceChildren(h("thead", {}, head), h("tbody", {}, rows.map(({ doc, owner }) => {
@@ -820,7 +844,7 @@ function renderOntology() {
     o.check.length ? h("ul", {}, o.check.map((c) => h("li", {}, (c.level === "error" ? "✗ " : "! ") + c.where + ": " + c.message))) : null));
   $("#onto-standards").replaceChildren(...(meta.standards || []).map((x) => h("li", {}, x)));
 
-  const required = new Set(M.data.doc_types || []);
+  const required = new Set(((d.rules || {}).required_documents || []).flatMap((r) => r.require || []));
   const sections = [];
   sections.push(ontoPanel("documents", "Document types", "The kinds of documents ESAM knows. Attaches to is what a document of that type may belong to. Question words and synonyms are how ESAM tells which document a question needs.",
     ontoTable(["Code", "Name", "Standard", "Attaches to", "Used by rules", "Question words", "Synonyms"],
@@ -829,10 +853,11 @@ function renderOntology() {
         h("td", {}, tags(t.attaches_to || ["Subsystem"])),
         h("td.cell", {}, required.has(k) ? h("span.tag.on", {}, "yes") : h("span.note", {}, "no")),
         h("td", {}, tags(t.answers)), h("td", {}, tags(t.synonyms)))))));
-  sections.push(ontoPanel("rules", "Rules", "What each kind of subsystem must have. A subsystem must have every document required by every rule that applies to it.",
-    ontoTable(["#", "When the subsystem is…", "It must have", "Why"],
+  sections.push(ontoPanel("rules", "Rules", "What each subsystem, system and vehicle must have: every document required by every rule that applies to it. A document on what it is part of (a vehicle-level SSDD, for a system) counts.",
+    ontoTable(["#", "Applies to", "When it is…", "It must have", "Why"],
       ((d.rules || {}).required_documents || []).map((r, i) => h("tr", {}, h("td", {}, i + 1),
-        h("td", {}, r.when.map((c) => c.replace(/_/g, " ")).join(" + ")), h("td", {}, tags(r.require.map((x) => x.toUpperCase()))), h("td", {}, r.why || ""))))));
+        h("td", {}, (r.applies_to || ["Subsystem"]).join(", ")),
+        h("td", {}, (r.when || []).length ? r.when.map((c) => c.replace(/_/g, " ")).join(" + ") : h("span.note", {}, "always")), h("td", {}, tags(r.require.map((x) => x.toUpperCase()))), h("td", {}, r.why || ""))))));
   sections.push(ontoPanel("classes", "Kinds of things", "Every item in the baseline is one of these. Hover an attribute for its type and allowed values; * = required.",
     ontoTable(["Class", "Description", "ID form", "Sits under", "Attributes"],
       Object.entries(d.classes || {}).map(([k, c]) => h("tr", {},

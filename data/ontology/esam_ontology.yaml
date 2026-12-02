@@ -27,7 +27,7 @@
 
 metadata:
   name: "ESAM ontology"
-  version: "0.14"
+  version: "0.15"
   owner: "SE team"
   standards:
     - "MIL-STD-881F Appendix G: WBS structure and codes"
@@ -365,11 +365,16 @@ requirement_classification:
     system: [system, subsystem, vehicle, ecu, ecm, unit, module, controller, cluster, hardware, equipment, assembly,
              device, sensor, actuator, display, backbone, network, harness]
 
-# ── What each kind of subsystem must have ────────────────────────────────────
-# A subsystem gets the union of every rule whose `when` matches.
-#   software:        it has an os_class
-#   has_interfaces:  it sends or receives an INTERFACES_WITH link
-#   safety_critical: its safety_critical attribute is true
+# ── What each subsystem, system and vehicle must have ────────────────────────
+# An entry gets the union of every rule that applies to its class and whose `when` matches.
+#   applies_to:      the classes the rule is about: Subsystem (when left out), System, Vehicle
+#   when:            conditions that must all hold; empty means every entry of the class
+#     software:        it has an os_class
+#     has_interfaces:  it sends or receives an INTERFACES_WITH link
+#     safety_critical: its safety_critical attribute is true
+#     (for a system or vehicle a condition holds when it holds for a subsystem under it)
+# A document of the required type on what the entry is part of (a vehicle-level SSDD for
+# the vehicle's systems) counts: the entry is "covered by" it rather than missing one.
 rules:
   required_documents:
     - when: [software]
@@ -381,3 +386,15 @@ rules:
     - when: [has_interfaces]
       require: [icd]
       why: "Every interface is defined in a controlled interface document."
+    # A rule is about subsystems unless it says otherwise with `applies_to`. For a system or a vehicle the
+    # conditions read "something under it": `software` = it has a software-bearing subsystem, and so on.
+    # A document of the type on the entry itself meets the rule; so does one on what it is part of (the
+    # vehicle's SSDD covers its systems), and the report then says which document covers it.
+    - applies_to: [Vehicle]
+      when: []
+      require: [ssdd]
+      why: "The vehicle's system-wide design is recorded in a system/subsystem design description."
+    - applies_to: [System]
+      when: []
+      require: [ssdd]
+      why: "Each system's design, and how its subsystems work together, is recorded in a system/subsystem design description."

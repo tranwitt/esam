@@ -40,11 +40,12 @@ def test_synth_ltv_report(graph, data):
     rep, c = run(graph, data)
     assert not rep["blocked"] and c[5]["status"] == "pass"
     assert [(f["where"], f["critical"]) for f in c[1]["findings"]] == [
-        ("SUB-BRK-ECU", True), ("SUB-DCL", False), ("SUB-ENG-ECM", False), ("SUB-J1939-BB", True)]
+        ("SUB-BRK-ECU", True), ("SUB-DCL", False), ("SUB-ENG-ECM", False), ("SUB-J1939-BB", True),
+        ("SYS-VETR", False), ("V-001", False)]            # every system and vehicle needs an SSDD (ontology rules 4, 5)
     assert len(c[3]["findings"]) == 1 and "candidate" in c[3]["findings"][0]["message"]
     assert len(c[4]["findings"]) == 22                    # 16 software and 6 system requirements, none tested yet
     roll = {r["eid"]: (r["present"], r["required"], r["percent"]) for r in c[6]["rollup"]}
-    assert roll["V-001"] == (5, 9, 56) and roll["SYS-SUSP"] == (3, 4, 75) and roll["SYS-PWR"] == (0, 1, 0)
+    assert roll["V-001"] == (7, 13, 54) and roll["SYS-SUSP"] == (4, 5, 80) and roll["SYS-PWR"] == (1, 2, 50)
 
 
 def test_integrity_blocks_on_missing_or_orphan_chunks(graph, data):
