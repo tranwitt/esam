@@ -41,7 +41,7 @@ from .embedders.base import Embedder
 from .graphstores.base import GraphStore
 from .ingest import ingest_file, make_chunks
 from .diagram_baseline import DiagramBaselineError
-from .ontology import Ontology, check_baseline, find_node, part_sets
+from .ontology import Ontology, check_baseline, default_ontology, find_node, part_sets
 from .readers import PICTURES, convert
 from .traceability import (_DOC_REF, _ID, LEVELS, classification_rules, id_for, id_parts, load_traceability, read_requirements,
                            read_test_cases, shall_subject)
@@ -333,7 +333,172 @@ def review_document(text: str, entry: dict, graph: GraphStore, s: Settings = def
         if not found:
             out["issues"].append("no requirement lines ('- **SW-SRS-…** The software shall …' or "
                                  "'- **SYS-SRS-…** The <unit> shall …') found")
+    _review_against_graph(text, entry, snap, graph, out, s)
     return out
+
+
+# What every type of document is checked for, and what an ICD, SDD, SSDD, STP and STR are checked for on top
+# (an SRS and an STD have their own reading above). Everything here is a comparison of the document's text with
+# what the baseline and the graph already hold: nothing is asked of a model.
+_TREE_ID = re.compile(r"\b(?:V|FAM|VAR)-\d{3}\b|\b(?:SYS|SUB|FN)-[A-Z0-9]+(?:-[A-Z0-9]+)*\b")
+_NUMBERED = re.compile(r"^#{1,4}\s+(\d+(?:\.\d+)*)\.?\s+\S", re.M)
+_RESULT = re.compile(r"\b(pass(?:ed)?|fail(?:ed)?|blocked|not\s+run|not\s+executed|deferred)\b", re.I)
+_PGN = re.compile(r"\bPGN\s*:?\s*(\d{3,6})\b", re.I)
+
+
+def _said(text_lower: str, *names: str) -> bool:
+    """Is one of the names in the text, as a whole word or phrase?"""
+    return any(n and re.search(rf"(?<![a-z0-9]){re.escape(n.lower())}(?![a-z0-9])", text_lower) for n in names)
+
+
+def _review_against_graph(text: str, entry: dict, snap: dict, graph: GraphStore, out: dict, s: Settings) -> None:
+    aid, dtype, owner = entry.get("id", "?"), entry.get("type", ""), entry.get("attached_to")
+    V = {v["eid"]: v for v in snap["vertices"]}
+    E = snap["edges"]
+    low = text.lower()
+    body = "\n".join(ln for ln in text.splitlines() if not ln.startswith("# "))        # not the title line
+    issues: list[str] = out["issues"]
+    doc_form = re.compile(default_ontology().classes["DesignArtifact"]["id_pattern"])
+
+    # ── every type: is there anything to read, and does what it names exist? ──
+    if not out["sections"]:
+        issues.append("no section headings ('## 1. Scope'): the document cannot be cited by section")
+    if out["chunks"] == 0 or len(re.sub(r"[\s|#-]", "", body)) < 80:
+        issues.append("the document has almost no text under its title and header table")
+    named = set(_ID.findall(body))
+    tree = {x for x in _TREE_ID.findall(_ID.sub(" ", body)) if not x.startswith(("SYS-SRS", "SW-SRS"))}
+    try:                                                  # the baseline file is the authority; the graph may be behind it
+        from .baseline_edit import nodes
+        base = yaml.safe_load(s.baseline_yaml.read_text())
+        in_baseline = {n["id"] for n in nodes(base)}
+        listed = {a.get("id") for a in base.get("artifacts") or []}
+    except Exception:
+        in_baseline, listed = set(), set()
+    mentions = {"entries": sorted(x for x in tree if x in V or x in in_baseline), "documents": sorted(x for x in named if doc_form.match(x) and x != aid),
+                "requirements": sorted(x for x in named if _REQ_ID.match(x)),
+                "test_cases": sorted(x for x in named if V.get(x, {}).get("label") == "TestCase" or x.startswith("TC-"))}
+    out["mentions"] = mentions
+    for x in sorted(tree - set(V) - in_baseline):
+        issues.append(f"names {x}, which is not in the vehicle baseline (a system, subsystem or function is added with "
+                      "`baseline add`, or the id is mistyped)")
+    if dtype not in ("srs", "std"):                       # those two report their own references above
+        for x in mentions["documents"]:
+            if V.get(x, {}).get("label") != "DesignArtifact" and x not in listed:
+                issues.append(f"refers to {x}, which is not a document in the baseline")
+        for x in mentions["requirements"]:
+            if V.get(x, {}).get("label") != "Requirement":
+                issues.append(f"cites {x}, which is not a requirement in the graph")
+
+    # ── every type: requirements already derived from this document cite its sections; are they still there? ──
+    have = set(_NUMBERED.findall(text))
+    cited_by = []
+    for e in E:
+        if e["type"] == "SOURCED_FROM" and e["to_eid"] == aid:
+            secs = list(e.get("props", {}).get("sections") or [])
+            cited_by.append({"requirement": e["from_eid"], "sections": secs,
+                             "allocated_to": V.get(e["from_eid"], {}).get("props", {}).get("subsystem")})
+            for sec in secs:
+                if have and sec not in have:
+                    issues.append(f"{e['from_eid']} was derived from §{sec} of this document, and this revision has no "
+                                  f"section {sec}: the requirement's trace would point at nothing")
+    if cited_by:
+        out["requirements_derived_from_it"] = sorted(cited_by, key=lambda r: r["requirement"])
+
+    def owned(label: str) -> list[dict]:
+        """Vertices of a class anywhere under the document's owner (the owner itself left out)."""
+        under, grew = {owner}, True
+        while grew:
+            more = {e["from_eid"] for e in E if e["type"] == "PART_OF" and e["to_eid"] in under} - under
+            under |= more
+            grew = bool(more)
+        return [V[x] for x in sorted(under - {owner}) if x in V and V[x]["label"] == label]
+
+    def requirements_of_owner() -> list[str]:
+        return sorted(k for k, v in V.items() if v["label"] == "Requirement" and v["props"].get("subsystem") == owner)
+
+    if dtype in ("icd", "sdd", "ssdd", "stp") and owner not in V and owner not in in_baseline:
+        return                # nothing to set it against: the ontology check says what is wrong with the owner
+
+    if dtype == "icd":
+        # The interfaces the baseline gives the owner: does the document define what they carry?
+        rows, known_pgns = [], set()
+        for e in E:
+            if e["type"] != "INTERFACES_WITH" or owner not in (e["from_eid"], e["to_eid"]):
+                continue
+            message = e["props"].get("message", "")
+            known_pgns |= set(_PGN.findall(message))
+            words = [w for w in re.findall(r"[A-Za-z][A-Za-z0-9]+", message.split("(")[0]) if len(w) > 2][:1]
+            here = bool(message) and (_said(low, *words) or any(p in body for p in _PGN.findall(message)))
+            rows.append({"from": e["from_eid"], "to": e["to_eid"], "message": message, "status": e["props"].get("status"),
+                         "defined_in": e["props"].get("source_artifact") or None, "in_document": here})
+            if e["props"].get("source_artifact") == aid and message and not here:
+                issues.append(f"the baseline says {e['from_eid']} → {e['to_eid']} carries {message!r} as defined in this "
+                              "document, but the text does not mention it")
+        out["interfaces"] = rows
+        out["messages_not_in_baseline"] = sorted(set(_PGN.findall(body)) - known_pgns)
+        if not rows:
+            issues.append(f"the baseline has no interface from or to {owner}: an ICD describes one, so the interface "
+                          "has to be added to the baseline's `interfaces:` for the graph to show it")
+
+    elif dtype == "sdd":
+        # The design of one subsystem: its functions, and the requirements it is the design for.
+        fns = [{"id": f["eid"], "name": f["props"].get("name", ""),
+                "in_document": _said(low, f["eid"], f["props"].get("name", ""))} for f in owned("Function")]
+        out["functions"] = fns
+        out["functions_not_mentioned"] = [f["id"] for f in fns if not f["in_document"]]
+        reqs = requirements_of_owner()
+        out["requirements_cited"] = [r for r in reqs if r in named]
+        out["requirements_not_cited"] = [r for r in reqs if r not in named]
+
+    elif dtype == "ssdd":
+        # A system-level or vehicle-level design: the systems and subsystems under what it is attached to.
+        covers = [{"id": v["eid"], "class": v["label"], "name": v["props"].get("name", ""),
+                   "in_document": _said(low, v["eid"], v["props"].get("name", ""))}
+                  for label in ("System", "Subsystem") for v in owned(label)]
+        out["covers"] = covers
+        out["not_mentioned"] = [c["id"] for c in covers if not c["in_document"]]
+
+    elif dtype == "stp":
+        # A test plan: which of the subsystem's requirements it speaks of, and which have no test yet.
+        reqs = requirements_of_owner()
+        out["requirements_planned"] = [r for r in reqs if r in named]
+        out["requirements_not_mentioned"] = [r for r in reqs if r not in named]
+        out["untested_now"] = [r["eid"] for r in graph.untested_requirements() if r["subsystem"] == owner]
+
+    elif dtype == "str":
+        # A test report: a result per test case, set against the test cases and requirements in the graph.
+        verifies: dict[str, list[str]] = {}
+        for e in E:
+            if e["type"] == "VERIFIES":
+                verifies.setdefault(e["from_eid"], []).append(e["to_eid"])
+        docs_of_owner = {e["to_eid"] for e in E if e["type"] == "HAS_ARTIFACT" and e["from_eid"] == owner}
+        results: dict[str, set[str]] = {}
+        for line in body.splitlines():
+            ids = [x for x in _ID.findall(line) if x.startswith("TC-") or V.get(x, {}).get("label") == "TestCase"]
+            found = _RESULT.search(_ID.sub(" ", line))
+            if ids and found:
+                word = found[1].lower()
+                verdict = "pass" if word.startswith("pass") else "fail" if word.startswith("fail") else "not run"
+                for x in ids:
+                    results.setdefault(x, set()).add(verdict)
+        rows = []
+        for tc, verdicts in sorted(results.items()):
+            known = V.get(tc, {}).get("label") == "TestCase"
+            rows.append({"test_case": tc, "result": "/".join(sorted(verdicts)), "exists": known,
+                         "defined_in": V.get(tc, {}).get("props", {}).get("source_artifact") if known else None,
+                         "verifies": sorted(verifies.get(tc, []))})
+            if not known:
+                issues.append(f"reports a result for {tc}, which no test description in the graph defines")
+            if len(verdicts) > 1:
+                issues.append(f"{tc}: reported with more than one result ({', '.join(sorted(verdicts))})")
+        out["results"] = rows
+        out["requirements_with_a_failed_test"] = sorted({r for row in rows if "fail" in row["result"] for r in row["verifies"]})
+        out["test_cases_without_a_result"] = sorted(
+            k for k, v in V.items() if v["label"] == "TestCase" and v["props"].get("source_artifact") in docs_of_owner
+            and k not in results)
+        if not rows:
+            issues.append("no test results found: a line or table row with a test case id (TC-…) and Pass, Fail, "
+                          "Blocked or Not run")
 
 
 # ── A3 ───────────────────────────────────────────────────────────────────────

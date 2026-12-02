@@ -144,6 +144,13 @@ Branch `feature/word-diagrams-endpoint-failover` (not merged).
   attached somewhere the subsystem is not under; documents of other subsystems and the vehicle's own never warn.
   Worked example of a vehicle-level link: `data/briefs/SRS-ENG-001.yaml` now lists `SSDD-LTV-001` (staged) and the
   reference draft has `SYS-SRS-ENG-041 … Traces to: SSDD-LTV-001 §2` with `SW-SRS-ENG-021` under it.
+- **Every document type is reviewed via the inbox**: `intake._review_against_graph` (called by `review_document`)
+  adds checks for all types (sections/text present, named tree ids and cited documents/requirements exist,
+  requirements derived from the document still find their sections) and per-type facts for `icd`, `sdd`, `ssdd`,
+  `stp`, `str`; `srs` and `std` keep their own reading. `a2_document_review` / `a2_approval_request` in
+  `crew/config/tasks.yaml` say what to report for each. Tests: `tests/test_inbox_document_types.py` (one document
+  per type through `receive` → `ontology_check` → `review_document`, four of them through `ingest` / `undo`, one as
+  .docx). NOT run: the agents themselves, `crew.main inbox` end to end, PostgreSQL.
 - **Search-store utility**: `python -m crew.main ingest status | reload [--only ID …] [--fresh] [--with-graph] |
   reset --yes` (`crew/ingest_admin.py`, `tests/test_ingest_admin.py` with an in-memory store and embedder). New
   store helpers `sources()`, `collection_model()`, `drop_collection()` in `vectorstores/pgvector_store.py`. NOT run

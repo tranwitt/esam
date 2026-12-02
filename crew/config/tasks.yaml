@@ -56,7 +56,30 @@ a2_document_review:
     line or its wording, giving the id it should have, and every id that
     is not an SRS- id. Say which system requirement each software
     requirement traces to (traces_to), and which system requirements no
-    software requirement traces to (traced_by empty). If review_document returns baseline_from_diagrams, the
+    software requirement traces to (traced_by empty). For the other document
+    types report what the tool set against the baseline and the graph, as
+    lists, and judge the text itself: for an interface control document (ICD),
+    each interface of the owner (interfaces) with whether the document defines
+    its message (in_document), and any message the document defines that the
+    baseline has no interface for (messages_not_in_baseline), which the SE
+    may need to add to the baseline; check each message has an identifier, a
+    period or trigger, and its sender and receivers. For a software design
+    description (SDD), the subsystem's functions the design does not mention
+    (functions_not_mentioned) and how many of its requirements it cites
+    (requirements_cited, requirements_not_cited); say whether the design
+    explains how each function is realised. For a system or vehicle design
+    description (SSDD), the systems and subsystems under its owner that it
+    does not mention (not_mentioned); check that what it allocates to a
+    subsystem agrees with the baseline. For a test plan (STP), the
+    requirements it speaks of and those it does not (requirements_planned,
+    requirements_not_mentioned) and the ones with no test today
+    (untested_now). For a test report (STR), a table of results with the
+    requirements each test case verifies; name every failed or not-run test
+    case, the requirements with a failed test
+    (requirements_with_a_failed_test) and the test cases with no result
+    (test_cases_without_a_result). For every type, if the tool returns
+    requirements_derived_from_it, list them: those requirements cite sections
+    of this document, so say whether this revision still supports each. If review_document returns baseline_from_diagrams, the
     document's diagrams were analysed for the vehicle baseline: list every
     system and subsystem it would add (id, name, where it goes, which picture)
     and what an SE still has to supply for each, say whether they will be
@@ -74,8 +97,9 @@ a2_document_review:
     diagram as verified fact.
   expected_output: >
     A markdown review: a table per test case (or requirement) with the
-    comparison and verdict, the issues, what remains untested, and (for a
-    converted document) the conversion and its pictures.
+    comparison and verdict, or for the other document types the lists above;
+    the issues, what remains untested, and (for a converted document) the
+    conversion and its pictures.
   agent: researcher
 
 a2_approval_request:
@@ -89,7 +113,13 @@ a2_approval_request:
     attention lines), because the baseline will hold the converted text.
     Recommend INGEST only if the ontology check is OK and no test case is WEAKER
     than its requirement (or no requirement is untestable); otherwise DO NOT
-    INGEST, with the fix. Remind the SE that approval is theirs: they run
+    INGEST, with the fix. A document of another type (ICD, SDD, SSDD, STP, STR)
+    is recommended for ingestion when the ontology check is OK and the review
+    reports no issue that makes it wrong about the baseline (a name that is not
+    in the baseline, a section that requirements cite and it no longer has, an
+    interface the baseline assigns to it that it does not define). A failed test
+    in a test report does not stop its ingestion: the report is a fact; say
+    plainly which requirements it leaves failed. Remind the SE that approval is theirs: they run
     `python -m crew.main approve {run_id}` or `python -m crew.main reject {run_id}`.
   expected_output: >
     A markdown approval request of at most one page, ending with one line:
