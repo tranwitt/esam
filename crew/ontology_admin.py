@@ -75,7 +75,8 @@ def _attribute_options(p: argparse.ArgumentParser, adding: bool) -> None:
 
 
 def add_arguments(p: argparse.ArgumentParser) -> None:
-    sub = p.add_subparsers(dest="action", required=True, metavar="show | check | add | set | remove | undo | history")
+    sub = p.add_subparsers(dest="action", required=True, metavar="edit | show | check | add | set | remove | undo | history")
+    sub.add_parser("edit", help="change the ontology by answering questions: menus, a preview, then confirm")
     s = sub.add_parser("show", help="the ontology, or one part of it")
     s.add_argument("what", nargs="?", help="values, classes, documents, rules, words, a class or a value set")
     sub.add_parser("check", help="the ontology's own consistency, and the baseline against it")
@@ -186,6 +187,10 @@ def run(args, s: Settings | None = None) -> int:
         from esamkit.environment import load_profile, settings_for
         s = settings_for(load_profile(getattr(args, "env", None)))
     path = Path(s.ontology_yaml)
+
+    if args.action == "edit":
+        from crew import interactive
+        return interactive.ontology(s)
 
     if args.action == "show":
         try:
