@@ -252,6 +252,29 @@ afterwards.
 Interfaces and documents are not added here: interfaces are still typed into the YAML, documents arrive through
 `review` / `approve`.
 
+## Answering questions instead: `baseline edit`, `ontology edit`
+
+```bash
+python -m crew.main baseline edit      # add, change, remove, look, undo: from a menu
+python -m crew.main ontology edit      # rules, document types, attributes, values, words: from a menu
+```
+
+`crew/interactive.py` asks one question at a time and builds the command for you. No agent, no model, no
+extra packages (plain terminal input; colour when the terminal has it, off with `NO_COLOR=1`).
+
+- **Only what is allowed is offered.** Parents, classes, value sets, document types and rules are numbered
+  lists read from the files as they are now; a number or the id itself picks one. For a new entry, what the
+  ontology requires of it is asked (a subsystem: is it safety-critical?), and its optional attributes are one
+  list to pick from. An enum shows its values with their meanings.
+- **Preview, then confirm.** The lines that would be written are shown first (the command's own `--dry-run`).
+  Only `y` writes. A change the command refuses is refused here with the same reason, and no question follows.
+- **Keys.** Enter skips an optional answer; `x` leaves the action and writes nothing; `q` at the menu, or
+  Ctrl-D, ends the session.
+- **The same commands underneath.** Every change runs `baseline add | set | remove | undo` or `ontology add |
+  set | remove | undo`, so the checks, the undo history and the output are the same, and the equivalent command
+  line is printed after each change. The menus cover what those commands cover; `--force`, `--wbs` on a new
+  entry and `--reload-graph` remain command-line options.
+
 ## The ontology: show, check, add, set, remove, undo
 
 `crew/ontology_admin.py` changes `data/ontology/esam_ontology.yaml` from the command line. No agent and no

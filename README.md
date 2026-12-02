@@ -247,6 +247,29 @@ python -m crew.main ontology remove value os_class hypervisor
 python -m crew.main ontology undo                    # take the last change back
 ```
 
+**Rather answer questions than type options?** `python -m crew.main baseline edit` and
+`python -m crew.main ontology edit` open a menu in the terminal. You pick from numbered lists built from the
+baseline and the ontology (so only what is allowed is offered), see exactly the lines that would be written,
+and confirm with `y`. Nothing is written before that.
+
+```text
+── Add ─────────────────────────────────────────────────────────────────────
+  4  system     a system (Fire Control, Vehicle Electronics ...), in a variant
+  5  subsystem  a subsystem (an ECU, a controller, a bus), in a system
+What to add: 5
+Which System does it go in?
+In: SYS-FC
+Name of the subsystem: Fire Control Computer (FCC)
+safety critical: Can its failure contribute to a hazard? [y/n]: y
+── What would change ───────────────────────────────────────────────────────
+Would add Subsystem SUB-FCC (Fire Control Computer (FCC)), in SYS-FC: …
+Write this to the file? [y/N]: y
+```
+
+Enter skips an optional answer, `x` leaves the action without writing, `q` at the menu ends the session. Each
+change is made by the same command you could have typed (it is printed afterwards, so a session can be
+repeated or scripted), with the same checks, and "Undo the last change" in the menu takes it back.
+
 **What you add is held to the ontology's document rules.** The rules in `data/ontology/esam_ontology.yaml`
 (`ontology show rules`) say which documents each entry must have, and they cover systems and vehicles as well
 as subsystems:

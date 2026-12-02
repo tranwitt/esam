@@ -127,6 +127,11 @@ Branch `feature/word-diagrams-endpoint-failover` (not merged).
   `check_self` and the editor refuse a rule that could never be met. Tests: `tests/test_document_needs.py`
   (in-memory graph). `tests/test_health.py` (PostgreSQL) expectations were updated to the values the in-memory
   run gives but NOT run against a database. Sample corpus now reports V-001 and SYS-VETR as missing an SSDD.
+- **Interactive editing**: `python -m crew.main baseline edit` / `ontology edit` (`crew/interactive.py`,
+  `tests/test_interactive.py`): menus and questions on plain `input()`, each change built as the argv of the
+  existing command, run once with `--dry-run` (preview) and once for real after `y`. `Console(ask=, out=)` is
+  injectable, which is how the tests drive sessions; they fail if a question is added, dropped or reordered.
+  Not tried by a person at a real terminal (colour, line editing).
 - **Ontology editor**: `python -m crew.main ontology show | check | add | set | remove` for values, attributes,
   document types, required-document rules and the word lists (`esamkit/ontology_edit.py`, `crew/ontology_admin.py`,
   `tests/test_ontology_edit.py`). Text edits (comments kept), refused when the ontology's own check or the

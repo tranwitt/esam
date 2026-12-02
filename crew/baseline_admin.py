@@ -1,6 +1,7 @@
 """
 Add to the vehicle baseline from the command line, without editing YAML.
 
+    python -m crew.main baseline edit                      # answer questions instead: menus, a preview, confirm
     python -m crew.main baseline show                      # the tree: ids, names, WBS codes, documents
     python -m crew.main baseline check                     # the ontology check of the baseline, WBS standard included
     python -m crew.main baseline standard                  # the WBS numbers MIL-STD-881F Appendix G fixes
@@ -51,7 +52,8 @@ _OPTIONS = {"safety_critical": "safety_critical", "alias": "aliases", "os": "os_
 
 
 def add_arguments(p: argparse.ArgumentParser) -> None:
-    sub = p.add_subparsers(dest="action", required=True, metavar="show | check | standard | add | set | remove | undo | history")
+    sub = p.add_subparsers(dest="action", required=True, metavar="edit | show | check | standard | add | set | remove | undo | history")
+    sub.add_parser("edit", help="change the baseline by answering questions: menus, a preview, then confirm")
     sh = sub.add_parser("show", help="the vehicle tree, or one entry with all it has")
     sh.add_argument("id", nargs="?", help="an entry or a document: its attributes, where it sits, what hangs on it")
     sub.add_parser("check", help="the ontology check of the baseline")
@@ -134,6 +136,10 @@ def run(args, s: Settings | None = None, graph=None) -> int:
         s = settings_for(load_profile(getattr(args, "env", None)))
     onto = load_ontology(s.ontology_yaml)
     path = Path(s.baseline_yaml)
+
+    if args.action == "edit":
+        from crew import interactive
+        return interactive.baseline(s, graph=graph)
 
     if args.action == "show":
         if args.id:

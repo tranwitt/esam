@@ -30,9 +30,9 @@ ESAM crew runner.
     # The graph (derived from the baseline and its documents): rebuild or empty it. No agent, no model.
     python -m crew.main graph status | reload | reset --yes
     # The vehicle baseline: add a vehicle, family, variant, system, subsystem or function with simple inputs. No agent.
-    python -m crew.main baseline show [ID] | check | standard | add <kind> "Name" [--in ID] ... | set ID ... | remove ID | undo | history
+    python -m crew.main baseline edit | show [ID] | check | standard | add <kind> "Name" [--in ID] ... | set ID ... | remove ID | undo | history
     # The ontology: values, attributes, document types, required-document rules, classification words. No agent.
-    python -m crew.main ontology show | check | add <kind> ... | set attribute ... | remove <kind> ... | undo | history
+    python -m crew.main ontology edit | show | check | add <kind> ... | set attribute ... | remove <kind> ... | undo | history
     # The search store (the embedded chunks of the documents): re-ingest every document, or empty it. No agent.
     python -m crew.main ingest status | reload [--only ID ...] [--fresh] [--with-graph] | reset --yes
 
