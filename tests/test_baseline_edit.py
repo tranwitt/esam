@@ -399,3 +399,179 @@ def test_command_line(path, capsys):
 def test_the_crew_command_line_offers_it():
     text = (baseline_admin.ROOT / "crew" / "main.py").read_text()
     assert 'add("baseline", cmd_baseline' in text and "baseline_admin.add_arguments(bl)" in text
+
+
+# ── changing one entry: baseline set ─────────────────────────────────────────
+
+def changed(before: str, after: str) -> tuple[list[str], list[str]]:
+    a, b = before.split("\n"), after.split("\n")
+    return [x for x in a if x not in b], [x for x in b if x not in a]
+
+
+def test_set_changes_one_entry_and_nothing_else(path):
+    before = path.read_text()
+    res = be.set_entry("SUB-DCL", path, ONTO, name="Driver  Display",
+                       attributes={"safety_critical": "yes", "safety_classification": "SwCI 3", "aliases": ["dash", "cluster"]})
+    assert res["changes"] == ["name: 'Driver Digital Cluster' → 'Driver Display'", "safety_critical: False → True",
+                              "aliases: ['cluster', 'instrument cluster', 'DCL'] → ['dash', 'cluster']",
+                              "safety_classification: (not set) → SwCI 3"]
+    assert res["id"] == "SUB-DCL" and res["written"] and res["undo"]
+    assert changed(before, path.read_text()) == (
+        ['                  name: "Driver Digital Cluster"', '                  aliases: ["cluster", "instrument cluster", "DCL"]'],
+        ['                  name: "Driver Display"', '                  aliases: ["dash", "cluster"]',
+         '                  safety_classification: "SwCI 3"'])        # (its safety_critical line changed too: other entries have the same text)
+    assert len(path.read_text().split("\n")) == len(before.split("\n")) + 1
+    text = path.read_text()
+    assert '                  j1939_source_address: 23      # "Instrument Cluster #1"\n' in text          # the comment on its line stays
+    assert text.index('safety_classification: "SwCI 3"') < text.index("- id: FN-DCL-BRKWARN")          # among its own attributes
+    node = find_node(yaml.safe_load(text), "SUB-DCL")[1]
+    assert node["name"] == "Driver Display" and node["safety_critical"] is True and [f["id"] for f in node["functions"]] == [
+        "FN-DCL-BRKWARN", "FN-DCL-NVG"]
+
+    be.set_entry("SUB-DCL", path, ONTO, unset=["safety_classification", "os_class"])
+    assert "os_class" not in find_node(yaml.safe_load(path.read_text()), "SUB-DCL")[1]
+    be.set_entry("FN-DCL-NVG", path, ONTO, attributes={"description": "Dims the display for night-vision goggles."})
+    be.set_entry("V-001", path, ONTO, name="SYNTH-LTV Ground Vehicle System Mk2")                       # the first vehicle too
+    be.set_entry("VAR-001", path, ONTO, name="Lead Variant (Utility, 4x4)")
+    data = yaml.safe_load(path.read_text())
+    assert data["vehicle"]["name"].endswith("Mk2") and find_node(data, "VAR-001")[1]["name"].endswith("4x4)")
+    assert find_node(data, "FN-DCL-NVG")[1]["description"].startswith("Dims the display")
+    assert check_baseline(ONTO, data, settings.documents_dir) == []
+    # the graph loader sees every change
+    base = load_baseline(path)
+    assert base.vertex("SUB-DCL").props["name"] == "Driver Display" and "os_class" not in base.vertex("SUB-DCL").props
+    assert base.vertex("V-001").props["name"].endswith("Mk2")
+
+
+def test_set_can_move_and_rename_an_entry(path):
+    before = yaml.safe_load(path.read_text())
+    res = be.set_entry("SUB-DCL", path, ONTO, parent="SYS-PWR")                       # with its functions
+    assert res["changes"] == ["moved: from SYS-VETR into SYS-PWR"]
+    data = yaml.safe_load(path.read_text())
+    assert [x["id"] for x in find_node(data, "SYS-PWR")[1]["subsystems"]] == ["SUB-ENG-ECM", "SUB-DCL"]
+    assert [x["id"] for x in find_node(data, "SYS-VETR")[1]["subsystems"]] == ["SUB-J1939-BB"]
+    assert find_node(data, "SUB-DCL")[1] == find_node(before, "SUB-DCL")[1]            # nothing of it was lost on the way
+
+    res = be.set_entry("FN-DCL-NVG", path, ONTO, parent="SUB-ENG-ECM")                # into a subsystem that had no functions
+    assert [f["id"] for f in find_node(yaml.safe_load(path.read_text()), "SUB-ENG-ECM")[1]["functions"]] == ["FN-DCL-NVG"]
+    be.set_entry("FN-DCL-BRKWARN", path, ONTO, parent="SUB-ENG-ECM")                  # ... and the one it leaves is then empty
+    assert find_node(yaml.safe_load(path.read_text()), "SUB-DCL")[1]["functions"] == []
+
+    # a new id: interfaces and the documents attached to it follow
+    res = be.set_entry("SUB-BRK-ECU", path, ONTO, new_id="SUB-ABS-ECU")
+    assert res["id"] == "SUB-ABS-ECU" and "reference(s) in interfaces and documents' attachments followed" in res["changes"][0]
+    data = yaml.safe_load(path.read_text())
+    assert "SUB-BRK-ECU" not in path.read_text().replace("# ", "")
+    assert {a["id"] for a in data["artifacts"] if a["attached_to"] == "SUB-ABS-ECU"} == {"ICD-BRK-001", "SDD-BRK-001", "SRS-BRK-001"}
+    assert data["interfaces"][0]["from"] == "SUB-ABS-ECU" and "documents that mention SUB-BRK-ECU" in res["notes"][0]
+    assert check_baseline(ONTO, data, settings.documents_dir) == []
+    base = load_baseline(path)
+    assert ("SUB-ABS-ECU", "SYS-SUSP") in {(e.from_eid, e.to_eid) for e in base.edges if e.type == "PART_OF"}
+
+    # a system moved to another variant keeps its number under the new code; a variant's new code takes its systems along
+    be.add("variant", "Ambulance", path, ONTO)
+    res = be.set_entry("SYS-PWR", path, ONTO, parent="VAR-002")
+    assert res["changes"] == ["WBS code: 1.1.1.7 → 1.1.2.7", "moved: from VAR-001 into VAR-002"]
+    res = be.set_entry("VAR-002", path, ONTO, wbs="4")
+    assert res["changes"] == ["WBS code: 1.1.2 → 1.1.4 (and the codes under it)"]
+    data = yaml.safe_load(path.read_text())
+    assert find_node(data, "SYS-PWR")[1]["wbs_code"] == "1.1.4.7" and check_baseline(ONTO, data, settings.documents_dir) == []
+
+
+def test_set_on_a_document_changes_its_name_attachment_and_part(path):
+    before = path.read_text()
+    res = be.set_entry("ICD-BRK-001", path, ONTO, name='Brake ECU J1939 ICD, "issue 2"', part="1 of 2")
+    assert res["class"] == "DesignArtifact"
+    assert changed(before, path.read_text()) == (
+        ['  - { id: ICD-BRK-001,  name: "Brake ECU J1939 Interface Control Document", type: icd,  revision: A, attached_to: SUB-BRK-ECU, file: ICD-BRK-001.md }'],
+        ['  - { id: ICD-BRK-001,  name: "Brake ECU J1939 ICD, \\"issue 2\\"", type: icd,  revision: A, attached_to: SUB-BRK-ECU, part: "1 of 2", file: ICD-BRK-001.md }'])
+    be.set_entry("ICD-BRK-001", path, ONTO, unset=["part"])
+    be.set_entry("SSDD-PWR-001", path, ONTO, parent="V-001")                           # a system document made a vehicle document
+    arts = {a["id"]: a for a in yaml.safe_load(path.read_text())["artifacts"]}
+    assert "part" not in arts["ICD-BRK-001"] and arts["SSDD-PWR-001"]["attached_to"] == "V-001"
+    assert ("V-001", "SSDD-PWR-001") in {(e.from_eid, e.to_eid) for e in load_baseline(path).edges if e.type == "HAS_ARTIFACT"}
+
+
+@pytest.mark.parametrize("eid, kw, message", [
+    ("SUB-DCL", {}, "nothing to change"),
+    ("SUB-DCL", {"name": "Driver Digital Cluster"}, "nothing to change"),
+    ("SUB-DCL", {"unset": ["safety_critical"]}, "required attribute 'safety_critical' is missing"),
+    ("SUB-DCL", {"unset": ["repo_url"]}, "has no `repo_url` to take off"),
+    ("SUB-DCL", {"unset": ["functions"]}, "cannot be taken off"),
+    ("SUB-DCL", {"attributes": {"os_class": "linux"}}, "os_class = 'linux': not an allowed value"),
+    ("SUB-DCL", {"attributes": {"colour": "red"}}, "'colour' is not an attribute of a Subsystem"),
+    ("SUB-DCL", {"wbs": "3"}, "has no WBS code of its own"),
+    ("SUB-DCL", {"new_id": "SUB-J1939-BB"}, "already used"),
+    ("SUB-DCL", {"new_id": "DISPLAY"}, "not in the form of a Subsystem id"),
+    ("SUB-DCL", {"parent": "VAR-001"}, "VAR-001 is a Variant; a subsystem goes in a System"),
+    ("SUB-DCL", {"parent": "SYS-NOPE"}, "SYS-NOPE is not in the baseline"),
+    ("SUB-DCL", {"part": "1 of 2"}, "--part goes with a document"),
+    ("SYS-SUSP", {"name": "Chassis"}, "WBS 1.1.1.5 is 'Suspension/Steering'"),
+    ("SYS-PWR", {"wbs": "9"}, "WBS 1.1.1.9 is 'Fire Control'"),
+    ("SYS-PWR", {"wbs": "1.1.1.6"}, "WBS 1.1.1.6 is"),
+    ("VAR-001", {"wbs": "2"}, "the lead variant is 1.1.1"),
+    ("V-001", {"parent": "V-001"}, "a vehicle is at the top"),
+    ("V-001", {"wbs": "2"}, "a ground vehicle system is 1.0"),
+    ("ICD-BRK-001", {"parent": "V-001"}, "a document of type ICD is attached to a Subsystem; V-001 is a Vehicle"),
+    ("ICD-BRK-001", {"attributes": {"revision": "B"}}, "change by bringing a new revision in through `review` / `approve`"),
+    ("ICD-BRK-001", {"new_id": "ICD-BRK-002"}, "ICD-BRK-001 is a document"),
+    ("ICD-BRK-001", {"part": "second"}, 'a part is written "2 of 3"'),
+    ("ICD-BRK-001", {"unset": ["part"]}, "has no part to take off"),
+    ("ICD-BRK-001", {}, "say what to change: --name, --attached-to or --part"),
+    ("SW-SRS-BRK-010", {"name": "x"}, "a requirement is read out of a document, so it is changed there"),
+    ("TC-BRK-010", {"name": "x"}, "a test case is read out of a document"),
+    ("SUB-NOPE", {"name": "x"}, "SUB-NOPE is not in the baseline$"),
+])
+def test_what_set_refuses_leaves_the_file_as_it_was(path, eid, kw, message):
+    before = path.read_bytes()
+    with pytest.raises(be.BaselineEditError, match=message):
+        be.set_entry(eid, path, ONTO, **kw)
+    assert path.read_bytes() == before and list(path.parent.iterdir()) == [path]
+
+
+def test_set_is_undone_like_any_change_and_dry_run_writes_nothing(path):
+    before = path.read_text()
+    res = be.set_entry("SUB-DCL", path, ONTO, name="Driver Display", parent="SYS-PWR", new_id="SUB-DISPLAY", dry_run=True)
+    assert res["written"] is False and len(res["changes"]) == 3 and path.read_text() == before
+    be.set_entry("SUB-DCL", path, ONTO, name="Driver Display", parent="SYS-PWR", new_id="SUB-DISPLAY")
+    assert be.history(path)[0]["change"].startswith("set SUB-DCL: name: 'Driver Digital Cluster' → 'Driver Display'; moved: from SYS-VETR")
+    assert find_node(yaml.safe_load(path.read_text()), "SUB-DISPLAY")[1]["name"] == "Driver Display"
+    assert be.undo(path, ONTO)["change"].startswith("set SUB-DCL")
+    assert path.read_text() == before
+
+
+def test_describe_shows_one_entry_with_what_hangs_on_it(path):
+    lines = be.describe("SUB-BRK-ECU", path)
+    assert lines[0] == "SUB-BRK-ECU  (Subsystem)" and "  in                       SYS-SUSP" in lines
+    assert "  holds                    FN-BRK-SLIP, FN-BRK-STATUS" in lines
+    assert "  documents                ICD-BRK-001, SDD-BRK-001, SRS-BRK-001" in lines
+    assert "  interface                SUB-BRK-ECU → SUB-J1939-BB: EBC1 (PGN 61441)" in lines
+    assert be.describe("SSDD-SUSP-001", path)[0] == "SSDD-SUSP-001  (document, type ssdd)"
+    with pytest.raises(be.BaselineEditError, match="a requirement is read out of a document"):
+        be.describe("SYS-SRS-BRK-040", path)
+
+
+def test_the_graph_follows_a_changed_entry_after_a_reload(path, capsys):
+    s = replace(settings, baseline_yaml=path)
+    graph = FakeGraph()
+    assert baseline_admin.run(cli("set", "SUB-DCL", "--name", "Driver Display", "--safety-critical", "yes", "--in", "SYS-PWR",
+                                  "--reload-graph"), s=s, graph=graph) == 0
+    out = capsys.readouterr().out
+    assert "Changed Subsystem SUB-DCL:\n  name: 'Driver Digital Cluster' → 'Driver Display'" in out
+    assert "To take this back: python -m crew.main baseline undo" in out and "Graph reloaded from the baseline." in out
+    assert graph.v["SUB-DCL"]["props"]["name"] == "Driver Display" and graph.v["SUB-DCL"]["props"]["safety_critical"] is True
+    assert ("SUB-DCL", "PART_OF", "SYS-PWR") in graph.e and ("SUB-DCL", "PART_OF", "SYS-VETR") not in graph.e
+    # the requirements of its SRS are still allocated to it
+    assert ("SW-SRS-DCL-010", "ALLOCATED_TO", "SUB-DCL") in graph.e
+
+    assert baseline_admin.run(cli("show", "SUB-DCL"), s=s) == 0
+    assert "  in                       SYS-PWR" in capsys.readouterr().out
+    assert baseline_admin.run(cli("set", "SUB-DCL", "--unset", "os_class", "--alias", "dash", "--set", "repo_url=https://git.example/dcl",
+                                  "--dry-run"), s=s) == 0
+    assert "Would change Subsystem SUB-DCL" in capsys.readouterr().out
+    assert baseline_admin.run(cli("set", "SW-SRS-DCL-010", "--name", "x"), s=s) == 1
+    assert "NOT CHANGED: SW-SRS-DCL-010 is not in the baseline: a requirement is read out of a document" in capsys.readouterr().out
+    assert baseline_admin.run(cli("set", "ICD-BRK-001", "--attached-to", "SUB-DCL", "--name", "Brake ICD"), s=s) == 0
+    assert "attached to: SUB-BRK-ECU → SUB-DCL" in capsys.readouterr().out
+    assert baseline_admin.run(cli("undo"), s=s) == 0 and baseline_admin.run(cli("undo"), s=s) == 0
+    assert path.read_text() == settings.baseline_yaml.read_text()

@@ -151,6 +151,11 @@ Branch `feature/word-diagrams-endpoint-failover` (not merged).
   `crew/config/tasks.yaml` say what to report for each. Tests: `tests/test_inbox_document_types.py` (one document
   per type through `receive` → `ontology_check` → `review_document`, four of them through `ingest` / `undo`, one as
   .docx). NOT run: the agents themselves, `crew.main inbox` end to end, PostgreSQL.
+- **Editing an existing node**: `baseline set ID …` (`baseline_edit.set_entry`) changes a tree entry's name,
+  attributes (`--set`, `--unset`), WBS code (descendants follow), id (interface and attachment references follow)
+  or parent (`--in`, block moved and re-indented), and a document's name / `attached_to` / part (fields rewritten
+  in place on its line). `baseline show ID` (`describe`). Requirements and test cases are refused with the reason
+  (derived from documents). Same validation, history and undo as `add`. Interfaces have no command yet.
 - **Search-store utility**: `python -m crew.main ingest status | reload [--only ID …] [--fresh] [--with-graph] |
   reset --yes` (`crew/ingest_admin.py`, `tests/test_ingest_admin.py` with an in-memory store and embedder). New
   store helpers `sources()`, `collection_model()`, `drop_collection()` in `vectorstores/pgvector_store.py`. NOT run

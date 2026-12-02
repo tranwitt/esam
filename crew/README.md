@@ -147,7 +147,7 @@ health check 5 says "reload the graph". None of the three touches the baseline, 
 store. All take `--env <profile>`; `python -m crew.graph_admin …` is the same without the crew's other
 dependencies.
 
-## The vehicle baseline: show, check, standard, add, remove, undo
+## The vehicle baseline: show, check, standard, add, set, remove, undo
 
 `crew/baseline_admin.py` adds to `data/baseline/vehicle_decomposition.yaml` from simple inputs: a name, and
 where it goes. No agent and no model; the work is in `esamkit/baseline_edit.py`.
@@ -160,6 +160,9 @@ python -m crew.main baseline add subsystem "Turret Drive Controller (TDC)" --in 
 python -m crew.main baseline add function "Turret slew control" --in SUB-TDC --description "Drives the turret to the commanded bearing."
 python -m crew.main baseline add vehicle "SYNTH-MTV Medium Tactical Vehicle"
 python -m crew.main baseline add variant "Ambulance" --in FAM-001
+python -m crew.main baseline show SUB-TDC
+python -m crew.main baseline set SUB-TDC --name "Turret Drive Unit" --set supplier=Acme
+python -m crew.main baseline set SUB-TDC --in SYS-VETR
 python -m crew.main baseline remove FN-TDC-TSC
 python -m crew.main baseline undo
 python -m crew.main baseline history
@@ -214,6 +217,21 @@ afterwards.
 - **More than one vehicle.** The first vehicle stays under `vehicle:`; others are listed under `vehicles:`,
   written the same way. Each is a ground vehicle system of its own, so each WBS starts at `1.0` and the codes
   repeat from one vehicle to the next. Ids, not WBS codes, tell their entries apart.
+- **`set ID …` changes an entry that is already there**, with the same checks as `add`:
+
+  | Option | Does |
+  |---|---|
+  | `--name "…"` | renames it (a system at a standard WBS number can only take a name the standard gives that number) |
+  | the attribute options of `add`, `--set key=value` | sets attributes; `--alias` replaces the list |
+  | `--unset key` | takes an attribute off (a required one is refused) |
+  | `--wbs CODE` | family, variant, system: a new code; the codes of what is under it follow |
+  | `--id NEW-ID` | a new id; `from:` / `to:` in interfaces and `attached_to:` of documents follow. Documents that mention the old id in their text are not changed |
+  | `--in PARENT` | moves it, with everything under it, to another parent of the right kind; a system keeps its number under the new variant's code |
+  | on a document: `--name`, `--attached-to ID`, `--part "1 of 2"`, `--unset part` | only those fields of its line are rewritten |
+
+  `show ID` prints one entry with its attributes, parent, children, documents and interfaces. A requirement or a
+  test case is refused with the reason: it is read out of its document, so the document is what changes
+  (`review` / `approve`), and the graph follows. Interfaces are still typed in the file.
 - **`remove`** takes out an entry only when nothing is under it, no document is attached to it and no interface
   uses it. Documents leave through the intake pipeline's undo, not here.
 - **`undo`** takes the last `add` or `remove` back, putting the file exactly as it was; run it again for the
