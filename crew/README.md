@@ -320,6 +320,28 @@ disabled in this environment.
 | A3 ingest | Researcher | `ingest_document` | the tool refuses without a recorded approval, and re-runs the ontology check first |
 | A4 verify | SE Reviewer | `verify_ingestion`, `health_report` | the tool: chunks stored, attached in the graph, test cases + VERIFIES links, search finds it, integrity passes, health before vs after; VERIFIED / NOT VERIFIED |
 
+**Every document type is reviewed, not only test descriptions.** Whatever arrives in `work/inbox/` is found, read,
+classified by its id and header, checked against the ontology and then reviewed. `review_document` reads the text
+and sets it against the baseline and the graph, with no model involved; the Researcher reports those facts and
+judges the wording. A type the ontology does not have (say `OCD-…`) is stopped at the ontology check; add it with
+`ontology add document-type` and it is reviewed like the rest.
+
+| Type | What the review sets against the baseline and the graph |
+|---|---|
+| every type | Has it sections and text? Every system, subsystem and function id it names is in the baseline; every document and requirement it cites exists. Requirements already derived from it (`SOURCED_FROM`) with the sections they cite: a new revision that no longer has a cited section is an issue |
+| `srs` | Every requirement with its level (system / software), what it traces to and derives from, duplicates, missing "shall" |
+| `std` | Every test case with its method and pass criteria beside the text of each requirement it verifies; what stays untested |
+| `icd` | The owner's interfaces in the baseline and whether the text defines each message; messages (PGNs) it defines that the baseline has no interface for. An interface the baseline says this document defines, and it does not mention, is an issue |
+| `sdd` | The subsystem's functions the design mentions and does not; which of the subsystem's requirements it cites |
+| `ssdd` | The systems and subsystems under what it is attached to (a system, or the vehicle) that it mentions and does not |
+| `stp` | Which of the subsystem's requirements the plan speaks of, which it does not, and which have no test today |
+| `str` | A result per test case (pass / fail / not run) with the requirements each verifies; requirements with a failed test; test cases of the subsystem with no result. A result for a test case no STD defines is an issue |
+
+"Issues" are what makes a document wrong about the baseline; the other lists are for the reviewer to weigh (a
+design need not name every function). A failed test in a test report does not stop its ingestion: the report is
+a fact, and the approval request says which requirements it leaves failed. There is no section-by-section check
+against a data item description for these types: the standards library holds the SRS's (DI-IPSC-81433A) only.
+
 **Word documents and pictures.** `review` and `inbox` take `.md .txt .docx .doc .rtf` and picture files.
 The file is converted to markdown once, when it arrives (`esamkit/readers.py`); the agents review that
 markdown, the approval request says it was converted and by what, and lists every picture with how it was
