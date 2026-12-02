@@ -203,6 +203,12 @@ def run(args, s: Settings | None = None, graph=None) -> int:
                   + f":\n\n{res['text']}\n")
             for note in res["notes"]:
                 print(f"Note: {note}")
+            if not args.dry_run:                          # what the ontology's rules now ask of what was added
+                for eid, lines in be.needs(path, [c["id"] for c in res["created"]], onto).items():
+                    print(f"Documents the ontology's rules require of {eid}:\n" + "\n".join(lines))
+                    if any("MISSING" in ln for ln in lines):
+                        print("  Until they are ingested (python -m crew.main review <file>), the health report and the "
+                              "Cockpit list them as missing.")
             nxt = {"Vehicle": f"add system \"...\" --in {res['created'][-1]['id']}" if rest else f"add family \"...\" --in {first['id']}",
                    "VehicleFamily": f"add variant \"...\" --in {first['id']}", "Variant": f"add system \"...\" --in {first['id']}",
                    "System": f"add subsystem \"...\" --in {first['id']} --safety-critical yes|no",

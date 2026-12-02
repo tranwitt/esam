@@ -669,7 +669,21 @@ def describe(eid: str, baseline_yaml: Path) -> list[str]:
     for i in data.get("interfaces") or []:
         if eid in (i.get("from"), i.get("to")):
             out.append(f"  {'interface':<24} {i.get('from')} → {i.get('to')}: {i.get('message', '')}")
+    need = needs(baseline_yaml, [eid]).get(eid) or []
+    if need:
+        out += ["", "Documents the ontology's rules require of it:"] + need
     return out
+
+
+def needs(baseline_yaml: Path, ids: list[str], onto: Ontology | None = None) -> dict[str, list[str]]:
+    """{id: lines saying which documents the ontology's rules require of it and whether it has them},
+    for the ids that some rule applies to (a subsystem, a system, a vehicle)."""
+    from .coverage import document_needs, needs_lines, snapshot_of_baseline
+    try:
+        found = document_needs(snapshot_of_baseline(load_baseline(Path(baseline_yaml))), onto or default_ontology())
+    except Exception:
+        return {}
+    return {eid: lines for eid in ids if (lines := needs_lines(eid, found, onto))}
 
 
 def _derived_hint(eid: str) -> str:

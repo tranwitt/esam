@@ -247,6 +247,26 @@ python -m crew.main ontology remove value os_class hypervisor
 python -m crew.main ontology undo                    # take the last change back
 ```
 
+**What you add is held to the ontology's document rules.** The rules in `data/ontology/esam_ontology.yaml`
+(`ontology show rules`) say which documents each entry must have, and they cover systems and vehicles as well
+as subsystems:
+
+| Applies to | When | Must have |
+|---|---|---|
+| a subsystem | it is software | SRS, SDD |
+| a subsystem | it is safety-critical software | STD |
+| a subsystem | it has an interface | ICD |
+| every system | always | SSDD |
+| every vehicle | always | SSDD |
+
+`baseline add` ends by listing what the new system, subsystem or vehicle must have (`SSDD  MISSING …`), and
+`baseline show ID` says for any entry which it has, which are covered and which are missing. A document of the
+type on what the entry is part of counts: a vehicle-level SSDD covers the vehicle's systems, which then read
+`covered by SSDD-LTV-001 (on V-001)`. Adding an entry is never refused for lacking documents (they come later,
+through the inbox); until then the health report (check 1 and the roll-up) and the Cockpit dashboard list them
+as missing. To change what is required: `ontology add rule --applies-to System --require ssdd --why "…"`, or
+`ontology remove rule N`.
+
 **How to tell that the file was changed.** Every command ends by saying what happened to the file, with its
 full path:
 

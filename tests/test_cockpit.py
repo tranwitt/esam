@@ -34,7 +34,11 @@ def test_cockpit_payload(client):
     # what each subsystem must have comes from the ontology's rules
     assert {k: sorted(v) for k, v in data["required"].items()} == {
         "SUB-BRK-ECU": ["icd", "sdd", "srs", "std"], "SUB-DCL": ["icd", "sdd", "srs"],
-        "SUB-J1939-BB": ["icd"], "SUB-ENG-ECM": ["icd"]}
+        "SUB-J1939-BB": ["icd"], "SUB-ENG-ECM": ["icd"],
+        "V-001": ["ssdd"], "SYS-SUSP": ["ssdd"], "SYS-VETR": ["ssdd"], "SYS-PWR": ["ssdd"]}   # rules 4 and 5
+    # a system or vehicle: has its own, is covered from above, or is missing it
+    assert data["needs"]["SYS-SUSP"]["required"]["ssdd"]["documents"] == ["SSDD-SUSP-001"]
+    assert data["needs"]["SYS-VETR"]["required"]["ssdd"]["missing"] and data["needs"]["V-001"]["required"]["ssdd"]["missing"]
     # the headline finding: the safety-critical brake ECU has no test description
     assert "SUB-BRK-ECU" in data["gaps"]["std"]
     assert "SUB-BRK-ECU" not in data["gaps"]["icd"]

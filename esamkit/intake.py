@@ -198,10 +198,14 @@ def ontology_check(onto: Ontology, baseline_yaml: Path, entry: dict) -> dict:
     owner_class, owner = find_node(data, entry.get("attached_to")) or (None, None)
     subsystem = owner if owner_class == "Subsystem" else None
     required = {}
-    if subsystem is not None:
-        has_ifaces = any(entry.get("attached_to") in (i.get("from"), i.get("to")) for i in data.get("interfaces") or [])
-        required = onto.required_documents({**subsystem, "safety_critical": subsystem.get("safety_critical") is True},
-                                           has_ifaces)
+    if owner is not None:                                 # a subsystem, a system or the vehicle: what its rules ask for
+        try:
+            from .baseline import load_baseline
+            from .coverage import document_needs, snapshot_of_baseline
+            needs = document_needs(snapshot_of_baseline(load_baseline(baseline_yaml)), onto)
+            required = {t: r["why"] for t, r in needs.get(entry.get("attached_to"), {}).get("required", {}).items()}
+        except Exception:
+            required = {}
     dtype = onto.document_types.get(entry.get("type", ""), {})
     # Other documents of this type on the same owner: this one is in addition to them, not a replacement.
     same = lambda a: (str(a.get("type", "")).lower() == str(entry.get("type", "")).lower()        # noqa: E731

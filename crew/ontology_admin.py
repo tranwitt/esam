@@ -10,6 +10,7 @@ Change the ontology from the command line, without editing YAML.
     python -m crew.main ontology add attribute Subsystem tier --type enum --values supplier_tier
     python -m crew.main ontology add document-type sss "System/Subsystem Specification" --attaches-to Vehicle System
     python -m crew.main ontology add rule --when software has_interfaces --require icd --why "Interfaced software has an ICD."
+    python -m crew.main ontology add rule --applies-to System --require ssdd --why "Each system has a design description."
     python -m crew.main ontology add word software bootloader
     python -m crew.main ontology add answer icd "can bus" "baud rate"
     python -m crew.main ontology add synonym icd "interface sheet"
@@ -100,7 +101,10 @@ def add_arguments(p: argparse.ArgumentParser) -> None:
     x.add_argument("--attaches-to", nargs="+", metavar="CLASS", help="what it may be attached to (left out: Subsystem)")
     changing.append(x)
     x = kinds.add_parser("rule", help="a required-documents rule")
-    x.add_argument("--when", nargs="+", required=True, metavar="CONDITION", help=", ".join(oe.CONDITIONS))
+    x.add_argument("--when", nargs="*", default=[], metavar="CONDITION",
+                   help=", ".join(oe.CONDITIONS) + " (for a system or vehicle: of something under it; may be left out)")
+    x.add_argument("--applies-to", nargs="+", metavar="CLASS",
+                   help="what the rule is about: Subsystem (when left out), System, Vehicle")
     x.add_argument("--require", nargs="+", required=True, metavar="TYPE", help="the document types it requires")
     x.add_argument("--why", required=True, help="the reason, in quotes")
     changing.append(x)
@@ -168,7 +172,7 @@ def _change(args, edit: oe.Edit) -> dict:
         return edit.add_document_type(args.code, args.name, args.standard, args.answers, args.synonyms, args.attaches_to) \
             if adding else edit.remove_document_type(args.code)
     if args.kind == "rule":
-        return edit.add_rule(args.when, args.require, args.why) if adding else edit.remove_rule(args.number)
+        return edit.add_rule(args.when, args.require, args.why, args.applies_to) if adding else edit.remove_rule(args.number)
     if args.kind == "word":
         return edit.word(args.level, args.words, add=adding)
     if args.kind == "answer":

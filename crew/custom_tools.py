@@ -17,6 +17,7 @@ from crewai.tools import BaseTool
 from pydantic import BaseModel, Field, PrivateAttr
 
 from esamkit.ontology import part_sets
+from esamkit.coverage import document_needs
 from esamkit.traceability import derived_from, level_of_id, sources_of
 from esamkit.usage import UsageLedger
 
@@ -193,13 +194,15 @@ class WalkGraphTool(WorkbenchTool):
 
 
 class SubsystemInput(BaseModel):
-    subsystem_id: str = Field(..., description="Subsystem id, e.g. SUB-BRK-ECU")
+    subsystem_id: str = Field(..., description="Subsystem id, e.g. SUB-BRK-ECU (or a system or vehicle id)")
 
 
 class CheckCoverageTool(WorkbenchTool):
     name: str = "check_coverage"
     description: str = ("Which documents the ontology's rules require for a subsystem, and which are present "
-                        "or MISSING; plus its requirements with no verifying test case.")
+                        "or MISSING; plus its requirements with no verifying test case. Also takes a system or "
+                        "vehicle id (SYS-PWR, V-001): the documents its rules require and whether it has them, "
+                        "is covered by one on what it is part of, or lacks them.")
     args_schema: type[BaseModel] = SubsystemInput
 
     def _call(self, subsystem_id: str, **_) -> str:
@@ -207,8 +210,16 @@ class CheckCoverageTool(WorkbenchTool):
         snap = wb.graph.snapshot()
         V = {v["eid"]: v for v in snap["vertices"]}
         sub = V.get(subsystem_id)
-        if not sub or sub["label"] != "Subsystem":
-            return f"{subsystem_id} is not a subsystem in the graph."
+        if sub and sub["label"] != "Subsystem":           # a system, a vehicle ...: what its own rules ask for
+            entry = document_needs(snap, wb.onto).get(subsystem_id)
+            if entry is None:
+                return f"No rule of the ontology requires documents of a {sub['label']} ({subsystem_id})."
+            return _dump({"entry": subsystem_id, "class": entry["class"], "name": entry["name"],
+                          "required": {t: {"present": (r["documents"] or "MISSING") if not r["covered_by"] or r["documents"]
+                                           else f"covered by {', '.join(c['document'] + ' on ' + c['on'] for c in r['covered_by'])}",
+                                           "why": r["why"]} for t, r in entry["required"].items()}})
+        if not sub:
+            return f"{subsystem_id} is not a subsystem, system or vehicle in the graph."
         linked = any(subsystem_id in (e["from_eid"], e["to_eid"]) for e in snap["edges"] if e["type"] == "INTERFACES_WITH")
         have: dict[str, list] = {}                # one subsystem may have several documents of a type (parts, or simply two)
         for e in snap["edges"]:

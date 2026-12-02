@@ -54,13 +54,20 @@ import yaml
 
 from . import edit_history
 from .diagram_baseline import _block_end, _indent
-from .ontology import Ontology, check_baseline
+from .ontology import Ontology, check_baseline, rule_classes
 
 TYPES = ("text", "integer", "boolean", "enum", "text_list")
 CONDITIONS = ("software", "has_interfaces", "safety_critical")
 _SPEC_ORDER = ("type", "values", "class", "pattern", "min", "max", "required", "description")
 _NAME = re.compile(r"[a-z][a-z0-9_]*")
 _RESERVED = {"true", "false", "yes", "no", "on", "off", "null", "y", "n", "~"}
+
+
+def _rule_text(rule: dict) -> str:
+    """A required-documents rule in words: "every system: require ssdd", "a subsystem when software: require srs, sdd"."""
+    who = " or ".join(rule_classes(rule)).lower()
+    when = ", ".join(rule.get("when") or [])
+    return (f"a {who} when {when}" if when else f"every {who}") + f": require {', '.join(rule.get('require', []))}"
 
 
 class OntologyEditError(ValueError):
@@ -487,7 +494,8 @@ class Edit:
         end = _block_end(self.lines, at)
         self.lines[end:end] = new
         notes = self._id_form(code, add=True)
-        notes.append(f"nothing requires a {code.upper()} yet: ontology add rule --when ... --require {code} --why \"...\"")
+        scope = "--when ..." if "Subsystem" in (attaches_to or ["Subsystem"]) else f"--applies-to {attaches_to[0]}"
+        notes.append(f"nothing requires a {code.upper()} yet: ontology add rule {scope} --require {code} --why \"...\"")
         return self._done(f"document type {code} ({name}) added", new,
                           lambda d: None if (d["document_types"].get(code) or {}).get("name") == name
                           else f"{code} would not land in document_types", notes)
@@ -527,30 +535,52 @@ class Edit:
 
     # ── rules ──
 
-    def add_rule(self, when: list[str], require: list[str], why: str) -> dict:
+    def add_rule(self, when: list[str], require: list[str], why: str, applies_to: list[str] | None = None) -> dict:
+        """A rule is about subsystems unless `applies_to` names other classes (System, Vehicle);
+        `when` may be empty then: every system, say, must have the documents."""
         when, require = list(dict.fromkeys(when or [])), [str(t).lower() for t in dict.fromkeys(require or [])]
+        classes = list(dict.fromkeys(applies_to or []))
         why = " ".join(str(why or "").split())
-        if not when or not require or not why:
+        if (not when and not classes) or not require or not why:
             raise OntologyEditError("a rule needs --when (one or more of: " + ", ".join(CONDITIONS)
-                                    + "), --require (document types) and --why \"the reason\"")
+                                    + "), --require (document types) and --why \"the reason\". For a rule about every "
+                                      "system or vehicle, give --applies-to System (or Vehicle) and leave --when out")
+        owners = self.onto.relationships.get("HAS_ARTIFACT", {}).get("from", [])
+        for cls in classes or ["Subsystem"]:
+            if cls not in owners:
+                raise OntologyEditError(f"a rule cannot apply to {cls!r}: documents are attached to {', '.join(owners)}")
+            for t in require:
+                if t in self.onto.document_types and cls not in self.onto.attach_classes(t):
+                    raise OntologyEditError(
+                        f"a {t.upper()} may only be attached to: {', '.join(self.onto.attach_classes(t))}. A rule requiring "
+                        f"one of every {cls} could never be met. Allow it first (attaches_to of the document type), or "
+                        "require a type that can be attached there: "
+                        + ", ".join(x for x in self.onto.document_types if cls in self.onto.attach_classes(x)))
         for cond in when:
             if cond not in CONDITIONS:
                 raise OntologyEditError(f"{cond!r} is not a condition. The conditions: {', '.join(CONDITIONS)}")
         for t in require:
             self._doc_type(t)
         rules = self.onto.rules.get("required_documents", [])
+        scope = classes or ["Subsystem"]
         for i, r in enumerate(rules, 1):
-            if sorted(r.get("when", [])) == sorted(when) and set(require) <= set(r.get("require", [])):
-                raise OntologyEditError(f"rule {i} already says that: when {', '.join(r['when'])} require {', '.join(r['require'])}")
+            if sorted(r.get("when") or []) == sorted(when) and set(require) <= set(r.get("require", [])) \
+                    and set(scope) <= set(rule_classes(r)):
+                raise OntologyEditError(f"rule {i} already says that: {_rule_text(r)}")
         at = _need(self.lines, ["rules", "required_documents"])
         pad = " " * _child_indent(self.lines, at)
-        new = [pad + f"- when: [{', '.join(when)}]", pad + f"  require: [{', '.join(require)}]", pad + f"  why: {_quoted(why)}"]
+        body = [f"when: [{', '.join(when)}]", f"require: [{', '.join(require)}]", f"why: {_quoted(why)}"]
+        if classes:
+            body.insert(0, f"applies_to: [{', '.join(classes)}]")
+        new = [pad + "- " + body[0]] + [pad + "  " + ln for ln in body[1:]]
         end = _block_end(self.lines, at)
         self.lines[end:end] = new
-        want = {"when": when, "require": require, "why": why}
-        return self._done(f"rule {len(rules) + 1} added: when {', '.join(when)} require {', '.join(require)}", new,
+        want = {**({"applies_to": classes} if classes else {}), "when": when, "require": require, "why": why}
+        who = " and ".join(c.lower() + "s" for c in scope)
+        return self._done(f"rule {len(rules) + 1} added: {_rule_text(want)}", new,
                           lambda d: None if d["rules"]["required_documents"][-1] == want else "the rule would not land in rules",
-                          ["subsystems the rule covers now show these documents as missing in the coverage report"])
+                          [f"the {who} the rule covers now show these documents as missing in the health report and the "
+                           "Cockpit until they have them (python -m crew.main baseline show ID lists what one needs)"])
 
     def remove_rule(self, number: int) -> dict:
         rules = self.onto.rules.get("required_documents", [])
@@ -564,8 +594,7 @@ class Edit:
         gone = self.lines[start:_block_end(self.lines, start)]
         del self.lines[start:start + len(gone)]
         rest = rules[:number - 1] + rules[number:]
-        return self._done(f"rule {number} removed (when {', '.join(rules[number - 1].get('when', []))} require "
-                          f"{', '.join(rules[number - 1].get('require', []))})", gone,
+        return self._done(f"rule {number} removed ({_rule_text(rules[number - 1])})", gone,
                           lambda d: None if (d["rules"].get("required_documents") or []) == rest else "the rule is still there")
 
     # ── word lists ──
@@ -669,7 +698,7 @@ def show(onto: Ontology, what: str | None = None) -> list[str]:
 
     def rules():
         for i, r in enumerate(onto.rules.get("required_documents", []), 1):
-            out.append(f"{i}. when {', '.join(r.get('when', []))}: require {', '.join(r.get('require', []))}  — {r.get('why', '')}")
+            out.append(f"{i}. {_rule_text(r)}  — {r.get('why', '')}")
 
     def words():
         rc = onto.requirement_classification()

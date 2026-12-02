@@ -31,6 +31,7 @@ import yaml
 from .traceability import _ID, level_of_id
 from .config import Settings, settings
 from .graphstores.base import GraphStore
+from .coverage import document_needs
 from .intake import source_outside
 from .ontology import Ontology, check_baseline, default_ontology
 
@@ -59,10 +60,15 @@ def health_report(graph: GraphStore, onto: Ontology, baseline_data: dict, docume
         if e["type"] == "HAS_ARTIFACT":
             has.setdefault(e["from_eid"], {})[V[e["to_eid"]]["props"].get("artifact_type")] = e["to_eid"]
 
-    # 1. Required documents, from the rules
-    required = {s: onto.required_documents(v["props"], s in linked) for s, v in subs.items()}
-    f1 = [_f(s, f"{name(s)} has no {t.upper()} ({'; '.join(why)})", sc(s))
-          for s, req in sorted(required.items()) for t, why in req.items() if t not in has.get(s, {})]
+    # 1. Required documents, from the rules: for every subsystem, and for every system and vehicle a rule names.
+    # A missing document on a safety-critical SUBSYSTEM is the safety-critical gap; one on a system or the vehicle
+    # is reported with the rest.
+    needs = document_needs(snap, onto)
+    f1 = [_f(eid, (f"{name(eid)} has no {t.upper()}" if n["class"] == "Subsystem" else
+                   f"{n['class'].lower()} {name(eid)} has no {t.upper()}, on itself or on what it is part of")
+             + f" ({'; '.join(r['why'])})", n["class"] == "Subsystem" and sc(eid))
+          for eid, n in sorted(needs.items(), key=lambda kv: (kv[1]["class"] != "Subsystem", kv[0]))
+          for t, r in n["required"].items() if r["missing"]]
 
     # 2. Interfaces
     f2 = []
@@ -129,11 +135,13 @@ def health_report(graph: GraphStore, onto: Ontology, baseline_data: dict, docume
         f5.append(_f(a, f"{chunks_by_artifact[a]} searchable chunks for a document the baseline doesn't list"))
     warnings = [_f(x.where, x.message) for x in check_baseline(onto, baseline_data, documents_dir) if x.level == "warning"]
 
-    # 6. Roll-up: walk UP from each subsystem and add its required/present to every ancestor.
+    # 6. Roll-up: walk UP from each entry that needs documents and add its required/present to everything above it,
+    # and (for a system or a vehicle, which is itself a row) to itself.
     roll: dict[str, dict] = {}
-    for s, req in required.items():
-        present = sum(t in has.get(s, {}) for t in req)
-        for a in graph.ancestors(s)[1:]:                 # [0] is the subsystem itself
+    for s, n in needs.items():
+        req = n["required"]
+        present = sum(not r["missing"] for r in req.values())
+        for a in graph.ancestors(s)[0 if n["class"] != "Subsystem" else 1:]:      # [0] is the entry itself
             r = roll.setdefault(a["eid"], {"eid": a["eid"], "label": a["label"], "name": a["name"],
                                            "wbs_code": a["wbs_code"], "depth": 0, "required": 0, "present": 0})
             r["required"] += len(req)

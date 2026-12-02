@@ -118,6 +118,15 @@ Branch `feature/word-diagrams-endpoint-failover` (not merged).
   entries by it and refuses a code that departs (vehicle 1.0, family 1.1/1.2, lead variant .1, systems 1-14 by
   name, 15 software release, 16+ others). Every vehicle is 1.0, so WBS codes repeat across vehicles. The G.4.1-
   G.4.3 paragraphs (incl. the Secondary Vehicle note) are NOT in `docs/reference/` and could not be fetched.
+- **Document rules cover systems and vehicles** (ontology v0.15): a rule may carry `applies_to: [System]` /
+  `[Vehicle]` (default Subsystem) and an empty `when`; shipped rules 4 and 5 require an SSDD of every vehicle
+  and every system. `coverage.document_needs(snapshot, onto)` is the one answer to "what must this entry have,
+  and does it" (own document, covered by one on an ancestor, or missing), read by health check 1 and the
+  roll-up, `intake.ontology_check`, the Cockpit payload (`needs`), the crew `check_coverage` tool,
+  `baseline show ID` and `baseline add` (prints the list for what it created). `ontology add rule --applies-to`;
+  `check_self` and the editor refuse a rule that could never be met. Tests: `tests/test_document_needs.py`
+  (in-memory graph). `tests/test_health.py` (PostgreSQL) expectations were updated to the values the in-memory
+  run gives but NOT run against a database. Sample corpus now reports V-001 and SYS-VETR as missing an SSDD.
 - **Ontology editor**: `python -m crew.main ontology show | check | add | set | remove` for values, attributes,
   document types, required-document rules and the word lists (`esamkit/ontology_edit.py`, `crew/ontology_admin.py`,
   `tests/test_ontology_edit.py`). Text edits (comments kept), refused when the ontology's own check or the

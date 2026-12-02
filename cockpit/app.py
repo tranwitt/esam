@@ -42,6 +42,7 @@ from esamkit.config import PROJECT_ROOT, settings
 from esamkit.factory import get_graph_store
 from esamkit.graphstores.base import GraphStore
 from esamkit.health import health_report
+from esamkit.coverage import document_needs
 from esamkit.ontology import check_baseline, default_ontology
 
 PAGE = Path(__file__).parent / "static" / "index.html"
@@ -84,11 +85,10 @@ def last_runs(dsn: str) -> list[dict]:
 
 
 def required_by_rules(snapshot: dict) -> dict[str, dict[str, list[str]]]:
-    """{subsystem eid: {doc_type: [why, ...]}} from the ontology's rules."""
-    onto = default_ontology()
-    linked = {e[k] for e in snapshot["edges"] if e["type"] == "INTERFACES_WITH" for k in ("from_eid", "to_eid")}
-    return {v["eid"]: onto.required_documents(v["props"], v["eid"] in linked)
-            for v in snapshot["vertices"] if v["label"] == "Subsystem"}
+    """{eid: {doc_type: [why, ...]}} from the ontology's rules: every subsystem, and every system and
+    vehicle a rule names."""
+    return {eid: {t: r["why"] for t, r in n["required"].items()}
+            for eid, n in document_needs(snapshot, default_ontology()).items()}
 
 
 def ontology_payload() -> dict:
@@ -137,6 +137,7 @@ def collect(graph: GraphStore, doc_types: list[str], runs: list[dict] | None = N
         "doc_type_names": {t: d.get("name", t) for t, d in onto.document_types.items()},
         "gaps": {t: [r["eid"] for r in graph.artifact_gaps(t)] for t in doc_types},
         "required": required_by_rules(snapshot),
+        "needs": document_needs(snapshot, onto),          # per entry: has it, covered from above, or missing
         "trace": {"summary": graph.trace_summary(), "untested": graph.untested_requirements()},
         "rules": onto.rules.get("required_documents", []),
         "ontology": ontology_payload(),

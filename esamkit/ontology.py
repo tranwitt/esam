@@ -80,15 +80,19 @@ class Ontology:
         return {t: [c.lower() for c in d.get("answers", []) + d.get("synonyms", [])]
                 for t, d in self.document_types.items()}
 
-    def required_documents(self, props: dict, has_interfaces: bool) -> dict[str, list[str]]:
-        """What a subsystem must have under the rules: {doc_type: [why, ...]},
-        in document_types order. `props` are the subsystem's attributes."""
+    def required_documents(self, props: dict, has_interfaces: bool, cls: str = "Subsystem") -> dict[str, list[str]]:
+        """What an entry of class `cls` must have under the rules:
+        {doc_type: [why, ...]}, in document_types order. A rule applies to
+        the classes in its `applies_to` (a subsystem when it names none).
+        `props` are the entry's attributes; for a system or a vehicle,
+        os_class and safety_critical stand for "something under it has
+        software / is safety-critical" (see esamkit/coverage.py)."""
         facts = {"software": bool(props.get("os_class")),
                  "safety_critical": props.get("safety_critical") is True,
                  "has_interfaces": has_interfaces}
         out: dict[str, list[str]] = {}
         for rule in self.rules.get("required_documents", []):
-            if all(facts[c] for c in rule["when"]):
+            if cls in rule_classes(rule) and all(facts[c] for c in rule.get("when") or []):
                 for t in rule["require"]:
                     out.setdefault(t, []).append(rule.get("why", ""))
         return {t: out[t] for t in self.document_types if t in out}
@@ -112,8 +116,10 @@ class Ontology:
         return list((self.document_types.get(str(doc_type or "").lower()) or {}).get("attaches_to") or [default])
 
     def required_types(self) -> list[str]:
-        """Every document type some rule can require, in document_types order."""
-        wanted = {t for r in self.rules.get("required_documents", []) for t in r.get("require", [])}
+        """Every document type some rule can require of a SUBSYSTEM, in document_types order
+        (the columns of the coverage table; what a system or the vehicle needs is listed apart)."""
+        wanted = {t for r in self.rules.get("required_documents", []) if "Subsystem" in rule_classes(r)
+                  for t in r.get("require", [])}
         return [t for t in self.document_types if t in wanted]
 
     def check_self(self) -> list[Finding]:
@@ -167,7 +173,17 @@ class Ontology:
             for t in rule.get("require", []):
                 if t not in self.document_types:
                     out.append(Finding("error", f"rule {i}", f"requires unknown document type {t!r}"))
-            for cond in rule.get("when", []):
+            owners = self.relationships.get("HAS_ARTIFACT", {}).get("from", [])
+            for cls in rule_classes(rule):
+                if cls not in owners:
+                    out.append(Finding("error", f"rule {i}", f"applies to {cls!r}, which cannot have documents "
+                                                             f"(HAS_ARTIFACT is from: {', '.join(owners)})"))
+                for t in rule.get("require", []):
+                    if t in self.document_types and cls in owners and cls not in self.attach_classes(t):
+                        out.append(Finding("error", f"rule {i}", f"requires a {t.upper()} of every {cls}, but a {t.upper()} "
+                                           f"may only be attached to: {', '.join(self.attach_classes(t))} "
+                                           "(the rule could never be met)"))
+            for cond in rule.get("when") or []:
                 if cond not in ("software", "has_interfaces", "safety_critical"):
                     out.append(Finding("error", f"rule {i}", f"unknown condition {cond!r}"))
         return out
@@ -302,6 +318,12 @@ def _check_parts(artifacts: list[dict]) -> list[Finding]:
 
 def _one_of(names: list[str]) -> str:
     return names[0] if len(names) == 1 else ", ".join(names[:-1]) + " or " + names[-1]
+
+
+def rule_classes(rule: dict) -> list[str]:
+    """The classes a required-documents rule applies to: its `applies_to`, or a subsystem."""
+    classes = rule.get("applies_to") or ["Subsystem"]
+    return [classes] if isinstance(classes, str) else list(classes)
 
 
 # ── The WBS numbers the standard fixes (the ontology's `wbs_standard`) ───────
