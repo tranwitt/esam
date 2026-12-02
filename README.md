@@ -232,6 +232,9 @@ python -m crew.main baseline show
 python -m crew.main baseline add system "Fire Control"
 python -m crew.main baseline add subsystem "Turret Drive Controller (TDC)" --in SYS-FC --safety-critical yes
 python -m crew.main baseline add function "Turret slew control" --in SUB-TDC
+python -m crew.main baseline show SUB-TDC                              # one entry, with all it has
+python -m crew.main baseline set SUB-TDC --name "Turret Drive Unit" --os rtos --set supplier=Acme
+python -m crew.main baseline set SUB-TDC --in SYS-VETR                 # move it (and its functions) to another system
 python -m crew.main baseline remove FN-TDC-TSC
 python -m crew.main baseline undo                    # take the last change back
 
@@ -265,6 +268,20 @@ moves, and every comment stays), and `baseline show` / `ontology show` read the 
 3. The output does not start with `NOT CHANGED`. A change is refused when the result would not be valid, would
    break a rule (a WBS code against MIL-STD-881F, an id already used, a value the ontology does not allow), or
    would make the baseline fail the ontology check; the reason and what to give instead follow on the same line.
+
+**Changing a node that is already in the graph.** The graph is built from these files, so a node is changed by
+changing its entry and reloading the graph:
+
+| The node is | Change it with |
+|---|---|
+| a vehicle, family, variant, system, subsystem or function | `baseline set ID …`: `--name`, any attribute (`--safety-critical`, `--os`, `--alias`, `--description` …, `--set key=value`, `--unset key`), `--wbs`, `--id NEW-ID` (interfaces and documents' attachments follow), `--in PARENT` (moves it with everything under it) |
+| a document | `baseline set ID --name "…" --attached-to ID --part "1 of 2"`. Its text, revision and type change by bringing a new revision in through `review` / `approve` |
+| a requirement or a test case | Not here: it is read out of its document. Edit the SRS or STD and bring the new revision in; the command says so if you try |
+| an interface (a link, not a node) | Still typed under `interfaces:` in the baseline file |
+
+Then `python -m crew.main graph reload` (or `--reload-graph` on the command). `baseline show ID` prints one entry
+with its attributes, where it sits, and the documents and interfaces that hang on it. `set` makes the same checks
+as `add`, appears in `history`, and is taken back by `undo`.
 
 **Undoing a change.** Every change these commands write is remembered, so it can be taken back:
 

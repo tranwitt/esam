@@ -56,6 +56,20 @@ find no new error, and the baseline must load. Otherwise nothing is written
 and the reason is given. The graph is NOT changed: `graph reload` afterwards
 (or --reload-graph) brings it in step.
 
+`set` changes one entry that is already there (python -m crew.main baseline
+set SUB-DCL ...): its name, any attribute (--set key=value, --unset key, or
+the same options as `add`), its WBS code (the codes under it follow), its id
+(interfaces and documents' attachments follow) or where it sits (--in moves
+it, with everything under it, to another parent). On a document it changes
+the name, what it is attached to and its part. The same checks are made as
+for `add`. `show ID` prints one entry with all it has.
+
+What is NOT an entry of the baseline cannot be changed here, because the
+graph would only put it back at the next reload: a requirement or a test
+case is read out of its document, so the document is what changes (a new
+revision through `review` / `approve`). Interfaces are still typed in the
+file.
+
 `remove` takes out an entry that has nothing under it and nothing pointing
 at it (no children, no documents, no interfaces).
 
@@ -589,3 +603,297 @@ def undo(baseline_yaml: Path, onto: Ontology | None = None, force: bool = False,
 def history(baseline_yaml: Path) -> list[dict]:
     """The changes that can be undone, newest first: [{"when", "change"}]."""
     return [{"when": e["when"], "change": e["change"]} for e in edit_history.entries(Path(baseline_yaml))]
+
+
+# ── Changing one entry ───────────────────────────────────────────────────────
+
+_CHILD_KEYS = tuple(key for key, _ in _CHILDREN.values())
+_DOC_SETTABLE = ("name", "attached_to", "part")
+
+
+def _own_lines(lines: list[str], start: int, base: int) -> tuple[int, int]:
+    """(first line, line after the last) of an entry's own attributes: not its children's."""
+    end = _block_end(lines, start)
+    first = start if lines[start].lstrip().startswith("- ") else start + 1
+    for i in range(first, end):
+        if _indent(lines[i]) == base + 2 and re.match(rf"\s*({'|'.join(_CHILD_KEYS)}):", lines[i]):
+            return first, i
+    return first, end
+
+
+def _set_line(lines: list[str], start: int, base: int, key: str, value: str | None) -> None:
+    """Write `key: value` among an entry's own attributes (value None: take the key out)."""
+    first, stop = _own_lines(lines, start, base)
+    for i in range(first, stop):
+        m = re.match(rf"(\s*(?:- )?){re.escape(key)}:(\s|$)", lines[i])
+        if m and (_indent(lines[i]) == base + 2 or (i == start and lines[i].lstrip().startswith("- "))):
+            if i + 1 < stop and lines[i + 1].strip() and not lines[i + 1].lstrip().startswith("#") \
+                    and _indent(lines[i + 1]) > base + 2:
+                raise BaselineEditError(f"`{key}` is written over several lines at line {i + 1} of the baseline; change it by hand")
+            if value is None:
+                del lines[i]
+                return
+            code, _, comment = lines[i].partition("  #")
+            lines[i] = f"{m[1]}{key}: {value}" + (f"  #{comment}" if comment else "")
+            return
+    if value is None:
+        raise BaselineEditError(f"it has no `{key}` to take off")
+    at = stop
+    while at > first and (not lines[at - 1].strip() or lines[at - 1].lstrip().startswith("#")):
+        at -= 1                                          # before comments that belong to what follows
+    lines.insert(at, " " * (base + 2) + f"{key}: {value}")
+
+
+def describe(eid: str, baseline_yaml: Path) -> list[str]:
+    """One entry of the baseline as lines of text: what it is, its attributes, where it sits, what hangs on it."""
+    data = yaml.safe_load(Path(baseline_yaml).read_text())
+    by_id = {n["id"]: n for n in nodes(data)}
+    arts = {a.get("id"): a for a in data.get("artifacts") or []}
+    if eid in arts:
+        a = arts[eid]
+        return [f"{eid}  (document, type {a.get('type')})"] + [f"  {k:<12} {a[k]}" for k in a if k != "id"] + [
+            "", "Change with: baseline set " + eid + " --name \"...\" | --attached-to ID | --part \"1 of 2\"",
+            "A new revision comes in through the intake pipeline (review / approve), not through this command."]
+    if eid not in by_id:
+        raise BaselineEditError(f"{eid} is not in the baseline" + _derived_hint(eid))
+    n = by_id[eid]
+    out = [f"{eid}  ({n['class']})"]
+    out += [f"  {k:<24} {v}" for k, v in n["node"].items() if k != "id" and k not in _CHILD_KEYS]
+    out.append(f"  {'in':<24} {n['parent'] or '(the top)'}")
+    kids = [c for c in by_id.values() if c["parent"] == eid]
+    if kids:
+        out.append(f"  {'holds':<24} " + ", ".join(c["id"] for c in kids))
+    docs = [a.get("id") for a in arts.values() if a.get("attached_to") == eid]
+    if docs:
+        out.append(f"  {'documents':<24} " + ", ".join(docs))
+    for i in data.get("interfaces") or []:
+        if eid in (i.get("from"), i.get("to")):
+            out.append(f"  {'interface':<24} {i.get('from')} → {i.get('to')}: {i.get('message', '')}")
+    return out
+
+
+def _derived_hint(eid: str) -> str:
+    if re.match(r"^((SYS|SW)-)?SRS-[A-Z0-9]+-0[1-9]\d$", eid) or eid.startswith("TC-"):
+        kind = "test case" if eid.startswith("TC-") else "requirement"
+        return (f": a {kind} is read out of a document, so it is changed there. Edit the SRS or STD that states it and bring "
+                "the new revision in with `review` / `approve`; the graph follows")
+    return ""
+
+
+def set_entry(eid: str, baseline_yaml: Path, onto: Ontology | None = None, name: str | None = None,
+              wbs: str | None = None, attributes: dict | None = None, unset: list[str] | None = None,
+              new_id: str | None = None, parent: str | None = None, part: str | None = None,
+              dry_run: bool = False) -> dict:
+    """Change one entry of the baseline: a vehicle, family, variant, system, subsystem or function
+    (its name, WBS code, attributes, id, or where it sits) or a document (its name, what it is
+    attached to, its part).
+
+    Returns {"id" (after the change), "class", "changes": [what changed, one line each], "text": the entry's
+    lines as they now are, "notes", "baseline", "written", "undo"}. Raises BaselineEditError, file untouched,
+    when the change is not possible or the result would not pass the checks `add` makes."""
+    onto = onto or default_ontology()
+    path = Path(baseline_yaml)
+    before = path.read_text()
+    data = yaml.safe_load(before)
+    by_id = {n["id"]: n for n in nodes(data)}
+    arts = {a.get("id"): a for a in data.get("artifacts") or []}
+    lines = before.split("\n")
+    attributes = {k: v for k, v in (attributes or {}).items() if v not in (None, [], "")}
+    unset = list(unset or [])
+    notes: list[str] = []
+    changes: list[str] = []
+
+    if eid in arts:                                       # ── a document ──
+        if wbs or new_id or attributes or [u for u in unset if u != "part"]:
+            raise BaselineEditError(f"{eid} is a document: its name (--name), what it is attached to (--attached-to) and its "
+                                    "part (--part) can be changed here. Its id, type, revision and file change by bringing "
+                                    "a new revision in through `review` / `approve`")
+        entry = dict(arts[eid])
+        if name:
+            entry["name"] = " ".join(name.split())
+            changes.append(f"name: {arts[eid].get('name')!r} → {entry['name']!r}")
+        if parent:
+            if parent not in by_id:
+                raise BaselineEditError(f"{parent} is not in the baseline: a document is attached to a vehicle, system or subsystem")
+            allowed = onto.attach_classes(str(entry.get("type", "")).lower())
+            if by_id[parent]["class"] not in allowed:
+                raise BaselineEditError(f"a document of type {str(entry.get('type')).upper()} is attached to a {' or '.join(allowed)}; "
+                                        f"{parent} is a {by_id[parent]['class']}")
+            changes.append(f"attached to: {entry.get('attached_to')} → {parent}")
+            entry["attached_to"] = parent
+        if part:
+            if not re.fullmatch(r"\d+ of \d+", part.strip()):
+                raise BaselineEditError(f'a part is written "2 of 3", not {part!r}')
+            changes.append(f"part: {entry.get('part')} → {part.strip()}")
+            entry["part"] = part.strip()
+        if "part" in unset:
+            if "part" not in entry:
+                raise BaselineEditError(f"{eid} has no part to take off")
+            changes.append(f"part: {entry.pop('part')} taken off")
+        if not changes:
+            raise BaselineEditError("say what to change: --name, --attached-to or --part")
+        hits = [i for i, ln in enumerate(lines) if re.match(rf"\s*- \{{\s*id:\s*{re.escape(eid)}\s*,", ln)]
+        if len(hits) != 1:
+            raise BaselineEditError(f"could not find the line `- {{ id: {eid}, ...}}` under artifacts in the baseline file; "
+                                    "change it by hand")
+        line = lines[hits[0]]                             # only the fields concerned are rewritten: the rest keeps its spacing
+        if name:
+            line, n = re.subn(r"""(\bname:\s*)("(?:[^"\\]|\\.)*"|'[^']*'|[^,}]*?)(\s*[,}])""",
+                              lambda m: m[1] + json.dumps(entry["name"], ensure_ascii=False) + m[3], line, count=1)
+            if not n:
+                raise BaselineEditError(f"could not find `name:` on {eid}'s line in the baseline file; change it by hand")
+        if parent:
+            line = re.sub(r"(\battached_to:\s*)[^,}\s]+", lambda m: m[1] + parent, line, count=1)
+        if part or "part" in unset:
+            line = re.sub(r',\s*part:\s*("[^"]*"|[^,}]*)', "", line, count=1)
+            if part:
+                line = re.sub(r"(\battached_to:\s*[^,}\s]+)", lambda m: f'{m[1]}, part: "{entry["part"]}"', line, count=1)
+        lines[hits[0]] = line
+        text = [line]
+        cname, final = "DesignArtifact", eid
+        expect: list[tuple[str, str | None]] = []
+        check = lambda d: next((a for a in d.get("artifacts") or [] if a.get("id") == eid), None) == entry    # noqa: E731
+    else:                                                 # ── an entry of the vehicle tree ──
+        if eid not in by_id:
+            raise BaselineEditError(f"{eid} is not in the baseline" + _derived_hint(eid))
+        if part:
+            raise BaselineEditError("--part goes with a document")
+        node = by_id[eid]
+        cname, final = node["class"], eid
+        primary = (data.get("vehicle") or {}).get("id") == eid
+        start, base = _locate(lines, eid, data)
+        if name:
+            new_name = " ".join(name.split())
+            if new_name != node["name"]:
+                _set_line(lines, start, base, "name", json.dumps(new_name, ensure_ascii=False))
+                changes.append(f"name: {node['name']!r} → {new_name!r}")
+        attrs = _attributes(cname, attributes, onto)
+        for key, value in attrs.items():
+            if node["node"].get(key) != value:
+                _set_line(lines, start, base, key, _scalar(value))
+                changes.append(f"{key}: {node['node'].get(key, '(not set)')} → {value}")
+        for key in unset:
+            if key in ("id", "name") or key in _CHILD_KEYS:
+                raise BaselineEditError(f"`{key}` cannot be taken off an entry")
+            if key not in node["node"]:
+                raise BaselineEditError(f"{eid} has no `{key}` to take off")
+            _set_line(lines, start, base, key, None)
+            changes.append(f"{key}: {node['node'][key]} taken off")
+
+        old_root = re.sub(r"\.0$", "", str(node["wbs_code"] or ""))
+
+        def recode(new_code: str) -> None:
+            """Give the entry a WBS code and move the codes of what is under it along."""
+            end = _block_end(lines, start)
+            new_root = re.sub(r"\.0$", "", new_code)
+            for i in range(start, end):
+                m = re.match(r'(\s*wbs_code:\s*)(["\']?)([0-9.]+)\2(.*)', lines[i])
+                if m and old_root and (m[3] == str(node["wbs_code"]) or m[3].startswith(old_root + ".")):
+                    code = new_code if m[3] == str(node["wbs_code"]) else new_root + m[3][len(old_root):]
+                    lines[i] = f'{m[1]}"{code}"{m[4]}'
+
+        if parent and parent != node["parent"]:
+            if primary or cname == "Vehicle":
+                raise BaselineEditError("a vehicle is at the top: it cannot be moved into something")
+            target = _pick_parent(cname.lower(), cname, parent, list(by_id.values()))
+            under, at = set(), target["id"]
+            while at:
+                under.add(at)
+                at = by_id[at]["parent"]
+            if eid in under:
+                raise BaselineEditError(f"{eid} cannot be moved into itself or something under it")
+            if node["wbs_code"] and not wbs:              # keep its own number, under the new parent's code
+                own = str(node["wbs_code"]).rsplit(".", 1)[-1]
+                root = re.sub(r"\.0$", "", str(target["wbs_code"] or ""))
+                if root:
+                    wbs = f"{root}.{own}"
+        if wbs:
+            if cname in ("Subsystem", "Function"):
+                raise BaselineEditError(f"a {cname.lower()} has no WBS code of its own (it takes its system's)")
+            holder = by_id[parent] if parent and parent in by_id else by_id.get(node["parent"])
+            root = re.sub(r"\.0$", "", str(holder["wbs_code"] or "")) if holder else ""
+            code = str(wbs).strip()
+            code = code if "." in code or not root else f"{root}.{code}"
+            if cname == "Vehicle" and "." not in code:
+                code += ".0"
+            if code != str(node["wbs_code"]):
+                if node["wbs_code"]:
+                    recode(code)
+                else:
+                    _set_line(lines, start, base, "wbs_code", json.dumps(code))
+                changes.append(f"WBS code: {node['wbs_code'] or '(none)'} → {code}"
+                               + (" (and the codes under it)" if any(c["parent"] == eid and c["wbs_code"] for c in by_id.values()) else ""))
+
+        if parent and parent != node["parent"]:
+            end = _block_end(lines, start)
+            block = lines[start:end]
+            del lines[start:end]
+            left = [c for c in by_id.values() if c["parent"] == node["parent"] and c["class"] == cname and c["id"] != eid]
+            if not left:                                  # the list it leaves is now empty
+                i = start - 1
+                while i >= 0 and (not lines[i].strip() or lines[i].lstrip().startswith("#")):
+                    i -= 1
+                if i >= 0 and re.fullmatch(rf"\s*{PARENT[cname][1]}:\s*(#.*)?", lines[i]):
+                    lines[i] = lines[i].split("#")[0].rstrip() + " []"
+            pstart, pbase = _locate(lines, parent, data)
+            pend = _block_end(lines, pstart)
+            key = PARENT[cname][1]
+            have = _key_line(lines, pstart + 1, pend, key, pbase + 2)
+            shift = (pbase + 4) - base
+            moved = [(" " * (len(ln) - len(ln.lstrip()) + shift) + ln.lstrip()) if ln.strip() else ln for ln in block]
+            if have is None:
+                moved = [" " * (pbase + 2) + f"{key}:"] + moved
+                at = pend
+            else:
+                lines[have] = " " * (pbase + 2) + f"{key}:" + (("  #" + lines[have].split("#", 1)[1]) if "#" in lines[have] else "")
+                at = _block_end(lines, have)
+            lines[at:at] = moved
+            changes.append(f"moved: from {node['parent']} into {parent}")
+            data_after_move = True
+        else:
+            data_after_move = False
+
+        if new_id and new_id != eid:
+            if primary and not re.match(onto.classes[cname]["id_pattern"], new_id):
+                raise BaselineEditError(f"{new_id} is not in the form of a {cname} id ({onto.classes[cname]['id_pattern']})")
+            if new_id in _all_ids(data):
+                raise BaselineEditError(f"the id {new_id} is already used in the baseline")
+            if not re.match(onto.classes[cname]["id_pattern"], new_id):
+                raise BaselineEditError(f"{new_id} is not in the form of a {cname} id ({onto.classes[cname]['id_pattern']})")
+            ref = re.compile(rf"((?:^|[\s{{,-])(?:id|from|to|attached_to):\s*[\"']?){re.escape(eid)}(?=[\"']?(?:\s|,|\}}|$))")
+            touched = 0
+            for i, ln in enumerate(lines):
+                new_ln = ref.sub(lambda m: m[1] + new_id, ln)
+                if new_ln != ln:
+                    lines[i], touched = new_ln, touched + 1
+            changes.append(f"id: {eid} → {new_id} ({touched - 1} reference(s) in interfaces and documents' attachments followed)")
+            notes.append(f"documents that mention {eid} in their text are not changed, and neither is what was read out of "
+                         f"them (a requirement's subsystem is the one its SRS is attached to, which followed). "
+                         f"Search for it: python -m crew.main ask \"{eid}\"")
+            final = new_id
+        if not changes:
+            raise BaselineEditError("nothing to change: the entry is already like that (or say what to change: --name, "
+                                    "--wbs, --in, --id, an attribute option, --set key=value, --unset key)")
+        after_data = None
+        try:
+            after_data = yaml.safe_load("\n".join(lines))
+            s2, b2 = _locate(lines, final, after_data)
+            text = lines[s2:_own_lines(lines, s2, b2)[1]]
+        except Exception:
+            text = []
+        want_parent = parent if data_after_move else node["parent"]
+        expect = [(final, want_parent)]
+        check = lambda d: True                                                                                # noqa: E731
+
+    after = "\n".join(lines)
+    try:
+        parsed = yaml.safe_load(after)
+    except yaml.YAMLError as e:
+        raise BaselineEditError(f"the result would not be valid YAML ({e}); nothing was written") from e
+    if not check(parsed):
+        raise BaselineEditError("the document's line would not read back as written; nothing was written. Change it by hand.")
+    gone = eid if final != eid else None
+    undoable = _commit(path, before, after, onto, dry_run, expect, gone=gone,
+                       change=f"set {eid}: " + "; ".join(changes))
+    return {"id": final, "class": cname, "changes": changes, "text": "\n".join(text), "notes": notes,
+            "baseline": str(path), "written": not dry_run, "undo": undoable}

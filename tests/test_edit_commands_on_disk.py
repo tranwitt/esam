@@ -284,3 +284,37 @@ def test_the_history_keeps_the_last_hundred(tmp_path):
 
 def test_the_history_is_not_put_under_version_control():
     assert ".history/" in (PROJECT_ROOT / ".gitignore").read_text().splitlines()
+
+
+def test_set_changes_an_existing_entry_on_disk_and_undo_puts_it_back(files):
+    base, _ = files
+    original = base.read_text()
+    steps = [
+        (("set", "SUB-DCL", "--name", "Driver Display", "--safety-critical", "yes", "--set", "repo_url=https://git.example/dcl"),
+         lambda d, find: find(d, "SUB-DCL")["name"] == "Driver Display" and find(d, "SUB-DCL")["safety_critical"] is True
+         and find(d, "SUB-DCL")["repo_url"] == "https://git.example/dcl"),
+        (("set", "SUB-DCL", "--unset", "os_class"), lambda d, find: "os_class" not in find(d, "SUB-DCL")),
+        (("set", "SUB-DCL", "--in", "SYS-PWR"), lambda d, find: [x["id"] for x in find(d, "SYS-PWR")["subsystems"]][-1] == "SUB-DCL"),
+        (("set", "SUB-DCL", "--id", "SUB-DISPLAY"), lambda d, find: find(d, "SUB-DISPLAY")["name"] == "Driver Display"
+         and {a["attached_to"] for a in d["artifacts"] if a["id"].endswith("DCL-001")} == {"SUB-DISPLAY"}
+         and d["interfaces"][1]["to"] == "SUB-DISPLAY"),
+        (("set", "ICD-BRK-001", "--name", "Brake ICD", "--part", "1 of 2"),
+         lambda d, find: next(a for a in d["artifacts"] if a["id"] == "ICD-BRK-001")["part"] == "1 of 2"),
+    ]
+    from esamkit.ontology import find_node
+    find = lambda d, eid: find_node(d, eid)[1]                                       # noqa: E731
+    for argv, holds in steps:
+        before = digest(base)
+        got = command(files, "crew.baseline_admin", *argv)
+        assert got.returncode == 0, got.stdout + got.stderr
+        assert f"Written to {base}" in got.stdout and digest(base) != before
+        assert holds(yaml.safe_load(base.read_text()), find), argv
+    assert command(files, "crew.baseline_admin", "check").returncode == 0
+    assert "  in                       SYS-PWR" in command(files, "crew.baseline_admin", "show", "SUB-DISPLAY").stdout
+    before = digest(base)
+    assert command(files, "crew.baseline_admin", "set", "SW-SRS-DCL-010", "--name", "x").returncode == 1
+    assert command(files, "crew.baseline_admin", "set", "SUB-DISPLAY", "--name", "Display", "--dry-run").returncode == 0
+    assert digest(base) == before
+    for _ in steps:
+        assert command(files, "crew.baseline_admin", "undo").returncode == 0
+    assert base.read_text() == original

@@ -10,6 +10,12 @@ Add to the vehicle baseline from the command line, without editing YAML.
     python -m crew.main baseline add vehicle "SYNTH-MTV Medium Tactical Vehicle"
     python -m crew.main baseline add family "Tracked Family" --in V-001
     python -m crew.main baseline add variant "Ambulance" --in FAM-001
+    python -m crew.main baseline show SUB-DCL              # one entry: its attributes, where it sits, what hangs on it
+    python -m crew.main baseline set SUB-DCL --name "Driver Display" --safety-critical yes --set supplier=Acme
+    python -m crew.main baseline set SUB-DCL --unset os_class
+    python -m crew.main baseline set SUB-DCL --in SYS-PWR                  # move it to another system
+    python -m crew.main baseline set SUB-DCL --id SUB-DISPLAY              # interfaces and attachments follow
+    python -m crew.main baseline set ICD-BRK-001 --name "..." --attached-to SUB-BRK-ECU     # a document
     python -m crew.main baseline remove SYS-FC             # only an entry with nothing under it or attached to it
     python -m crew.main baseline undo                      # take the last change back; again for the one before
     python -m crew.main baseline history                   # the changes that can be undone
@@ -45,8 +51,9 @@ _OPTIONS = {"safety_critical": "safety_critical", "alias": "aliases", "os": "os_
 
 
 def add_arguments(p: argparse.ArgumentParser) -> None:
-    sub = p.add_subparsers(dest="action", required=True, metavar="show | check | standard | add | remove | undo | history")
-    sub.add_parser("show", help="the vehicle tree")
+    sub = p.add_subparsers(dest="action", required=True, metavar="show | check | standard | add | set | remove | undo | history")
+    sh = sub.add_parser("show", help="the vehicle tree, or one entry with all it has")
+    sh.add_argument("id", nargs="?", help="an entry or a document: its attributes, where it sits, what hangs on it")
     sub.add_parser("check", help="the ontology check of the baseline")
     sub.add_parser("standard", help="the WBS numbers the standard fixes, as the ontology holds them")
     a = sub.add_parser("add", help="add a vehicle, family, variant, system, subsystem or function")
@@ -69,10 +76,29 @@ def add_arguments(p: argparse.ArgumentParser) -> None:
     a.add_argument("--bare", action="store_true", help="vehicle: add it alone, without a family and a lead variant")
     r = sub.add_parser("remove", help="take out an entry with nothing under it and nothing attached to it")
     r.add_argument("id")
-    u = sub.add_parser("undo", help="take the last add or remove back (again: the one before)")
+    e = sub.add_parser("set", help="change one entry: its name, attributes, WBS code, id, or where it sits; or a document's "
+                                   "name, attachment or part")
+    e.add_argument("id", help="the entry (V-001, SYS-PWR, SUB-DCL, FN-DCL-NVG ...) or document (ICD-BRK-001)")
+    e.add_argument("--name", help="a new name, in quotes")
+    e.add_argument("--in", "--attached-to", dest="parent", metavar="ID",
+                   help="move the entry into another parent; for a document, what it is attached to")
+    e.add_argument("--id", dest="new_id", metavar="NEW-ID", help="a new id; references in interfaces and documents' attachments follow")
+    e.add_argument("--wbs", help="family, variant, system: a whole WBS code or its last number (codes under it follow)")
+    e.add_argument("--safety-critical", metavar="yes|no", help="subsystem")
+    e.add_argument("--alias", action="append", metavar="NAME", help="subsystem: its everyday names (repeatable; replaces the list)")
+    e.add_argument("--os", metavar="CLASS", help="subsystem: its operating-system class")
+    e.add_argument("--safety-classification", metavar="TEXT", help="subsystem, function")
+    e.add_argument("--j1939-address", metavar="N", help="subsystem")
+    e.add_argument("--description", help="function")
+    e.add_argument("--role", help="variant")
+    e.add_argument("--universality", help="system")
+    e.add_argument("--set", action="append", default=[], metavar="KEY=VALUE", help="any other attribute the ontology has for it")
+    e.add_argument("--unset", action="append", default=[], metavar="KEY", help="take an attribute off (repeatable)")
+    e.add_argument("--part", metavar='"N of M"', help="document: which part of a multi-part document it is")
+    u = sub.add_parser("undo", help="take the last add, set or remove back (again: the one before)")
     u.add_argument("--force", action="store_true", help="restore the earlier file even if it was edited since")
     sub.add_parser("history", help="the changes that can be undone, newest first")
-    for x in (a, r, u):
+    for x in (a, r, e, u):
         x.add_argument("--dry-run", action="store_true", help="show what would change; write nothing")
         x.add_argument("--reload-graph", action="store_true", help="rebuild the graph from the baseline afterwards")
 
@@ -110,8 +136,16 @@ def run(args, s: Settings | None = None, graph=None) -> int:
     path = Path(s.baseline_yaml)
 
     if args.action == "show":
+        if args.id:
+            try:
+                print("\n".join(be.describe(args.id, path)))
+            except be.BaselineEditError as e:
+                print(e)
+                return 1
+            return 0
         print(f"Baseline: {path}\n")
         print("\n".join(be.tree(yaml.safe_load(path.read_text()))))
+        print("\nOne entry with all it has: python -m crew.main baseline show ID")
         return 0
 
     if args.action == "standard":
@@ -146,6 +180,13 @@ def run(args, s: Settings | None = None, graph=None) -> int:
             for line in res["problems"]:
                 print(f"  now fails the ontology check (--force): {line}")
             print(f"{res['left']} more change(s) can be undone.")
+        elif args.action == "set":
+            res = be.set_entry(args.id, path, onto, name=args.name, wbs=args.wbs, attributes=_attributes(args),
+                               unset=args.unset, new_id=args.new_id, parent=args.parent, part=args.part, dry_run=args.dry_run)
+            print(f"{'Would change' if args.dry_run else 'Changed'} {res['class']} {args.id}:\n  "
+                  + "\n  ".join(res["changes"]) + (f"\n\n{res['text']}\n" if res["text"] else "\n"))
+            for note in res["notes"]:
+                print(f"Note: {note}")
         elif args.action == "remove":
             res = be.remove(args.id, path, onto, dry_run=args.dry_run)
             print(f"{'Would remove' if args.dry_run else 'Removed'} {res['class']} {res['id']} ({res['name']}) "
