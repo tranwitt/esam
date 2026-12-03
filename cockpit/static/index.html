@@ -811,7 +811,9 @@ function renderFlowDown(tr) {
   const groups = new Map();                                    // SSDD -> its system requirements
   for (const v of sysReqs) { const d = v.props.source_artifact; if (!groups.has(d)) groups.set(d, []); groups.get(d).push(v); }
   const rows = [];
-  for (const [docId, list] of [...groups].sort((a, b) => a[0].localeCompare(b[0]))) {
+  // the vehicle's SSDD first, then the systems'
+  const rankOf = (docId) => TYPES[M.byId.get(M.parent.get(docId))?.label]?.rank ?? 9;
+  for (const [docId, list] of [...groups].sort((a, b) => rankOf(a[0]) - rankOf(b[0]) || a[0].localeCompare(b[0]))) {
     const doc = M.byId.get(docId), at = doc && M.byId.get(M.parent.get(docId));
     rows.push(h("tr.grp", {}, h("td", { colspan: 3 }, M.byId.has(docId) ? nodeLink(docId) : h("span.mono", {}, docId), " ",
       h("b", {}, doc?.props.name || ""), at ? [" · attached to ", chip(at), " ", at.props.name || at.eid] : null,
@@ -1055,8 +1057,15 @@ function layoutTree() {
   return { y: pos, depthOf, leaves: leaf, ROW };
 }
 function renderCombined() {
-  const { y, depthOf, leaves, ROW } = layoutTree();
+  const { y, depthOf: treeDepth, leaves, ROW } = layoutTree();
   const W = 132, H = 36, PAD = 20;
+  // Requirements get columns of their own, whatever the depth of the document that states them: every system
+  // requirement in one column and every software requirement in the next. A vehicle-level SSDD sits near the
+  // root of the tree, and without this its requirements would be far to the left, with their derived-from links
+  // running across the whole drawing. Test cases follow in a column after.
+  const base = Math.max(...[...M.byId.values()].filter((v) => v.label !== "Requirement" && v.label !== "TestCase").map((v) => treeDepth.get(v.eid)));
+  const depthOf = new Map([...M.byId.values()].map((v) => [v.eid,
+    v.label === "Requirement" ? base + (levelOf(v) === "system" ? 1 : 2) : v.label === "TestCase" ? base + 3 : treeDepth.get(v.eid)]));
   // Columns by depth; the gap before the subsystem column is wider so the
   // interface arcs have room to run between systems and subsystems.
   const maxDepth = Math.max(...depthOf.values());
@@ -1073,7 +1082,7 @@ function renderCombined() {
   // Scale to the panel, but never below ~75% (scroll instead) so labels stay legible.
   const svg = s("svg", { width: "100%", viewBox: `0 0 ${width} ${height}`, role: "img",
     "aria-label": "Vehicle decomposition tree with interface arcs" });
-  svg.style.maxWidth = width + "px"; svg.style.minWidth = Math.round(width * 0.75) + "px";
+  svg.style.maxWidth = width + "px"; svg.style.minWidth = Math.round(width * 0.68) + "px";
   const defs = s("defs");
   const mk = s("marker", { id: "arw", viewBox: "0 0 10 10", refX: 9, refY: 5, markerWidth: 7, markerHeight: 7, orient: "auto-start-reverse" });
   mk.append(s("path", { d: "M0,0 L10,5 L0,10 z", class: "arrow" })); defs.append(mk); svg.append(defs);
