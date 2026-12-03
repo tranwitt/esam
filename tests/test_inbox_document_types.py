@@ -106,6 +106,20 @@ def test_each_type_is_found_classified_and_reviewed(bench):
         "icd": "SUB-ENG-ECM", "srs": "SUB-ENG-ECM", "sdd": "SUB-DCL", "ssdd": "SYS-VETR", "std": "SUB-DCL",
         "stp": "SUB-BRK-ECU", "str": "SUB-BRK-ECU"}
 
+    # every type is set beside the data item description that specifies it (an ICD: the IRS and the IDD)
+    spec = {t: {x["standard"]: x for x in r["specification"]} for t, (_, r) in seen.items()}
+    assert {t: sorted(x) for t, x in spec.items()} == {
+        "icd": ["DI-IPSC-81434", "DI-IPSC-81436"], "sdd": ["DI-IPSC-81435"], "srs": ["DI-IPSC-81433A"],
+        "ssdd": ["DI-IPSC-81432"], "std": ["DI-IPSC-81439"], "stp": ["DI-IPSC-81438"], "str": ["DI-IPSC-81440"]}
+    stp_spec = spec["stp"]["DI-IPSC-81438"]
+    assert [(x["title"], x["heading"]) for x in stp_spec["sections"]][:3] == [
+        ("Scope", "1. Scope"), ("Referenced documents", None), ("Software test environment", "3. Test environment")]
+    assert stp_spec["not_found"] == ["DI-IPSC-81438 2 Referenced documents", "DI-IPSC-81438 4 Test identification",
+                                     "DI-IPSC-81438 5 Test schedules", "DI-IPSC-81438 6 Requirements traceability",
+                                     "DI-IPSC-81438 7 Notes"]
+    assert "DI-IPSC-81440 5 Test log" in spec["str"]["DI-IPSC-81440"]["not_found"]
+    assert not any("DI-IPSC" in issue for _, r in seen.values() for issue in r["issues"])      # advice, never an issue
+
     icd = seen["icd"][1]                    # the owner's interfaces in the baseline, against the text
     assert icd["issues"] == []
     assert icd["interfaces"] == [{"from": "SUB-J1939-BB", "to": "SUB-ENG-ECM", "message": "EBC1 (PGN 61441)",
@@ -229,5 +243,6 @@ def test_the_review_agents_are_told_what_to_report_for_each_type():
     tasks = yaml.safe_load((PROJECT_ROOT / "crew" / "config" / "tasks.yaml").read_text())
     text = " ".join(tasks["a2_document_review"]["description"].split())
     for word in ("(ICD)", "(SDD)", "(SSDD)", "(STP)", "(STR)", "messages_not_in_baseline", "functions_not_mentioned",
-                 "not_mentioned", "requirements_planned", "requirements_with_a_failed_test", "requirements_derived_from_it"):
+                 "not_mentioned", "requirements_planned", "requirements_with_a_failed_test", "requirements_derived_from_it",
+                 "specification", "not_found", "standard_clause", "developer format"):
         assert word in text, word

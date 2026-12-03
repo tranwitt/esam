@@ -322,7 +322,9 @@ class ReviewDocumentTool(WorkbenchTool):
                         "requirements it mentions; for an SSDD the systems and subsystems under its owner that it "
                         "covers; for an STP the requirements it plans to test; for an STR the result per test case "
                         "and the requirements with a failed test. For every type: what it names that is not in "
-                        "the baseline, and the requirements already derived from it. Lists the issues found. If the "
+                        "the baseline, the requirements already derived from it, and (specification) the paragraphs the "
+                        "type's data item description gives such a document beside the headings this one has. "
+                        "Lists the issues found. If the "
                         "document arrived as a Word file or a picture, also how it was converted to markdown, "
                         "every picture with its description, and what the SE must check against the original; and, "
                         "when its diagrams were analysed for the vehicle baseline, the systems and subsystems they "
@@ -472,7 +474,7 @@ class ReadSourceTool(AuthoringTool):
 
 class CitationInput(BaseModel):
     citation: str = Field(..., description="'<standard> <clause>', e.g. 'MIL-STD-882E 4.4.2', 'MIL-STD-882E B.2.2.5a', "
-                                           "'MIL-STD-882E Table V', 'DI-IPSC-81433A 3.7'")
+                                           "'MIL-STD-882E Table V', 'DI-IPSC-81433A 3.7', 'DI-IPSC-81439 4.x.y.4'")
 
 
 class StandardClauseTool(WorkbenchTool):
@@ -493,7 +495,8 @@ class TermsInput(BaseModel):
 
 class SearchStandardsTool(WorkbenchTool):
     name: str = "search_standards"
-    description: str = "Find clauses in the standards library (MIL-STD-882E extract, DI-IPSC-81433A) containing all the words."
+    description: str = ("Find clauses in the standards library (MIL-STD-882E extract; the MIL-STD-498 data item "
+                        "descriptions for SRS, SDD, SSDD, IRS, IDD, STP, STD, STR) containing all the words.")
     args_schema: type[BaseModel] = TermsInput
 
     def _call(self, term: str, **_) -> str:

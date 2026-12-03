@@ -64,8 +64,8 @@ class EsamCrew:
     PIPELINES = {
         "review": {"tasks": ["a1_ontology_check", "a2_document_review", "a2_approval_request"],
                    "tools": {"triage": ["ontology_check", "ontology_lookup", "check_coverage"],
-                             "researcher": ["review_document", "verified_by", "search_documents", "walk_graph"],
-                             "se_reviewer": ["ontology_check", "review_document"]}},
+                             "researcher": ["review_document", "verified_by", "search_documents", "walk_graph", "standard_clause"],
+                             "se_reviewer": ["ontology_check", "review_document", "standard_clause"]}},
         "ingest": {"tasks": ["a3_ingest", "a4_verify"],
                    "tools": {"researcher": ["ingest_document"],
                              "se_reviewer": ["verify_ingestion", "health_report"]}},
