@@ -32,7 +32,7 @@ from pathlib import Path
 
 import yaml
 
-from .traceability import classification_rules, id_for, id_parts, shall_subject
+from .traceability import classification_rules, id_for, id_parts, shall_subject, without_parent
 from .config import PROJECT_ROOT, Settings, settings as default_settings
 from .graphstores.base import GraphStore
 from .intake import ontology_check, read_header, source_outside
@@ -301,6 +301,12 @@ def check_srs(text: str, brief: dict, assessment: dict, graph: GraphStore, lib: 
     # Flow-down: a software requirement names the system requirement it derives from; a system requirement
     # that nothing derives from is worth a look (it may be met by hardware alone).
     level = {v.eid: v.props["level"] for v in reqs}
+    in_graph = {v["eid"]: v["props"].get("level") for v in graph.snapshot()["vertices"] if v["label"] == "Requirement"}
+    for rid in without_parent({v.eid: v.props for v in reqs}, in_graph):
+        F.append(_f("error", "flow-down", rid, "a software requirement sits one level below a system requirement, but its "
+                    "'Traces to' names no system requirement of this document or of the graph: add the SYS-SRS- id it "
+                    "derives from; if none exists yet, write the system requirement first, from the section of the "
+                    "system design description (SSDD) or interface document that calls for it", "DI-IPSC-81433A 5a"))
     derived_from = {t for v in reqs if v.props["level"] == "software" for t in v.props.get("traces_to") or []}
     for v in reqs:
         if v.props["level"] == "system" and v.eid not in derived_from and any(lv == "software" for lv in level.values()):

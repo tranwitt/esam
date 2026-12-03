@@ -17,6 +17,7 @@ from esamkit.coverage import missing_documents
 from esamkit.intake import baseline_line, ontology_check, review_document
 from esamkit.ontology import Ontology, check_baseline, default_ontology
 from esamkit.traceability import (_ID, classify, extract, id_for, id_parts, level_of_id, load_traceability, read_requirements, shall_subject,
+                                  level_above, parents_of, tier, without_parent,
                                   stated_level)
 from test_graph_admin import FakeGraph
 
@@ -186,13 +187,17 @@ def test_the_example_documents_show_both_kinds(onto):
     ex = extract(base, settings.documents_dir)
     reqs = {v.eid: v.props for v in ex.vertices if v.label == "Requirement"}
     system = sorted(r for r, p in reqs.items() if p["level"] == "system")
-    assert system == ["SYS-SRS-BRK-040", "SYS-SRS-BRK-041", "SYS-SRS-BRK-042", "SYS-SRS-BRK-043", "SYS-SRS-DCL-040", "SYS-SRS-DCL-041"]
+    assert system == ["SYS-SRS-BRK-040", "SYS-SRS-BRK-041", "SYS-SRS-BRK-042", "SYS-SRS-BRK-043", "SYS-SRS-DCL-040", "SYS-SRS-DCL-041",
+                      "SYS-SRS-DCL-042"]
     assert sum(p["level"] == "software" for p in reqs.values()) == 16 and {p["level_source"] for p in reqs.values()} == {"id"}
     assert all("level_expected" not in p for p in reqs.values())              # every id agrees with its wording
     g = Graph()
     g.load(base)
     res = load_traceability(g, base, settings.documents_dir)
-    assert (res["system_requirements"], res["software_requirements"], res["traces"]) == (6, 16, 10)
+    assert (res["system_requirements"], res["software_requirements"], res["traces"]) == (7, 16, 17)
+    # one level below: every software requirement of the examples sits under a system requirement
+    assert without_parent(reqs) == [] and {p["tier"] for p in reqs.values() if p["level"] == "software"} == {2}
+    assert {p["tier"] for p in reqs.values() if p["level"] == "system"} == {1}
     picked = {e["to_eid"] for e in g.e.values() if e["type"] == "TRACES_TO"}
     assert sorted(set(system) - picked) == ["SYS-SRS-BRK-043"]                # one the software has not picked up, on purpose
     for doc, owner in (("SRS-BRK-001", "SUB-BRK-ECU"), ("SRS-DCL-001", "SUB-DCL")):
@@ -205,18 +210,18 @@ def test_the_example_documents_show_both_kinds(onto):
 
 def test_software_requirements_trace_up_to_system_requirements(s):
     g, _, res = loaded(s)
-    assert (res["requirements"], res["system_requirements"], res["software_requirements"]) == (29, 9, 20)
+    assert (res["requirements"], res["system_requirements"], res["software_requirements"]) == (30, 10, 20)
     traces = sorted((e["from_eid"], e["to_eid"]) for e in g.e.values() if e["type"] == "TRACES_TO")
     # only parents that ARE requirements: not the ICD, not the safety function, not the one nobody states
     assert [x for x in traces if x[1].startswith("SYS-SRS-BRK-05")] == [
-        ("SW-SRS-BRK-060", "SYS-SRS-BRK-050"), ("SW-SRS-BRK-061", "SYS-SRS-BRK-052")] and res["traces"] == 12
+        ("SW-SRS-BRK-060", "SYS-SRS-BRK-050"), ("SW-SRS-BRK-061", "SYS-SRS-BRK-052")] and res["traces"] == 19
     assert g.v["SW-SRS-BRK-062"]["props"]["traces_to"] == ["SSF-BRK-02", "SYS-SRS-BRK-099"]              # kept as written
     assert g.v["SYS-SRS-BRK-050"]["props"]["level"] == "system" and g.v["SW-SRS-BRK-060"]["props"]["level"] == "software"
     # both levels are the subsystem's: the SRS is attached to it
     assert {e["to_eid"] for e in g.e.values() if e["type"] == "ALLOCATED_TO" and e["from_eid"].startswith("SYS-SRS-BRK-05")} == {"SUB-BRK-ECU"}
     again = load_traceability(g, load_baseline(s.baseline_yaml), s.documents_dir, only={"SRS-BRK-002"})     # one document reloaded
     assert (again["traces"], again["system_requirements"], again["software_requirements"]) == (2, 3, 4)
-    assert sum(e["type"] == "TRACES_TO" for e in g.e.values()) == 12
+    assert sum(e["type"] == "TRACES_TO" for e in g.e.values()) == 19
 
 
 def test_the_review_lists_the_two_levels_apart(s):
@@ -233,7 +238,31 @@ def test_the_review_lists_the_two_levels_apart(s):
     # which system requirements the software has picked up
     assert reqs["SYS-SRS-BRK-050"]["traced_by"] == ["SW-SRS-BRK-060"] and reqs["SYS-SRS-BRK-052"]["traced_by"] == ["SW-SRS-BRK-061"]
     assert reqs["SYS-SRS-BRK-051"]["traced_by"] == [] and "traced_by" not in reqs["SW-SRS-BRK-060"]
-    assert rev["issues"] == ["SW-SRS-BRK-062: traces to SYS-SRS-BRK-099, which is not a requirement in this document or the graph"]
+    # one level below: the software requirements whose Traces to: names no system requirement that exists
+    assert rev["without_parent"] == ["SW-SRS-BRK-062", "SW-SRS-BRK-063"]
+    assert (reqs["SW-SRS-BRK-060"]["tier"], reqs["SW-SRS-BRK-060"]["parents"]) == (2, ["SYS-SRS-BRK-050"])
+    assert (reqs["SYS-SRS-BRK-050"]["tier"], reqs["SYS-SRS-BRK-050"]["parents"]) == (1, [])
+    assert rev["issues"][0] == "SW-SRS-BRK-062: traces to SYS-SRS-BRK-099, which is not a requirement in this document or the graph"
+    assert [i.split(":")[0] for i in rev["issues"][1:]] == ["SW-SRS-BRK-062", "SW-SRS-BRK-063"]
+    assert all("sits one level below a system requirement" in i for i in rev["issues"][1:])
+
+
+def test_a_software_requirement_sits_one_level_below_a_system_requirement():
+    assert (level_above("software"), level_above("system"), level_above(None)) == ("system", None, None)
+    assert (tier("system"), tier("software"), tier("hardware")) == (1, 2, None)
+    reqs = {"SYS-SRS-X-010": {"level": "system", "traces_to": ["SSDD-LTV-001 §2"]},
+            "SW-SRS-X-020": {"level": "software", "traces_to": ["ICD-X-001 §3", "SYS-SRS-X-010"]},     # under one of this document
+            "SW-SRS-X-021": {"level": "software", "traces_to": ["SYS-SRS-Y-040"]},                     # under one already in the graph
+            "SW-SRS-X-022": {"level": "software", "traces_to": ["SSF-X-01", "ICD-X-001 §3"]},          # sources only: no parent
+            "SW-SRS-X-023": {"level": "software", "traces_to": ["SW-SRS-X-020"]},                      # another software requirement
+            "SW-SRS-X-024": {"level": "software", "traces_to": ["SYS-SRS-X-099"]},                     # a parent nobody states
+            "SW-SRS-X-025": {"level": "software"}}
+    known = {"SYS-SRS-Y-040": "system"}
+    assert without_parent(reqs, known) == ["SW-SRS-X-022", "SW-SRS-X-023", "SW-SRS-X-024", "SW-SRS-X-025"]
+    assert without_parent(reqs) == ["SW-SRS-X-021", "SW-SRS-X-022", "SW-SRS-X-023", "SW-SRS-X-024", "SW-SRS-X-025"]
+    levels = {**known, **{i: p["level"] for i, p in reqs.items()}}
+    assert parents_of({**reqs["SW-SRS-X-020"], "id": "SW-SRS-X-020"}, levels) == ["SYS-SRS-X-010"]
+    assert parents_of({**reqs["SYS-SRS-X-010"], "id": "SYS-SRS-X-010"}, levels) == []                  # the top level has none
 
 
 def test_the_review_reports_an_id_that_disagrees_with_the_requirement(s):

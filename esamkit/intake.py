@@ -43,7 +43,8 @@ from .ingest import ingest_file, make_chunks
 from .diagram_baseline import DiagramBaselineError
 from .ontology import Ontology, check_baseline, default_ontology, find_node, part_sets
 from .readers import PICTURES, convert
-from .traceability import (_DOC_REF, _ID, LEVELS, classification_rules, id_for, id_parts, load_traceability, read_requirements,
+from .traceability import (_DOC_REF, _ID, LEVELS, classification_rules, id_for, id_parts, load_traceability, parents_of,
+                           read_requirements, without_parent,
                            read_test_cases, shall_subject)
 from .vectorstores.base import VectorStore
 
@@ -318,6 +319,17 @@ def review_document(text: str, entry: dict, graph: GraphStore, s: Settings = def
                 elif p["level"] == "system" and parent["level"] == "software":
                     out["issues"].append(f"{v.eid}: a system requirement traces to the software requirement {parent['id']}; "
                                          "the trace goes from software up to system")
+        # one level below: a software requirement names the system requirement (here or in the graph) it sits under
+        known = {r: p.get("level") for r, p in reqs.items()}
+        out["without_parent"] = without_parent(here, known, rules)
+        for r in out["requirements"]:
+            r["tier"] = here[r["id"]].get("tier")
+            r["parents"] = [x for x in parents_of(here[r["id"]], {**known, **{i: p["level"] for i, p in here.items()}}, rules)
+                            if x in here or x in reqs]
+        out["issues"] += [f"{rid}: a software requirement sits one level below a system requirement, but its Traces to: line "
+                          "names none that exists. Add the system requirement it derives from "
+                          f"(Traces to: {markers.get('system', 'SYS')}-SRS-…), or write that system requirement first"
+                          for rid in out["without_parent"]]
         out["levels"] = {lv: sum(r["level"] == lv for r in out["requirements"]) for lv in LEVELS}
         # which system requirements a software requirement (here or already in the graph) traces to
         children: dict[str, set[str]] = {}

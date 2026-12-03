@@ -127,6 +127,18 @@ Branch `feature/word-diagrams-endpoint-failover` (not merged).
   `check_self` and the editor refuse a rule that could never be met. Tests: `tests/test_document_needs.py`
   (in-memory graph). `tests/test_health.py` (PostgreSQL) expectations were updated to the values the in-memory
   run gives but NOT run against a database. Sample corpus now reports V-001 and SYS-VETR as missing an SSDD.
+- **Software requirements one level below system requirements** (ontology v0.16,
+  `requirement_classification.order: [system, software]`): `traceability.level_above / tier / parents_of /
+  without_parent`; Requirement vertices carry `tier` (1 system, 2 software). A software requirement whose
+  `Traces to:` names no existing system requirement is a review issue (`without_parent`, per-requirement `tier`,
+  `parents`), an error in `check_srs` (`flow-down`), a health check-4 finding, and listed in the Cockpit
+  flow-down panel. Samples re-parented: every software requirement of SRS-BRK-001 / SRS-DCL-001 (new
+  `SYS-SRS-DCL-042`) and of the reference draft (new `SYS-SRS-ENG-042`, `-043`) has a parent. Corpus: 23
+  requirements (7 system, 16 software), 17 TRACES_TO, graph 45 vertices / 90 edges. Both levels are still
+  ALLOCATED_TO the subsystem. PostgreSQL test expectations (`test_traceability`, `test_confidence`,
+  `test_health`) updated to the computed counts but NOT run. Writing system requirements from an SSDD:
+  checked by `tests/test_srs.py::test_system_requirements_are_written_from_the_design_descriptions` (vehicle
+  and system level); the agents' drafting itself was not run.
 - **DIDs for every reviewed document type**: `data/standards/DI-IPSC-81432|81434|81435|81436|81438|81439|81440.md`
   (SSDD, IRS, SDD, IDD, STP, STD, STR; 1994 issues, Distribution Statement A), PDFs in `docs/`, catalogued in
   `library.yaml` with SHA-256 and `document_type:`. Source: github.com/VCTLabs/MIL-STD-498 (the PDF versions

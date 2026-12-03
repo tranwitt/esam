@@ -761,11 +761,18 @@ function renderTrace() {
   const sysReqs = [...M.byId.values()].filter((v) => levelOf(v) === "system");
   const picked = new Set(M.traces.map((e) => e.to_eid));
   const open = sysReqs.filter((v) => !picked.has(v.eid)).sort((a, b) => a.eid.localeCompare(b.eid));
+  const swReqs = [...M.byId.values()].filter((v) => levelOf(v) === "software");
+  const under = new Set(M.traces.filter((e) => levelOf(M.byId.get(e.to_eid) || {}) === "system").map((e) => e.from_eid));
+  const loose = swReqs.filter((v) => !under.has(v.eid)).sort((a, b) => a.eid.localeCompare(b.eid));
   $("#flowdown").hidden = !sysReqs.length;
   $("#flowdown").replaceChildren(
     h("summary", {}, `${sysReqs.length - open.length} of ${sysReqs.length} system requirement${sysReqs.length === 1 ? "" : "s"} traced to by a software requirement`),
     open.length ? h("ul", {}, open.map((v) => h("li", {}, nodeLink(v.eid), " ", h("span.note", {}, `${v.props.name || ""} (no software requirement traces to it)`))))
-      : h("p", {}, h("span.note", {}, "Every system requirement has a software requirement tracing to it.")));
+      : h("p", {}, h("span.note", {}, "Every system requirement has a software requirement tracing to it.")),
+    // one level below: a software requirement hangs under a system requirement
+    h("p", {}, h("b", {}, loose.length ? `${loose.length} software requirement${loose.length === 1 ? "" : "s"} with no system requirement above ${loose.length === 1 ? "it" : "them"}:`
+      : swReqs.length ? "Every software requirement sits under a system requirement." : "")),
+    h("ul", {}, loose.map((v) => h("li", {}, nodeLink(v.eid), " ", h("span.note", {}, v.props.name || "")))));
   const un = tr.untested || [];
   $("#untested").hidden = !un.length;
   const nSys = un.filter((u) => u.level === "system").length;
@@ -1102,7 +1109,8 @@ function renderDetails() {
       h("span.note", {}, " (" + ({ id: "its id says so: SYS-SRS-… system, SW-SRS-… software; no marker is read as system", stated: "stated on its Level: line", wording: "from the subject of its \"shall\"", assumed: "assumed: neither stated nor clear from its wording" }[v.props.level_source] || "not recorded; reload the graph") + ")")));
     if (up.length) parts.push(h("h4", {}, "Traces to"), h("ul", {}, up.map((e) => reqItem(e.to_eid))));
     else if (lv === "software" && [...M.byId.values()].some((x) => levelOf(x) === "system"))
-      parts.push(h("h4", {}, "Traces to"), h("p", {}, h("span.note", {}, "no system requirement")));
+      parts.push(h("h4", {}, "Traces to"), h("p", {}, h("span.state.miss", {}, "no system requirement"),
+        h("span.note", {}, " A software requirement sits one level below a system requirement: name it on the Traces to: line.")));
     if (lv === "system") parts.push(h("h4", {}, "Traced to by"), down.length ? h("ul", {}, down.map((e) => reqItem(e.from_eid)))
       : h("p", {}, h("span.note", {}, "no software requirement traces to this yet")));
     const from = M.sourced.filter((e) => e.from_eid === v.eid);
