@@ -266,14 +266,15 @@ class VerifiedByTool(WorkbenchTool):
                           "note": None if found else "no requirement names this document on its Traces to: line"})
         if not req:
             return f"{requirement_id} is not a requirement in the graph."
-        edges = [e for e in g.snapshot()["edges"] if e["type"] == "TRACES_TO"]
+        edges = [e for e in g.snapshot()["edges"] if e["type"] == "DERIVED_FROM"]
         return _dump({"requirement": requirement_id, "level": req["props"].get("level") or level_of_id(requirement_id) or "system",
                       "level_decided_by": req["props"].get("level_source"),
                       "text": req["props"].get("text"), "allocated_to": req["props"].get("subsystem"),
                       "document": req["props"].get("source_artifact"), "verified_by": g.verified_by(requirement_id),
-                      # software -> system: the higher-level requirements it is derived from, and what derives from it
-                      "traces_to": sorted(e["to_eid"] for e in edges if e["from_eid"] == requirement_id),
-                      "traced_by": sorted(e["from_eid"] for e in edges if e["to_eid"] == requirement_id),
+                      # DERIVED_FROM links, software -> system: the system requirements a software requirement is
+                      # derived from, and the software requirements derived from a system requirement
+                      "derived_from_system_requirements": sorted(e["to_eid"] for e in edges if e["from_eid"] == requirement_id),
+                      "software_requirements_derived_from_it": sorted(e["from_eid"] for e in edges if e["to_eid"] == requirement_id),
                       # the documents on its Traces to: line, with the sections cited and what each is attached to
                       "derived_from_documents": sources_of(g.snapshot(), requirement_id)})
 

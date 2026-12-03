@@ -1,7 +1,7 @@
 """A requirement's link to the document it was derived from (SOURCED_FROM): a software requirement
 written for one subsystem that points back to a section of a system-level or vehicle-level design
 description (SSDD) or of an ICD, and a system requirement (stated in an SSDD) that cites an ICD.
-The system requirement a software requirement sits under is a different link (TRACES_TO)."""
+The system requirement a software requirement sits under is a different link (DERIVED_FROM)."""
 
 import shutil
 from dataclasses import replace
@@ -49,7 +49,7 @@ def test_a_document_on_the_traces_to_line_becomes_a_link_with_its_sections():
     assert not any(to in ("SYS-SSDD-LTV-041", "SSF-ENG-03", "SRS-ENG-001") for _, to in links)
     # the requirement is still allocated to its subsystem and joined to its system requirement
     assert {(e.type, e.to_eid) for e in ex.edges if e.from_eid == "SW-SRS-ENG-010"} >= {
-        ("ALLOCATED_TO", "SUB-ENG-ECM"), ("SPECIFIED_IN", "SRS-ENG-001"), ("TRACES_TO", "SYS-SSDD-LTV-041")}
+        ("ALLOCATED_TO", "SUB-ENG-ECM"), ("SPECIFIED_IN", "SRS-ENG-001"), ("DERIVED_FROM", "SYS-SSDD-LTV-041")}
 
 
 @pytest.fixture
@@ -75,11 +75,11 @@ def test_a_subsystem_requirement_is_linked_to_the_vehicle_and_the_system_ssdd_in
     edges = {(e["from_eid"], e["type"], e["to_eid"]) for e in snap["edges"]}
     assert {("SW-SRS-ENG-012", "SOURCED_FROM", "SSDD-LTV-001"), ("SW-SRS-ENG-012", "SOURCED_FROM", "SSDD-PWR-001"),
             ("SW-SRS-ENG-010", "SOURCED_FROM", "SSDD-PWR-001"), ("SW-SRS-ENG-012", "ALLOCATED_TO", "SUB-ENG-ECM"),
-            ("SW-SRS-ENG-010", "TRACES_TO", "SYS-SSDD-LTV-041"), ("SYS-SSDD-LTV-041", "SPECIFIED_IN", "SSDD-LTV-001"),
+            ("SW-SRS-ENG-010", "DERIVED_FROM", "SYS-SSDD-LTV-041"), ("SYS-SSDD-LTV-041", "SPECIFIED_IN", "SSDD-LTV-001"),
             ("SYS-SSDD-LTV-041", "ALLOCATED_TO", "V-001"),
             ("V-001", "HAS_ARTIFACT", "SSDD-LTV-001"), ("SYS-PWR", "HAS_ARTIFACT", "SSDD-PWR-001")} <= edges
     assert not any(t == "SOURCED_FROM" and to == "ICD-ENG-001" for _, t, to in edges)        # not ingested: no vertex to link to
-    assert not any(t == "TRACES_TO" and to.startswith("SSDD") for _, t, to in edges)         # TRACES_TO stays requirement to requirement
+    assert not any(t == "DERIVED_FROM" and to.startswith("SSDD") for _, t, to in edges)         # DERIVED_FROM stays requirement to requirement
 
     # from the requirement: the documents it came from, and what each is attached to
     assert sources_of(snap, "SW-SRS-ENG-012") == [
@@ -129,7 +129,7 @@ def test_the_sample_corpus_states_system_requirements_in_the_ssdd_and_joins_the_
     stated = sorted(a for a, t, to in edges if t == "SPECIFIED_IN" and to == "SSDD-SUSP-001")
     assert stated == [f"SYS-SSDD-SUSP-04{n}" for n in range(5)]
     # the subsystem's software requirements hang under them, across the two documents
-    assert {("SW-SRS-BRK-030", "TRACES_TO", "SYS-SSDD-SUSP-042"), ("SW-SRS-BRK-010", "TRACES_TO", "SYS-SSDD-SUSP-040"),
+    assert {("SW-SRS-BRK-030", "DERIVED_FROM", "SYS-SSDD-SUSP-042"), ("SW-SRS-BRK-010", "DERIVED_FROM", "SYS-SSDD-SUSP-040"),
             ("SW-SRS-BRK-030", "SPECIFIED_IN", "SRS-BRK-001"), ("SW-SRS-BRK-030", "ALLOCATED_TO", "SUB-BRK-ECU")} <= edges
 
 
@@ -160,7 +160,7 @@ def test_the_ontology_has_the_relationship_and_the_cockpit_draws_it():
     rel = load_ontology().relationships["SOURCED_FROM"]
     assert (rel["from"], rel["to"]) == (["Requirement"], ["DesignArtifact"])
     page = (PROJECT_ROOT / "cockpit" / "static" / "index.html").read_text()
-    assert 'e.type === "SOURCED_FROM") sourced.push(e)' in page and '"Derived from"' in page \
+    assert 'e.type === "SOURCED_FROM") sourced.push(e)' in page and '"Source documents"' in page and '"Derived from system requirement"' in page \
         and '"Requirements derived from it"' in page
 
 
@@ -196,7 +196,7 @@ def test_the_authoring_example_links_a_requirement_to_the_vehicle_level_ssdd(tmp
     assert {("SYS-SSDD-LTV-041", "SPECIFIED_IN", "SSDD-LTV-001"), ("SYS-SSDD-LTV-041", "ALLOCATED_TO", "V-001"),
             ("V-001", "HAS_ARTIFACT", "SSDD-LTV-001")} <= edges
     # each software requirement of the engine controller's SRS hangs under one of them
-    assert {(a, to) for a, t, to in edges if t == "TRACES_TO" and a.startswith("SW-SRS-ENG")} == {
+    assert {(a, to) for a, t, to in edges if t == "DERIVED_FROM" and a.startswith("SW-SRS-ENG")} == {
         ("SW-SRS-ENG-010", "SYS-SSDD-LTV-040"), ("SW-SRS-ENG-021", "SYS-SSDD-LTV-041"),
         ("SW-SRS-ENG-020", "SYS-SSDD-LTV-042"), ("SW-SRS-ENG-030", "SYS-SSDD-LTV-043")}
     # and a software requirement still names the document sections it was written from

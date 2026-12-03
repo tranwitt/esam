@@ -127,6 +127,12 @@ Branch `feature/word-diagrams-endpoint-failover` (not merged).
   `check_self` and the editor refuse a rule that could never be met. Tests: `tests/test_document_needs.py`
   (in-memory graph). `tests/test_health.py` (PostgreSQL) expectations were updated to the values the in-memory
   run gives but NOT run against a database. Sample corpus now reports V-001 and SYS-VETR as missing an SSDD.
+- **The software -> system link is `DERIVED_FROM`** (ontology v0.18; it was `TRACES_TO`, which older bullets
+  still say). Same direction and rules; `Derived from:` on an attribute line is read as `Traces to:`. Cockpit
+  headings: "Derived from system requirement", "Software requirements derived from it", and "Source documents"
+  for SOURCED_FROM. The crew `verified_by` tool returns `derived_from_system_requirements` /
+  `software_requirements_derived_from_it`. A database loaded before this still holds `TRACES_TO` edges until
+  `python -m crew.main graph reload`.
 - **System requirements come only from an SSDD; an SRS holds software requirements only** (ontology v0.17;
   this SUPERSEDES the `SYS-SRS-…` layout described in older bullets below). `requirement_classification.stated_in:
   {system: ssdd, software: srs}`: the document type decides `level` (`level_source: document`); the id marker,

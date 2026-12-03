@@ -7,7 +7,7 @@ module reads them out, deterministically (no AI), and turns them into:
 
     Requirement ──SPECIFIED_IN──► DesignArtifact (its SRS, or its SSDD)
     Requirement ──ALLOCATED_TO──► what the document is attached to (the SRS's subsystem; the SSDD's system or vehicle)
-    Requirement ──TRACES_TO─────► Requirement    (software requirement -> the system requirement it sits under)
+    Requirement ──DERIVED_FROM─────► Requirement    (software requirement -> the system requirement it sits under)
     Requirement ──SOURCED_FROM──► DesignArtifact (a document on its `Traces to:` line, with the sections cited)
     TestCase    ──SPECIFIED_IN──► DesignArtifact (its STD)
     TestCase    ──VERIFIES──────► Requirement
@@ -27,8 +27,8 @@ attribute line, or the subject of the "shall" ("the software shall" in an
 SSDD) that disagrees is recorded as `level_expected` and reported by the
 review, so a requirement written in the wrong document is noticed.
 
-A software requirement sits one level below a system requirement, and the
-two are joined by one TRACES_TO link, software -> system. Either document
+A software requirement is DERIVED FROM a system requirement and sits one level
+below it: the two are joined by one DERIVED_FROM link, software -> system. Either document
 may state it: the software requirement names the system requirement on its
 `Traces to:` line (`Traces to: SYS-SSDD-SUSP-040`), or the system
 requirement names the SRS requirements that implement it on its own
@@ -87,8 +87,10 @@ _REQUIREMENT = re.compile(r"^((SYS|SW)-)?(SRS|SSDD)-[A-Z0-9]+-0[1-9]\d$")
 _DOC_REF = re.compile(rf"(?P<doc>{ID_FORM})(?:\s*§\s*(?P<sec>\d+(?:\.\d+)*))?")
 # The attribute line under a requirement (SE manual §9.4):
 #   Safety: SwCI 2 | Timing: 20 ms max | Verification: T | Traces to: SSF-ENG-01 | Basis: MIL-STD-882E 4.4.2
-_ATTR = re.compile(r"^(?P<key>Safety|Timing|Verification|Traces to|Basis|Level):\s*(?P<value>.*)$", re.I)
+#   `Derived from:` is read as `Traces to:` (a software requirement may say "Derived from: SYS-SSDD-SUSP-040").
+_ATTR = re.compile(r"^(?P<key>Safety|Timing|Verification|Traces to|Derived from|Basis|Level):\s*(?P<value>.*)$", re.I)
 _LISTS = {"traces_to", "basis", "verification"}
+_SAME_AS = {"derived_from": "traces_to"}
 
 
 def read_attributes(line: str) -> dict | None:
@@ -100,7 +102,11 @@ def read_attributes(line: str) -> dict | None:
     out = {}
     for m in found:
         key, value = m["key"].lower().replace(" ", "_"), m["value"].strip().rstrip(".")
-        out[key] = [v.strip() for v in re.split(r"[,;]", value) if v.strip()] if key in _LISTS else value
+        key = _SAME_AS.get(key, key)
+        if key in _LISTS:           # both lines on one requirement add up
+            out[key] = out.get(key, []) + [v.strip() for v in re.split(r"[,;]", value) if v.strip() and v.strip() not in out.get(key, [])]
+        else:
+            out[key] = value
     return out
 
 
@@ -291,9 +297,9 @@ def read_requirements(text: str, artifact_id: str, subsystem: str, rules: dict |
             named = [p for p in dict.fromkeys(p for ref in cur["attrs"].get("traces_to", []) for p in _ID.findall(ref))
                      if p != cur["id"]]
             if level_above(level, rules):
-                out.edges += [Edge(cur["id"], p, "TRACES_TO") for p in named]
+                out.edges += [Edge(cur["id"], p, "DERIVED_FROM") for p in named]
             else:
-                out.edges += [Edge(p, cur["id"], "TRACES_TO") for p in named
+                out.edges += [Edge(p, cur["id"], "DERIVED_FROM") for p in named
                               if _REQUIREMENT.match(p) and level_above(level_of_id(p, rules), rules) == level]
             # A parent that is written as a document, with the sections cited; kept only if that document is in the baseline.
             cited: dict[str, list[str]] = {}
@@ -378,9 +384,9 @@ def extract(baseline: Baseline, documents_dir: Path, only: set[str] | None = Non
 
 def kept_links(edges: list[Edge], known: set[str], requirement_ids: set[str], document_ids: set[str]) -> list[Edge]:
     """The links read out of the documents that go into the graph, each once: both ends
-    exist, a TRACES_TO joins two requirements and a SOURCED_FROM ends at a document."""
+    exist, a DERIVED_FROM joins two requirements and a SOURCED_FROM ends at a document."""
     kept = [e for e in edges if e.to_eid in known and e.from_eid in known
-            and (e.type != "TRACES_TO" or (e.to_eid in requirement_ids and e.from_eid in requirement_ids))
+            and (e.type != "DERIVED_FROM" or (e.to_eid in requirement_ids and e.from_eid in requirement_ids))
             and (e.type != "SOURCED_FROM" or e.to_eid in document_ids)]
     seen: set = set()
     return [e for e in kept if not ((key := (e.from_eid, e.type, e.to_eid)) in seen or seen.add(key))]
@@ -398,7 +404,7 @@ def load_traceability(graph: GraphStore, baseline: Baseline, documents_dir: Path
         # SSDD) may be written in the document that is NOT being reloaded: read those again too.
         mine = {v.eid for v in ex.vertices}
         have = {(e.from_eid, e.type, e.to_eid) for e in ex.edges}
-        ex.edges += [e for e in extract(baseline, documents_dir).edges if e.type in ("TRACES_TO", "VERIFIES")
+        ex.edges += [e for e in extract(baseline, documents_dir).edges if e.type in ("DERIVED_FROM", "VERIFIES")
                      and (e.from_eid in mine or e.to_eid in mine) and (e.from_eid, e.type, e.to_eid) not in have]
     sources = {v.props["source_artifact"] for v in ex.vertices} | (only or set())
     for src in sources:
@@ -407,7 +413,7 @@ def load_traceability(graph: GraphStore, baseline: Baseline, documents_dir: Path
              | graph.existing_ids("Requirement") | graph.existing_ids("DesignArtifact"))
     requirement_ids = {v.eid for v in ex.vertices if v.label == "Requirement"} | graph.existing_ids("Requirement")
     document_ids = {v.eid for v in baseline.vertices if v.label == "DesignArtifact"} | graph.existing_ids("DesignArtifact")
-    # TRACES_TO only between requirements, SOURCED_FROM only to a document: a parent that is a safety function or a
+    # DERIVED_FROM only between requirements, SOURCED_FROM only to a document: a parent that is a safety function or a
     # typo is not a link, and a document that is not in the baseline has no vertex to link to.
     edges = kept_links(ex.edges, known, requirement_ids, document_ids)
     doc_form = _document_form()
@@ -419,7 +425,8 @@ def load_traceability(graph: GraphStore, baseline: Baseline, documents_dir: Path
     by_level = lambda level: sum(v.label == "Requirement" and v.props.get("level") == level for v in ex.vertices)  # noqa: E731
     return {"requirements": sum(v.label == "Requirement" for v in ex.vertices),
             "system_requirements": by_level("system"), "software_requirements": by_level("software"),
-            "traces": sum(e.type == "TRACES_TO" for e in edges),
+            "traces": sum(e.type == "DERIVED_FROM" for e in edges),         # software requirement -> the system requirement it is derived from
+            "derived": sum(e.type == "DERIVED_FROM" for e in edges),
             "sourced": sum(e.type == "SOURCED_FROM" for e in edges), "sources_not_in_graph": not_in_graph,
             "test_cases": sum(v.label == "TestCase" for v in ex.vertices),
             "verifies": sum(e.type == "VERIFIES" for e in edges), "unresolved": unresolved}

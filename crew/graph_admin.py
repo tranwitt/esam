@@ -183,7 +183,7 @@ def run(args, graph: GraphStore | None = None, s: Settings | None = None) -> int
     t = res["traceability"]
     print(f"Traceability (from the documents): {t['requirements']} requirements "
           f"({t['system_requirements']} system, {t['software_requirements']} software), {t['test_cases']} test cases, "
-          f"{t['verifies']} verifies links, {t['traces']} software-to-system traces, "
+          f"{t['verifies']} verifies links, {t['traces']} software requirements derived from system requirements (DERIVED_FROM links), "
           f"{t.get('sourced', 0)} links to source documents")
     for miss in t.get("sources_not_in_graph") or []:
         print(f"  not linked: {miss['requirement']} traces to {miss['cites']}, which is not a document in the baseline")

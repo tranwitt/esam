@@ -4,7 +4,7 @@ which (the ontology's requirement_classification.stated_in):
     a system requirement is made only from an SSDD      SYS-SSDD-SUSP-050
     an SRS holds software requirements only             SW-SRS-BRK-060   (an unmarked SRS-BRK-061 is accepted)
 
-A software requirement sits one level below a system requirement. The two are joined by one TRACES_TO link,
+A software requirement sits one level below a system requirement. The two are joined by one DERIVED_FROM link,
 software -> system, which either document may state on a `Traces to:` line. An id, a `Level:` line or wording
 that says the other level is reported: the requirement is in the wrong document."""
 
@@ -221,7 +221,7 @@ def test_an_srs_states_software_requirements_and_an_ssdd_system_requirements():
     edges = {(e.from_eid, e.type, e.to_eid) for e in system.edges}
     assert ("SYS-SSDD-SUSP-050", "ALLOCATED_TO", "SYS-SUSP") in edges and ("SYS-SSDD-SUSP-050", "SPECIFIED_IN", "SSDD-SUSP-002") in edges
     # the SRS requirement it names is joined to it the same way round as one stated from the SRS: software -> system
-    assert ("SW-SRS-BRK-064", "TRACES_TO", "SYS-SSDD-SUSP-052") in edges
+    assert ("SW-SRS-BRK-064", "DERIVED_FROM", "SYS-SSDD-SUSP-052") in edges
     assert ("SYS-SSDD-SUSP-052", "SOURCED_FROM", "ICD-BRK-001") in edges
 
 
@@ -273,7 +273,7 @@ def test_the_example_documents(onto):
     g.load(base)
     res = load_traceability(g, base, settings.documents_dir)
     assert (res["system_requirements"], res["software_requirements"], res["traces"]) == (5, 16, 12)
-    traces = {(e["from_eid"], e["to_eid"]) for e in g.e.values() if e["type"] == "TRACES_TO"}
+    traces = {(e["from_eid"], e["to_eid"]) for e in g.e.values() if e["type"] == "DERIVED_FROM"}
     # stated in the SSDD: SYS-SSDD-SUSP-040 names the two control requirements; the rest are stated in the SRSs
     assert {("SW-SRS-BRK-010", "SYS-SSDD-SUSP-040"), ("SW-SRS-BRK-011", "SYS-SSDD-SUSP-040"),
             ("SW-SRS-BRK-021", "SYS-SSDD-SUSP-041"), ("SW-SRS-DCL-020", "SYS-SSDD-SUSP-044")} <= traces
@@ -303,7 +303,7 @@ def test_the_graph_joins_the_two_documents_whichever_is_loaded_last(s):
     g, base, res = loaded(s)
     assert (res["requirements"], res["system_requirements"], res["software_requirements"]) == (29, 8, 21)
     mine = lambda: sorted((e["from_eid"], e["to_eid"]) for e in g.e.values()                                   # noqa: E731
-                          if e["type"] == "TRACES_TO" and e["to_eid"].startswith("SYS-SSDD-SUSP-05"))
+                          if e["type"] == "DERIVED_FROM" and e["to_eid"].startswith("SYS-SSDD-SUSP-05"))
     joined = [("SW-SRS-BRK-060", "SYS-SSDD-SUSP-050"), ("SW-SRS-BRK-061", "SYS-SSDD-SUSP-052"), ("SW-SRS-BRK-064", "SYS-SSDD-SUSP-052")]
     assert mine() == joined and res["traces"] == 15                           # not the ICD, not the safety function, not SYS-…-099
     assert g.v["SW-SRS-BRK-062"]["props"]["traces_to"] == ["SSF-BRK-02", "SYS-SSDD-SUSP-099"]            # kept as written
@@ -315,7 +315,7 @@ def test_the_graph_joins_the_two_documents_whichever_is_loaded_last(s):
     assert (again["system_requirements"], again["software_requirements"]) == (0, 5) and mine() == joined
     again = load_traceability(g, base, s.documents_dir, only={"SSDD-SUSP-002"})
     assert (again["system_requirements"], again["software_requirements"]) == (3, 0) and mine() == joined
-    assert sum(e["type"] == "TRACES_TO" for e in g.e.values()) == 15
+    assert sum(e["type"] == "DERIVED_FROM" for e in g.e.values()) == 15
 
 
 # ── the review ───────────────────────────────────────────────────────────────
@@ -388,6 +388,23 @@ def test_the_review_refuses_a_system_requirement_in_an_srs(s):
                and "A software requirement is stated in an SRS (the subsystem's)" in i for i in back["issues"])
 
 
+def test_the_link_is_derived_from_and_a_derived_from_line_states_it(onto):
+    rel = onto.relationships["DERIVED_FROM"]
+    assert (rel["from"], rel["to"]) == (["Requirement"], ["Requirement"]) and "is derived from a system requirement" in rel["meaning"]
+    assert "TRACES_TO" not in onto.relationships
+    text = ("## 3. Requirements\n\n- **SW-SRS-BRK-070** The software shall hold brake pressure on a slope.\n"
+            "  Verification: T | Derived from: SYS-SSDD-SUSP-050\n"
+            "- **SW-SRS-BRK-071** The software shall release it on throttle.\n"
+            "  Verification: T | Traces to: ICD-BRK-001 §3.1 | Derived from: SYS-SSDD-SUSP-050, SYS-SSDD-SUSP-051\n")
+    got = read_requirements(text, "SRS-BRK-002", "SUB-BRK-ECU")
+    props = {v.eid: v.props for v in got.vertices}
+    assert props["SW-SRS-BRK-070"]["traces_to"] == ["SYS-SSDD-SUSP-050"] and "derived_from" not in props["SW-SRS-BRK-070"]
+    assert props["SW-SRS-BRK-071"]["traces_to"] == ["ICD-BRK-001 §3.1", "SYS-SSDD-SUSP-050", "SYS-SSDD-SUSP-051"]
+    edges = {(e.from_eid, e.type, e.to_eid) for e in got.edges}
+    assert {("SW-SRS-BRK-070", "DERIVED_FROM", "SYS-SSDD-SUSP-050"), ("SW-SRS-BRK-071", "DERIVED_FROM", "SYS-SSDD-SUSP-051"),
+            ("SW-SRS-BRK-071", "SOURCED_FROM", "ICD-BRK-001")} <= edges
+
+
 def test_four_part_ids_are_read_whole_everywhere():
     assert _ID.findall("Verifies: SYS-SSDD-SUSP-050, SRS-BRK-011; TC-BRK-011, ICD-BRK-001 §2.1 and SW-SRS-BRK-060.") == [
         "SYS-SSDD-SUSP-050", "SRS-BRK-011", "TC-BRK-011", "ICD-BRK-001", "SW-SRS-BRK-060"]
@@ -451,4 +468,4 @@ def test_the_level_survives_a_word_file(tmp_path):
     text = convert(tmp_path / "SSDD-SUSP-002.docx", replace(settings, diagrams="local", vision_model="")).text
     got = read_requirements(text, "SSDD-SUSP-002", "SYS-SUSP", doc_type="ssdd")
     assert {v.eid: v.props["level"] for v in got.vertices} == {"SYS-SSDD-SUSP-050": "system"}
-    assert ("SW-SRS-BRK-060", "TRACES_TO", "SYS-SSDD-SUSP-050") in {(e.from_eid, e.type, e.to_eid) for e in got.edges}
+    assert ("SW-SRS-BRK-060", "DERIVED_FROM", "SYS-SSDD-SUSP-050") in {(e.from_eid, e.type, e.to_eid) for e in got.edges}
