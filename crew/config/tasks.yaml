@@ -56,7 +56,11 @@ a2_document_review:
     line or its wording, giving the id it should have, and every id that
     is not an SRS- id. Say which system requirement each software
     requirement traces to (traces_to), and which system requirements no
-    software requirement traces to (traced_by empty). For the other document
+    software requirement traces to (traced_by empty). A software requirement
+    sits one level below a system requirement: list every software
+    requirement with no system requirement above it (without_parent) and say
+    that each must name one on its Traces to line before the document is
+    approved. For the other document
     types report what the tool set against the baseline and the graph, as
     lists, and judge the text itself: for an interface control document (ICD),
     each interface of the owner (interfaces) with whether the document defines
@@ -241,9 +245,17 @@ b2_draft_srs:
                           the unit ("The Engine Control Module shall ...").
          SW-SRS-ENG-0NN   a SOFTWARE requirement: what the software itself must do. Its
                           subject is the software ("... the software shall ...").
-       Write a system requirement only where a source or the brief states one; do not
-       invent one to have a parent. Every software requirement that implements a
-       system requirement of this document lists that id in its Traces to. Numbers
+       A software requirement sits ONE LEVEL BELOW a system requirement: every
+       software requirement lists, in its Traces to, the id of the system
+       requirement it derives from (one of this document, or one already in the
+       graph), and a draft where one does not is in error. So write the system
+       requirements first. A system requirement is written from a source: a
+       section of the system-level or vehicle-level design description (SSDD)
+       that allocates a function or states a design decision for this subsystem,
+       an interface document section, or the brief; it names that section in its
+       Traces to and never traces to a software requirement. Do not invent a
+       system requirement no source supports: if a software requirement has no
+       supported parent, say so in the notes for the SE instead of making one up. Numbers
        run from 010 in steps of 1 or 10 and are not reused between the two kinds
        (SYS-SRS-ENG-010, SW-SRS-ENG-020, ... -099; never -001 to -009, which are
        document numbers). Use the document's own code in place of ENG. An id with

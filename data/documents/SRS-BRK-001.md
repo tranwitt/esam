@@ -12,15 +12,18 @@
   Traces to: SYS-SRS-BRK-040
 - **SW-SRS-BRK-012** The software shall support a crew-selectable off-road ABS mode that permits
   limited wheel lock to build a soil wedge on loose terrain.
+  Traces to: SYS-SRS-BRK-040
 
 ## 2. Safety requirements
 
 - **SW-SRS-BRK-020** The software is assigned Software Criticality Index 1 under MIL-STD-882E and
   shall be developed to the corresponding level of rigor.
+  Traces to: SYS-SRS-BRK-040, SYS-SRS-BRK-041
 - **SW-SRS-BRK-021** On detection of an internal fault, the software shall revert the hydraulic
   unit to conventional braking within 20 ms.
   Traces to: SYS-SRS-BRK-041
 - **SW-SRS-BRK-022** The software shall not allocate memory dynamically after initialisation.
+  Traces to: SYS-SRS-BRK-041
 
 ## 3. Interface requirements
 
@@ -37,7 +40,8 @@
 
 These are what the Brake Control ECU as a whole must do, whatever mix of hardware and software
 does it. Their ids start with `SYS-` (`SYS-SRS-BRK-…`). The software requirements in
-sections 1 to 3 start with `SW-` (`SW-SRS-BRK-…`) and name the system requirement they derive from on a `Traces to:` line.
+sections 1 to 3 start with `SW-` (`SW-SRS-BRK-…`) and sit one level below these: each names the system requirement it derives
+from on a `Traces to:` line, and a software requirement that names none is reported by the review.
 A system requirement names, the same way, the section of the system design description (SSDD) or interface
 document it was derived from.
 

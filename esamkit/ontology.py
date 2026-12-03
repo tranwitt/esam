@@ -104,7 +104,8 @@ class Ontology:
         decides (SYS-SRS-…, SW-SRS-…; `unmarked` for plain SRS-…); the rest is
         the cross-check (and the fallback for an id that is not an SRS- id)."""
         rc = self.data.get("requirement_classification") or {}
-        return {"id_marker": {k: str(v).upper() for k, v in (rc.get("id_marker") or {}).items()},
+        return {"order": [str(x) for x in rc.get("order") or ["system", "software"]],
+                "id_marker": {k: str(v).upper() for k, v in (rc.get("id_marker") or {}).items()},
                 "unmarked": rc.get("unmarked") or "system",
                 "default": rc.get("default") or "software",
                 "subjects": {k: [str(w).lower() for w in v or []] for k, v in (rc.get("subjects") or {}).items()}}

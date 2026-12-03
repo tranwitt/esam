@@ -2,6 +2,7 @@
 pack, without any agent. Uses the committed brief and a reference draft."""
 
 import pytest
+import yaml
 
 from esamkit.config import PROJECT_ROOT
 from esamkit.ontology import default_ontology
@@ -47,11 +48,12 @@ def test_brief_swci_from_table_v(ctx):
 def test_reference_draft_passes(ctx):
     r = _lint(ctx, DRAFT)
     assert r["ok"], [f for f in r["findings"] if f["level"] == "error"]
-    assert len(r["requirements"]) == 6 and r["levels"] == {"system": 2, "software": 4}
+    assert len(r["requirements"]) == 8 and r["levels"] == {"system": 4, "software": 4}
     # SYS-SRS-ENG-041 is derived from the VEHICLE-level design description, a source in the brief
     assert next(q for q in r["requirements"] if q["id"] == "SYS-SRS-ENG-041")["traces_to"] == ["SSDD-LTV-001 §2"]
     assert {x["id"]: x["level"] for x in r["requirements"]} == {
-        "SYS-SRS-ENG-040": "system", "SYS-SRS-ENG-041": "system", "SW-SRS-ENG-010": "software", "SW-SRS-ENG-030": "software",
+        "SYS-SRS-ENG-040": "system", "SYS-SRS-ENG-041": "system", "SYS-SRS-ENG-042": "system", "SYS-SRS-ENG-043": "system",
+        "SW-SRS-ENG-010": "software", "SW-SRS-ENG-030": "software",
         "SW-SRS-ENG-020": "software", "SW-SRS-ENG-021": "software"}
     assert not [f for f in r["findings"] if f["rule"] in ("requirement level", "flow-down")]      # ids, wording and traces agree
 
@@ -113,9 +115,9 @@ def test_evidence_pack(ctx, tmp_path):
     matrix = (tmp_path / "compliance_matrix.md").read_text()
     assert "| SSF-ENG-01 |" in matrix and "SwCI 2" in matrix and "4.4.2 Software Safety Criticality Matrix" in matrix
     rows = (tmp_path / "traceability_matrix.csv").read_text().splitlines()
-    assert rows[0].startswith("requirement,level,section,") and len(rows) == 7
+    assert rows[0].startswith("requirement,level,section,") and len(rows) == 9
     assert rows[1].startswith("SYS-SRS-ENG-040,system,3.2,") and sum(",software," in r for r in rows) == 4
-    assert "| Requirements | 6: 2 system, 4 software (3 safety) |" in index
+    assert "| Requirements | 8: 4 system, 4 software (3 safety) |" in index
     assert set(files) == {"draft", "traceability_matrix", "compliance_matrix", "lint", "evidence_pack"}
 
 
@@ -134,7 +136,7 @@ def test_an_unmarked_id_is_accepted_as_a_system_requirement(ctx):
 
 def test_an_unmarked_id_worded_as_software_is_told_to_take_the_software_marker(ctx):
     r = _lint(ctx, DRAFT.replace("**SW-SRS-ENG-030**", "**SRS-ENG-030**"))
-    assert r["ok"] and r["levels"] == {"system": 3, "software": 3}             # accepted, as a system requirement first
+    assert r["ok"] and r["levels"] == {"system": 5, "software": 3}             # accepted, as a system requirement first
     assert _level(r)["SRS-ENG-030"] == (
         'the id has no SYS- or SW- marker, so it is read as a system requirement, but its wording reads as a software '
         'requirement ("the software shall"): if it is a software requirement, number it SW-SRS-ENG-030')
@@ -166,10 +168,49 @@ def test_flow_down_within_the_draft(ctx):
     # a software requirement may trace to a system requirement of the same draft (it is not in the graph yet)
     assert not any(f["rule"] == "traceability" for f in _lint(ctx, DRAFT)["findings"])
     # nothing traces to the system requirement
-    assert flow(_lint(ctx, DRAFT.replace(", SYS-SRS-ENG-040", ""))) == {("warning", "SYS-SRS-ENG-040")}
+    # a software requirement sits one level below a system requirement: one that names none is an error,
+    # and the system requirement nothing sits under is worth a look
+    orphan = _lint(ctx, DRAFT.replace(", SYS-SRS-ENG-040", ""))
+    assert flow(orphan) == {("error", "SW-SRS-ENG-010"), ("warning", "SYS-SRS-ENG-040")} and not orphan["ok"]
+    assert "sits one level below a system requirement" in next(
+        f["message"] for f in orphan["findings"] if f["where"] == "SW-SRS-ENG-010" and f["rule"] == "flow-down")
+    # every software requirement of the reference draft has its system requirement
+    assert flow(_lint(ctx, DRAFT)) == set()
     # the trace points the wrong way
     down = DRAFT.replace("  Verification: T | Traces to: ICD-ENG-001 §2.1\n", "  Verification: T | Traces to: ICD-ENG-001 §2.1, SW-SRS-ENG-010\n")
     assert ("error", "SYS-SRS-ENG-040") in flow(_lint(ctx, down))
     # a parent that exists nowhere is still an error
     r = _lint(ctx, DRAFT.replace(", SYS-SRS-ENG-040", ", SYS-SRS-ENG-099"))
     assert ("traceability", "SW-SRS-ENG-010") in _rules(r)
+
+
+def test_system_requirements_are_written_from_the_design_descriptions(ctx, tmp_path):
+    """A system requirement derives from a section of an SSDD: the vehicle's (a source of the brief as shipped)
+    or the subsystem's own system's. The draft check accepts the section, refuses one the SSDD does not have,
+    and says which SSDD sections no requirement was written from."""
+    brief, a, lib, onto = ctx
+    assert {x["id"]: sorted(x["sections"]) for x in a["sources"]}["SSDD-LTV-001"] == ["1", "2", "3", "4", "5", "6"]
+    r = _lint(ctx, DRAFT)
+    from_ssdd = {q["id"]: q["traces_to"] for q in r["requirements"] if any("SSDD" in t for t in q["traces_to"])}
+    assert from_ssdd == {"SYS-SRS-ENG-041": ["SSDD-LTV-001 §2"], "SYS-SRS-ENG-043": ["SSDD-LTV-001 §2"]}
+    assert all(q["level"] == "system" for q in r["requirements"] if q["id"] in from_ssdd)
+    # the software requirements under them reach the SSDD through their system requirement
+    under = {q["id"]: [t for t in q["traces_to"] if t in from_ssdd] for q in r["requirements"] if q["level"] == "software"}
+    assert under["SW-SRS-ENG-021"] == ["SYS-SRS-ENG-041"] and under["SW-SRS-ENG-030"] == ["SYS-SRS-ENG-043"]
+    not_used = sorted(f["where"] for f in r["findings"] if f["rule"] == "coverage" and f["where"].startswith("SSDD-LTV-001"))
+    assert not_used == ["SSDD-LTV-001 §3", "SSDD-LTV-001 §4", "SSDD-LTV-001 §5", "SSDD-LTV-001 §6"]
+    bad = _lint(ctx, DRAFT.replace("Verification: I | Traces to: SSDD-LTV-001 §2", "Verification: I | Traces to: SSDD-LTV-001 §9"))
+    assert ("traceability", "SYS-SRS-ENG-043") in _rules(bad)
+
+    # the SYSTEM-level design description of the subsystem's own system, straight from the corpus
+    raw = yaml.safe_load(BRIEF.read_text())
+    raw["sources"].append({"id": "SSDD-PWR-001"})
+    (tmp_path / "brief.yaml").write_text(yaml.safe_dump(raw))
+    brief2 = load_brief(tmp_path / "brief.yaml")
+    a2 = check_brief(brief2, lib, onto)
+    assert a2["ok"] and sorted(next(x for x in a2["sources"] if x["id"] == "SSDD-PWR-001")["sections"]) == ["1", "2", "3", "4", "5"]
+    draft = DRAFT.replace("Verification: T | Traces to: ICD-ENG-001 §2.1\n- **SYS-SRS-ENG-041**",
+                          "Verification: T | Traces to: ICD-ENG-001 §2.1, SSDD-PWR-001 §3\n- **SYS-SRS-ENG-041**")
+    r2 = check_srs(draft, brief2, a2, _Graph(), lib, onto)
+    assert r2["ok"] and "SSDD-PWR-001 §3" in next(q for q in r2["requirements"] if q["id"] == "SYS-SRS-ENG-040")["traces_to"]
+    assert "SSDD-PWR-001 §3" not in {f["where"] for f in r2["findings"]}

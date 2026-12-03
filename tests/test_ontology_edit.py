@@ -43,7 +43,7 @@ def diff(before: str, after: str) -> tuple[list[str], list[str]]:
 def test_the_sample_ontology_has_its_sections_where_they_belong():
     data = load_ontology().data
     assert list(data["placement"]) == ["baseline", "document_header", "requirement_line", "test_case_fields"]
-    assert list(data["requirement_classification"]) == ["id_marker", "unmarked", "default", "subjects"]
+    assert list(data["requirement_classification"]) == ["order", "id_marker", "unmarked", "default", "subjects"]
 
 
 def test_values_and_value_sets(s):

@@ -27,7 +27,7 @@
 
 metadata:
   name: "ESAM ontology"
-  version: "0.15"
+  version: "0.16"
   owner: "SE team"
   standards:
     - "MIL-STD-881F Appendix G: WBS structure and codes"
@@ -218,6 +218,7 @@ classes:
       #   stated / wording / assumed   only for an id that is not an SRS- id (which the review reports)
       level: { type: enum, values: requirement_level, required: true }
       level_source: { type: text, description: "id | stated | wording | assumed" }
+      tier: { type: integer, min: 1, description: "Depth of its level (requirement_classification.order): 1 system, 2 software. A requirement of tier 2 sits under one of tier 1" }
       section: { type: text }
       subsystem: { type: ref, class: Subsystem }
       source_artifact: { type: ref, class: DesignArtifact, required: true }
@@ -355,6 +356,13 @@ placement:
 # An id that is not an SRS- id at all is reported too, and classified by
 # that same check, falling back to `default`.
 requirement_classification:
+  # The levels, highest first. A requirement sits ONE LEVEL BELOW a requirement of the level before
+  # its own: every software requirement names, on its `Traces to:` line, the system requirement (of the
+  # same document or of one already ingested) it derives from, and hangs under it in the graph by a
+  # TRACES_TO link. A software requirement that names none is reported by the document review, by the
+  # check of a drafted SRS (an error) and by the health report. System requirements are the top level:
+  # they derive from documents (an SSDD or ICD section), not from another requirement.
+  order: [system, software]
   id_marker:
     system: SYS
     software: SW

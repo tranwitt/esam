@@ -112,7 +112,7 @@ def _short(text: str, n: int = 90) -> str:
 
 LEVELS = ("system", "software")
 _LEVEL_WORDS = {"system": "system", "sys": "system", "software": "software", "sw": "software"}
-DEFAULT_CLASSIFICATION = {"id_marker": {"system": "SYS", "software": "SW"}, "unmarked": "system", "default": "software", "subjects": {
+DEFAULT_CLASSIFICATION = {"order": ["system", "software"], "id_marker": {"system": "SYS", "software": "SW"}, "unmarked": "system", "default": "software", "subjects": {
     "software": ["software", "firmware", "csci", "application", "program", "code", "algorithm", "task"],
     "system": ["system", "subsystem", "vehicle", "ecu", "unit", "module", "controller", "hardware", "equipment"]}}
 
@@ -125,6 +125,37 @@ def classification_rules() -> dict:
         return rules if rules["subjects"] and rules["id_marker"] else {**DEFAULT_CLASSIFICATION, **{k: v for k, v in rules.items() if v}}
     except Exception:
         return DEFAULT_CLASSIFICATION
+
+
+def level_above(level: str | None, rules: dict | None = None) -> str | None:
+    """The level a requirement of `level` sits one below: "system" for "software", None for the top level."""
+    order = (rules or classification_rules()).get("order") or list(LEVELS)
+    return order[order.index(level) - 1] if level in order and order.index(level) > 0 else None
+
+
+def tier(level: str | None, rules: dict | None = None) -> int | None:
+    """How deep a level is: 1 system, 2 software."""
+    order = (rules or classification_rules()).get("order") or list(LEVELS)
+    return order.index(level) + 1 if level in order else None
+
+
+def parents_of(props: dict, levels: dict[str, str], rules: dict | None = None) -> list[str]:
+    """The requirements this one sits under: the ids on its Traces to: line that are requirements of the
+    level above its own. `levels`: {requirement id: level} for every requirement known (this document
+    and the graph); an id not in it counts by what the id announces."""
+    above = level_above(props.get("level"), rules)
+    named = dict.fromkeys(i for ref in props.get("traces_to") or [] for i in _ID.findall(ref) if _REQUIREMENT.match(i))
+    return [i for i in named if above and (levels.get(i) or level_of_id(i, rules)) == above and i != props.get("id")]
+
+
+def without_parent(requirements: dict[str, dict], known: dict[str, str] | None = None, rules: dict | None = None) -> list[str]:
+    """The requirements that should sit under one of the level above and name none that exists:
+    in practice, software requirements with no system requirement on their Traces to: line.
+    `requirements`: {id: props} to judge; `known`: {id: level} of every other requirement that exists."""
+    rules = rules or classification_rules()
+    levels = {**(known or {}), **{i: p.get("level") for i, p in requirements.items()}}
+    return sorted(i for i, p in requirements.items() if level_above(p.get("level"), rules)
+                  and not [x for x in parents_of({**p, "id": i}, levels, rules) if x in levels])
 
 
 def stated_level(value: str | None) -> str | None:
@@ -209,7 +240,7 @@ def read_requirements(text: str, artifact_id: str, subsystem: str, rules: dict |
                 attrs.update(level_expected=said, level_expected_by=said_by)
             out.vertices.append(Vertex("Requirement", {
                 "id": cur["id"], "name": _short(body), "text": body, "level": level, "level_source": how,
-                "section": cur["section"], "source_artifact": artifact_id, "subsystem": subsystem, **attrs}))
+                "tier": tier(level, rules), "section": cur["section"], "source_artifact": artifact_id, "subsystem": subsystem, **attrs}))
             out.edges += [Edge(cur["id"], artifact_id, "SPECIFIED_IN"), Edge(cur["id"], subsystem, "ALLOCATED_TO")]
             # A parent that is written as a requirement id; kept only if that requirement exists (load_traceability).
             out.edges += [Edge(cur["id"], parent, "TRACES_TO") for parent in dict.fromkeys(

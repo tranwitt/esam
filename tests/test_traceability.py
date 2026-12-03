@@ -44,9 +44,9 @@ def graph(pg_dsn, baseline):
 
 def test_load_and_query(graph, baseline, tmp_path):
     t = load_traceability(graph, baseline, settings.documents_dir)
-    assert (t["requirements"], t["test_cases"], t["verifies"]) == (22, 0, 0)
-    assert (t["system_requirements"], t["software_requirements"], t["traces"]) == (6, 16, 10)
-    assert len(graph.untested_requirements()) == 22                     # no STD exists yet
+    assert (t["requirements"], t["test_cases"], t["verifies"]) == (23, 0, 0)
+    assert (t["system_requirements"], t["software_requirements"], t["traces"]) == (7, 16, 17)
+    assert len(graph.untested_requirements()) == 23                     # no STD exists yet
     summary = {r["eid"]: (r["requirements"], r["verified"]) for r in graph.trace_summary()}
     assert summary["SUB-BRK-ECU"] == (13, 0) and summary["SUB-DCL"] == (9, 0) and summary["SUB-ENG-ECM"] == (0, 0)
     split = {r["eid"]: (r["system_requirements"], r["software_requirements"]) for r in graph.trace_summary()}
@@ -61,7 +61,7 @@ def test_load_and_query(graph, baseline, tmp_path):
     t = load_traceability(graph, overlay, STAGED, only={"STD-BRK-001"})
     assert (t["test_cases"], t["verifies"]) == (4, 4)
     assert [r["eid"] for r in graph.verified_by("SW-SRS-BRK-011")] == ["TC-BRK-011"]
-    assert len(graph.untested_requirements()) == 18
+    assert len(graph.untested_requirements()) == 19
 
     # a new revision drops a test case citing a typo: old test cases go, the typo is reported
     rev_b = tmp_path / "STD-BRK-001.md"
@@ -69,7 +69,7 @@ def test_load_and_query(graph, baseline, tmp_path):
     t = load_traceability(graph, overlay, tmp_path, only={"STD-BRK-001"})
     assert t["unresolved"] == [{"test_case": "TC-BRK-099", "cites": "SRS-BRK-999"}]
     assert graph.existing_ids("TestCase") == {"TC-BRK-099"}
-    assert len(graph.untested_requirements()) == 22
+    assert len(graph.untested_requirements()) == 23
 
 
 def test_extract_reads_only_srs_and_std(baseline):

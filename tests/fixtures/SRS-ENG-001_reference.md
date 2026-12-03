@@ -36,6 +36,10 @@ No states or modes are required.
   Verification: T | Traces to: ICD-ENG-001 §2.1
 - **SYS-SRS-ENG-041** The Engine Control Module shall keep controlling the engine, in a defined degraded mode, when it loses the J1939 backbone.
   Verification: T | Traces to: SSDD-LTV-001 §2
+- **SYS-SRS-ENG-042** The Engine Control Module shall withdraw engine braking while the brake ECU reports anti-lock control active.
+  Verification: T | Traces to: ICD-ENG-001 §2.1
+- **SYS-SRS-ENG-043** The Engine Control Module shall exchange data with the other electronic control units only over the J1939 backbone.
+  Verification: I | Traces to: SSDD-LTV-001 §2
 - **SW-SRS-ENG-010** While ASR engine control active is 01 in EBC1, the software shall limit engine torque to the level requested for traction control.
   Safety: SwCI 3 | Verification: T | Traces to: SSF-ENG-02, ICD-ENG-001 §2.1, SYS-SRS-ENG-040 | Basis: MIL-STD-882E 4.4.2
 
@@ -46,7 +50,7 @@ No states or modes are required.
 EBC1 (PGN 61441) is received from the brake ECU; EEC1 (PGN 61444) is transmitted. See ICD-ENG-001.
 
 - **SW-SRS-ENG-030** The software shall transmit EEC1 (PGN 61444) every 10 ms.
-  Timing: 10 ms period | Verification: T | Traces to: ICD-ENG-001 §3.1 | Basis: DI-IPSC-81433A 3.3.xe
+  Timing: 10 ms period | Verification: T | Traces to: ICD-ENG-001 §3.1, SYS-SRS-ENG-043 | Basis: DI-IPSC-81433A 3.3.xe
 
 ### 3.4 CSCI internal interface requirements
 
@@ -63,7 +67,7 @@ No requirements.
 ### 3.7 Safety requirements
 
 - **SW-SRS-ENG-020** While ABS active is 01 in EBC1, the software shall inhibit the engine compression brake within 20 ms.
-  Safety: SwCI 2 | Timing: 20 ms max | Verification: T | Traces to: SSF-ENG-01, ICD-ENG-001 §2.1 | Basis: MIL-STD-882E 4.4.2, DI-IPSC-81433A 3.7
+  Safety: SwCI 2 | Timing: 20 ms max | Verification: T | Traces to: SSF-ENG-01, ICD-ENG-001 §2.1, SYS-SRS-ENG-042 | Basis: MIL-STD-882E 4.4.2, DI-IPSC-81433A 3.7
 - **SW-SRS-ENG-021** If no EBC1 frame is received for 300 ms, the software shall set a lost-communication trouble code in DM1.
   Safety: SwCI 2 | Timing: 300 ms timeout | Verification: T | Traces to: SSF-ENG-03, ICD-ENG-001 §2.1, SYS-SRS-ENG-041 | Basis: MIL-STD-882E B.2.2.5a
 

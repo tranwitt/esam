@@ -512,10 +512,26 @@ Documents without `part` (two ICDs for one ECU) are simply two documents.
 ```
 
 The two example specifications show both kinds: `data/documents/SRS-BRK-001.md` and `SRS-DCL-001.md` each end with
-a *System requirements* section (`SYS-SRS-BRK-040` … `043`, `SYS-SRS-DCL-040`, `041`); their software requirements
-are `SW-SRS-BRK-010` … `032` and `SW-SRS-DCL-010` … `031`, and trace to them. `SYS-SRS-BRK-043` is deliberately traced to by nothing, so the flow-down gap shows.
+a *System requirements* section (`SYS-SRS-BRK-040` … `043`, `SYS-SRS-DCL-040` … `042`); their software requirements
+are `SW-SRS-BRK-010` … `032` and `SW-SRS-DCL-010` … `031`, and every one traces to one of them. `SYS-SRS-BRK-043` is deliberately traced to by nothing, so the flow-down gap shows.
 
-Each requirement in the graph carries `level` (and `level_source: id`). `Traces to:` from a software requirement
+**A software requirement sits one level below a system requirement.** The ontology gives the order
+(`requirement_classification.order: [system, software]`). System requirements are the top level (`tier` 1): they
+derive from documents, an SSDD or ICD section on their `Traces to:` line. Every software requirement (`tier` 2)
+names on its `Traces to:` line the system requirement it derives from, one of the same document or one already in
+the graph, and hangs under it by a `TRACES_TO` link. Both levels stay `ALLOCATED_TO` the subsystem, so coverage by
+subsystem is unchanged. A software requirement that names no system requirement that exists is reported:
+
+| Where | How |
+|---|---|
+| Document review (`review`, `inbox`) | an issue per requirement, and the list `without_parent`; each requirement shows its `tier` and `parents` |
+| Check of a drafted SRS (Pipeline B) | an **error** (`flow-down`): the draft does not pass |
+| Health report | a finding under check 4 (traceability) |
+| Cockpit | "N software requirements with no system requirement above them" under the flow-down summary, and on the requirement itself |
+
+Tracing only to a safety function, a document section, or another software requirement does not count as a parent.
+
+Each requirement in the graph carries `level`, `tier` (and `level_source: id`). `Traces to:` from a software requirement
 to a system requirement becomes a `TRACES_TO` link.
 
 **From a requirement back to the document it came from.** A document named on a `Traces to:` line, with or
@@ -622,8 +638,12 @@ safety assessment (severity and control category per safety-significant function
 assesses safety itself.
 
 The draft uses the same id convention as every SRS: `SYS-SRS-<code>-0NN` for what the unit as a whole must do,
-`SW-SRS-<code>-0NN` for what the software must do, and a software requirement lists the system requirement it
-implements in its `Traces to`. The lint (`check_srs`) holds the draft to it:
+`SW-SRS-<code>-0NN` for what the software must do, and every software requirement lists the system requirement it
+sits under in its `Traces to`. The system requirements are written first, from the sources: list the system-level
+or vehicle-level SSDD under `sources:` in the brief and the authoring agents can read it (`read_source`), a system
+requirement may cite any of its sections (`Traces to: SSDD-LTV-001 §2`; a section it does not have is an error),
+and the check lists the SSDD sections no requirement was written from (a warning each). The reference draft has
+two system requirements from the vehicle SSDD (`SYS-SRS-ENG-041`, `-043`). The lint (`check_srs`) holds the draft to it:
 
 | Finding | Level |
 |---|---|
@@ -631,6 +651,7 @@ implements in its `Traces to`. The lint (`check_srs`) holds the draft to it:
 | `Level:` on the attribute line disagrees with the id (or is neither `system` nor `software`) | error |
 | The wording disagrees with the id ("the software shall" under a `SYS-` id), with the id it should have | warning |
 | An id with no marker: accepted, read as a system requirement, and asked to take its marker | warning |
+| A software requirement whose `Traces to` names no system requirement of the draft or the graph (it sits one level below one) | error |
 | A system requirement no software requirement of the draft traces to | warning |
 | A system requirement that traces to a software requirement | error |
 

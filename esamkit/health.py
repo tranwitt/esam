@@ -28,7 +28,7 @@ from pathlib import Path
 
 import yaml
 
-from .traceability import _ID, level_of_id
+from .traceability import _ID, level_of_id, without_parent
 from .config import Settings, settings
 from .graphstores.base import GraphStore
 from .coverage import document_needs
@@ -100,6 +100,11 @@ def health_report(graph: GraphStore, onto: Ontology, baseline_data: dict, docume
     f4 = [_f(r["eid"], f"{r.get('level') or level_of_id(r['eid']) or 'system'} requirement: no test case verifies it "
                        f"({r['subsystem']}, {r['document']})", sc(r["subsystem"]))
           for r in graph.untested_requirements()]
+    # one level below: a software requirement hangs under the system requirement it derives from
+    for e in without_parent({r: V[r]["props"] for r in reqs}):
+        f4.append(_f(e, "software requirement with no system requirement above it: its Traces to: line names none "
+                        f"that an SRS defines ({V[e]['props'].get('subsystem')}, {V[e]['props'].get('source_artifact')})",
+                     sc(V[e]["props"].get("subsystem"))))
     for e, v in sorted(V.items()):
         if v["label"] == "TestCase":
             for ref in v["props"].get("verifies", []):

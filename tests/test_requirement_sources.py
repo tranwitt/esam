@@ -181,7 +181,7 @@ def test_the_authoring_example_links_a_requirement_to_the_vehicle_level_ssdd(tmp
         {"document": "SSDD-LTV-001", "name": "SYNTH-LTV Vehicle System/Subsystem Design Description", "type": "ssdd",
          "attached_to": "V-001", "sections": ["2"]}]                               # the VEHICLE's document
     assert [(r["requirement"], r["sections"], r["allocated_to"]) for r in derived_from(snap, "SSDD-LTV-001")] == [
-        ("SYS-SRS-ENG-041", ["2"], "SUB-ENG-ECM")]                                 # ... and the subsystem it landed on
+        ("SYS-SRS-ENG-041", ["2"], "SUB-ENG-ECM"), ("SYS-SRS-ENG-043", ["2"], "SUB-ENG-ECM")]   # ... and the subsystem they landed on
     # the software requirement under it reaches the vehicle document through its system requirement
     edges = {(e["from_eid"], e["type"], e["to_eid"]) for e in snap["edges"]}
     assert {("SW-SRS-ENG-021", "TRACES_TO", "SYS-SRS-ENG-041"), ("SYS-SRS-ENG-041", "SOURCED_FROM", "SSDD-LTV-001"),
