@@ -161,7 +161,7 @@ def test_the_ontology_has_the_relationship_and_the_cockpit_draws_it():
     assert (rel["from"], rel["to"]) == (["Requirement"], ["DesignArtifact"])
     page = (PROJECT_ROOT / "cockpit" / "static" / "index.html").read_text()
     assert 'e.type === "SOURCED_FROM") sourced.push(e)' in page and '"Source documents"' in page and '"Derived from system requirement"' in page \
-        and '"Requirements derived from it"' in page
+        and '"Requirements that cite it as a source"' in page and 'id="flowtable"' in page
 
 
 # ── the worked example: the engine controller's SRS and the vehicle-level SSDD ──

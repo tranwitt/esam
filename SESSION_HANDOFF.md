@@ -127,6 +127,14 @@ Branch `feature/word-diagrams-endpoint-failover` (not merged).
   `check_self` and the editor refuse a rule that could never be met. Tests: `tests/test_document_needs.py`
   (in-memory graph). `tests/test_health.py` (PostgreSQL) expectations were updated to the values the in-memory
   run gives but NOT run against a database. Sample corpus now reports V-001 and SYS-VETR as missing an SSDD.
+- **Cockpit reworked for the SSDD/SRS split** (`cockpit/static/index.html` only; payload unchanged): Dashboard
+  "Requirements" panel (`#reqstats`, `#flowtable`, `#flowloose`, `renderFlowDown`), captions and a "System
+  requirements it states" column on the system-level tables, Graph: per-line column heads, `path.derived`
+  curves with `is-rel` highlighting on select, `flowNote` on outline rows, tidier details (`HIDE`, `LABEL`),
+  Ontology "Requirement levels" section. CHECKED IN A REAL BROWSER this time: google-chrome + Playwright are
+  in the sandbox; a page with the sample corpus baked in was built with an in-memory graph (no database) and
+  screenshotted on every tab, with older snapshots too, console clean. The live `/api/cockpit` path (FastAPI +
+  PostgreSQL) was NOT run.
 - **The software -> system link is `DERIVED_FROM`** (ontology v0.18; it was `TRACES_TO`, which older bullets
   still say). Same direction and rules; `Derived from:` on an attribute line is read as `Traces to:`. Cockpit
   headings: "Derived from system requirement", "Software requirements derived from it", and "Source documents"

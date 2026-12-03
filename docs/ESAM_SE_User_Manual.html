@@ -1533,7 +1533,7 @@ Pass criteria: …
 </table></div>
 </div><div class="sub"><h3 id="103-where-you-see-it">10.3 Where you see it<a class="hlink" href="#103-where-you-see-it" aria-label="Link to this section">#</a></h3>
 <ul>
-<li><strong>SE Cockpit Dashboard, Requirement coverage:</strong> per subsystem, how many requirements and how many are verified, plus the list of untested requirements. For SYNTH-LTV today: <strong>0 of 16 verified</strong>, because no test description exists yet. When the Brake ECU's STD is added, four of its nine requirements become verified.</li>
+<li><strong>SE Cockpit Dashboard, Requirements:</strong> the flow-down table (each system requirement of an SSDD with the software requirements derived from it, and the software requirements derived from nothing), then per system or subsystem how many requirements are verified, plus the list of untested requirements.<strong>0 of 16 verified</strong>, because no test description exists yet. When the Brake ECU's STD is added, four of its nine requirements become verified.</li>
 <li><strong>SE Cockpit Graph tab:</strong> requirements sit under their SRS and test cases under their STD. Selecting a requirement shows what verifies it, or &quot;no test case verifies this&quot;.</li>
 <li><strong>Answers to questions:</strong> asked &quot;How is SW-SRS-BRK-011 verified?&quot;, ESAM now checks the requirement itself, not just whether an STD exists, and reports <em>&quot;no test case verifies SW-SRS-BRK-011&quot;</em> when that is the case. Once the STD exists, it names TC-BRK-011 and its document.</li>
 </ul>

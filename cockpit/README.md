@@ -8,7 +8,7 @@ graph and vector stores) rather than its own SQL, and is grown one tab at a time
 |---|---|---|
 | **Dashboard** | Node/link counts; document coverage per subsystem (every document of a type is listed, with its part and any missing parts for a multi-part document), using the **ontology's rules** for what each subsystem must have (missing documents on safety-critical subsystems in red; "not required" where no rule applies); **system-level documents**: those attached to the vehicle system or to one system (an SSDD; which types may is the ontology's `attaches_to`, shown on the Ontology tab), with what they are attached to and its WBS code; interfaces with confirmed/candidate status; **Checks**: the latest run of each automated check (lesson 06's missing-document test), with before/after answers | ✅ |
 | **Graph** | The baseline three ways: **Tree** (collapsible outline), **Tree + interfaces** (left-to-right tree with the J1939 links drawn as arcs across it), **Network** (force-directed, draggable). Click any node for where it sits, its properties, what it contains, its interfaces and its document gaps. | ✅ |
-| **Requirement coverage** (Dashboard) | Requirements read from each SRS, test cases from each STD; per subsystem how many are verified (a test case's `Verifies:` line), and the untested list. Requirements and test cases also appear in the Graph tab | ✅ |
+| **Requirements** (Dashboard) | Five headline numbers, then the **flow-down table**: each SSDD, each system requirement it states, and beside it the software requirements (from the SRSs) derived from it, with their subsystem and whether a test case verifies them. A system requirement with nothing derived from it is marked, and software requirements derived from nothing are boxed underneath, by SRS, with the likely reason ("Vehicle Electronics has no SSDD that states system requirements"). Below: per system, vehicle or subsystem how many requirements a test case verifies, and the untested list |
 | **Ontology** | The SE vocabulary file: its path (with a copy button), version, owner, whether the baseline passes it, and its document types, rules, classes, links, allowed values and placement. Warns when the file has changed since the Cockpit loaded it | ✅ |
 | **Health report** (Dashboard, top) | The six checks in SE manual §5.2: required documents (rules), interfaces, awaiting review, traceability, integrity (blocks approval), roll-up up the tree | ✅ |
 | Query | Natural-language questions via the lesson 05 hybrid | planned |
@@ -65,3 +65,11 @@ name; reject records the note), recent runs with links to their terminal logs, r
 to queue a question, a document review, an SRS draft or an environment check. A worker does the work:
 `python -m crew.main worker`. Details: `crew/README.md`, step 4. Local only (127.0.0.1) until the pilot's sign-on
 protects these endpoints.
+
+**Requirements on the Graph tab.** System requirements hang under their SSDD and software requirements under
+their SRS. In *Tree + interfaces* a brown curve joins each software requirement to the system requirement it is
+derived from; click a requirement and its links and the requirements at their other end stand out. In *Tree*
+each requirement row says `← SYS-SSDD-…` (what it is derived from), `→ N software requirements`, or that it has
+none. The details panel lists "Derived from system requirement" / "Software requirements derived from it", and
+for a document the system requirements it states with how many are derived from each. The Ontology tab has a
+*Requirement levels* section: which document states which level, the id form, and how the two are joined.
