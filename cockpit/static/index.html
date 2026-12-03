@@ -106,6 +106,23 @@ td.cell { white-space: nowrap; }
 .state.miss { color: var(--ink-2); border: 1px dashed var(--rule); }
 .state.miss.sc { color: var(--crit); background: var(--crit-bg); border: 1px solid transparent; font-weight: 600; }
 .state.na { color: var(--ink-2); opacity: 0.7; padding-left: 0; }
+.row .flow { font: 11.5px var(--f-mono); color: var(--t-req); white-space: nowrap; }
+.row .flow.none { color: var(--ink-2); border: 1px dashed var(--rule); border-radius: 4px; padding: 0 6px; font-family: inherit; }
+.tcap { margin: 14px 0 4px; font-size: 12.5px; font-weight: 600; color: var(--ink); }
+.reqstats { margin: 4px 0 6px; }
+.stat.warn .big { color: var(--signal); }
+table.flow td { vertical-align: top; }
+table.flow tr.grp td { background: var(--paper); font-size: 12.5px; color: var(--ink-2); padding-top: 6px; padding-bottom: 6px; }
+table.flow tr.grp b { color: var(--ink); font-weight: 600; }
+table.flow .req { display: grid; grid-template-columns: max-content 1fr; gap: 2px 8px; align-items: baseline; }
+table.flow .req + .req { margin-top: 6px; }
+table.flow .req .txt { color: var(--ink); }
+table.flow .req .meta { grid-column: 2; font-size: 12px; color: var(--ink-2); }
+table.flow td.arrow { color: var(--ink-2); text-align: center; width: 28px; white-space: nowrap; }
+.loose { margin-top: 12px; border: 1px dashed var(--rule); border-radius: 6px; padding: 10px 12px; }
+.loose h4 { margin: 0 0 2px; font-size: 13px; }
+.loose .why { font-size: 12.5px; color: var(--ink-2); margin: 0 0 8px; }
+.loose ul { margin: 0; padding: 0; list-style: none; display: grid; gap: 4px; }
 .untested { margin-top: 12px; font-size: 13px; }
 .untested summary { cursor: pointer; color: var(--accent); }
 .untested ul { margin: 6px 0 0; padding-left: 18px; display: grid; gap: 2px; }
@@ -176,6 +193,11 @@ svg .s-req { stroke: var(--t-req); } svg .s-tc { stroke: var(--t-tc); }
 svg .f-req { fill: var(--t-req); }   svg .f-tc { fill: var(--t-tc); }
 svg .link.verifies { stroke: var(--t-tc); stroke-width: 2; stroke-dasharray: 4 3; }
 svg .link.traces { stroke: var(--t-req); stroke-width: 1.5; stroke-dasharray: 1 4; stroke-linecap: round; }
+svg .derived { fill: none; stroke: var(--t-req); stroke-width: 1.3; opacity: 0.38; }
+svg .derived.is-rel { opacity: 1; stroke-width: 2.4; }
+svg .node.is-rel .box { stroke-width: 2.6; fill: color-mix(in srgb, var(--t-req) 12%, var(--sheet)); }
+svg .colhead { font-size: 9.5px; letter-spacing: 0.05em; fill: var(--ink-2); }
+.legend i.ln.req { background: var(--t-req); }
 svg .f-top { fill: var(--t-top); } svg .f-sys { fill: var(--t-sys); } svg .f-sub { fill: var(--t-sub); }
 svg .f-fn { fill: var(--t-fn); }   svg .f-doc { fill: var(--t-doc); }
 svg.net circle { stroke: var(--sheet); stroke-width: 2; }
@@ -347,7 +369,9 @@ footer { color: var(--ink-2); font-size: 12px; }
         <div class="rules" id="rules"></div>
         <h3 class="subhead">System-level documents</h3>
         <p class="sub" id="syslevel-note"></p>
+        <p class="tcap" id="sysneeds-cap">What each system and the vehicle must have</p>
         <div class="scroll"><table id="sysneeds"></table></div>
+        <p class="tcap" id="syslevel-cap">The system-level documents in the baseline</p>
         <div class="scroll"><table id="syslevel"></table></div>
       </div>
       <div class="panel">
@@ -356,14 +380,18 @@ footer { color: var(--ink-2); font-size: 12px; }
         <div class="scroll"><table id="interfaces"></table></div>
       </div>
       <div class="panel">
-        <h2>Requirement coverage</h2>
-        <p class="sub">System requirements are read from each SSDD (id <code>SYS-SSDD-…</code>: what a system or the vehicle must do); software
-          requirements are read from each SRS (id <code>SW-SRS-…</code>: what the software must do). An SRS holds software requirements only; the two are counted apart. Test cases are read
-          from each STD; a test case covers a requirement through its <em>Verifies:</em> line, and a requirement with no test case
-          verifying it is untested. A software requirement sits one level below the system requirement it derives from; the
-          link is written on the <em>Traces to:</em> line of either one.</p>
+        <h2>Requirements</h2>
+        <p class="sub">A <b>system requirement</b> is stated in an SSDD and says what a system or the vehicle must do. A
+          <b>software requirement</b> is stated in an SRS, says what the software must do, and is <b>derived from</b> a system
+          requirement. A test case covers a requirement through its <em>Verifies:</em> line.</p>
+        <div class="summary reqstats" id="reqstats"></div>
+        <h3 class="subhead">Flow-down: each system requirement and the software requirements derived from it</h3>
+        <p class="sub">The link is written on the <em>Traces to:</em> (or <em>Derived from:</em>) line of either requirement.</p>
+        <div class="scroll"><table id="flowtable" class="flow"></table></div>
+        <div id="flowloose"></div>
+        <h3 class="subhead">Verified by test cases</h3>
+        <p class="sub">Per system, vehicle or subsystem the requirements are allocated to.</p>
         <div class="scroll"><table id="tracecov"></table></div>
-        <details class="untested" id="flowdown"></details>
         <details class="untested" id="untested"></details>
       </div>
       <div class="panel" id="checks-panel">
@@ -557,6 +585,15 @@ function select(eid) {
   if (!M.byId.has(eid)) return;
   selected = eid;
   document.querySelectorAll("[data-eid]").forEach((n) => n.classList.toggle("is-sel", n.dataset.eid === eid));
+  // a requirement: its derived-from links and the requirements at their other end stand out
+  const rel = new Set();
+  document.querySelectorAll("path.derived").forEach((pth) => {
+    const on = pth.dataset.from === eid || pth.dataset.to === eid;
+    pth.classList.toggle("is-rel", on);
+    if (on) rel.add(pth.dataset.from === eid ? pth.dataset.to : pth.dataset.from);
+  });
+  document.querySelectorAll("svg .node[data-eid]").forEach((n) => n.classList.toggle("is-rel", rel.has(n.dataset.eid)));
+  document.querySelector("#canvas .is-sel")?.scrollIntoView?.({ block: "nearest", inline: "nearest" });
   renderDetails();
 }
 const goto = (eid) => { showTab("graph"); select(eid); };
@@ -698,7 +735,8 @@ function renderSystemLevel() {
         : h("span.state.miss", { title: "No document of this type on it or on what it is part of" }, "missing")),
       h("td", {}, h("span.note", {}, (r.why || []).join(" "))))))] : []));
   if (!rows.length) { $("#syslevel").replaceChildren(); return; }
-  const head = h("tr", {}, ["Document", "Type", "Part", "Rev", "Attached to", "WBS"].map((x) => h("th", {}, x)));
+  const stated = (docId) => [...M.byId.values()].filter((v) => v.label === "Requirement" && v.props.source_artifact === docId);
+  const head = h("tr", {}, ["Document", "Type", "Part", "Rev", "Attached to", "WBS", "System requirements it states"].map((x) => h("th", {}, x)));
   $("#syslevel").replaceChildren(h("thead", {}, head), h("tbody", {}, rows.map(({ doc, owner }) => {
     const t = (doc.props.artifact_type || "").toLowerCase();
     return h("tr", {},
@@ -709,7 +747,9 @@ function renderSystemLevel() {
         return gap.length ? h("span.state.miss", {}, ` part${gap.length > 1 ? "s" : ""} ${gap.join(", ")} missing`) : null; })()),
       h("td.cell.mono", {}, doc.props.revision || ""),
       h("td", {}, h("div.who", {}, h("span", {}, chip(owner), " ", owner.props.name || ""), nodeLink(owner.eid))),
-      h("td.cell.mono", {}, owner.props.wbs_code || ""));
+      h("td.cell.mono", {}, owner.props.wbs_code || ""),
+      h("td.cell", {}, (() => { const n = stated(doc.eid).length, kids = new Set(M.traces.filter((e) => M.byId.get(e.to_eid)?.props.source_artifact === doc.eid).map((e) => e.from_eid)).size;
+        return n ? `${n} · ${kids} software requirement${kids === 1 ? "" : "s"} derived` : h("span.note", {}, "none stated"); })()));
   })));
 }
 
@@ -737,7 +777,80 @@ function renderHealth() {
   box.replaceChildren(rep.blocked ? h("div.blockbar", {}, "Blocked: the integrity check failed. Fix it before approving the baseline.") : "", ...rows);
 }
 
-// ── Dashboard: requirement coverage (traceability) ───────────────────────────
+// ── Dashboard: requirements. System requirements (SSDD) and the software requirements (SRS) derived from them ──
+const byEid = (a, b) => a.eid.localeCompare(b.eid);
+function renderFlowDown(tr) {
+  const all = [...M.byId.values()].filter((v) => v.label === "Requirement");
+  const sysReqs = all.filter((v) => levelOf(v) === "system").sort(byEid);
+  const swReqs = all.filter((v) => levelOf(v) === "software").sort(byEid);
+  const derived = M.traces.filter((e) => levelOf(M.byId.get(e.to_eid) || {}) === "system");        // software -> system
+  const under = new Map();                                                                          // system requirement -> its software requirements
+  for (const e of derived) { if (!under.has(e.to_eid)) under.set(e.to_eid, []); under.get(e.to_eid).push(M.byId.get(e.from_eid)); }
+  const hasParent = new Set(derived.map((e) => e.from_eid));
+  const loose = swReqs.filter((v) => !hasParent.has(v.eid));
+  const empty = sysReqs.filter((v) => !under.has(v.eid));
+  const tested = new Set(M.verifies.map((e) => e.to_eid));
+  const docsOf = (list) => new Set(list.map((v) => v.props.source_artifact)).size;
+  const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
+  const stat = (big, lbl, cls) => h("div.stat" + (cls ? "." + cls : ""), {}, h("span.big", {}, big), h("span.lbl", {}, lbl));
+
+  $("#reqstats").replaceChildren(
+    stat(sysReqs.length, `system requirements · from ${plural(docsOf(sysReqs), "SSDD", "SSDDs")}`),
+    stat(swReqs.length, `software requirements · from ${plural(docsOf(swReqs), "SRS", "SRSs")}`),
+    stat(`${swReqs.length - loose.length}/${swReqs.length}`, "software requirements derived from a system requirement", loose.length ? "warn" : ""),
+    stat(`${sysReqs.length - empty.length}/${sysReqs.length}`, "system requirements with software derived from them", empty.length ? "warn" : ""),
+    stat(`${all.filter((v) => tested.has(v.eid)).length}/${all.length}`, "requirements verified by a test case"));
+
+  // one requirement, laid out the same way on both sides of the table
+  const req = (v, extra) => h("div.req", {},
+    h("span", {}, nodeLink(v.eid)),
+    h("span.txt", {}, v.props.text || v.props.name || ""),
+    h("span.meta", {}, v.props.safety ? h("span.chip.sc", {}, v.props.safety) : null, v.props.safety ? " " : null,
+      ...(extra || []), tested.has(v.eid) ? h("span.state.have", {}, "tested") : h("span.note", {}, "not tested")));
+  const owner = (v) => { const o = M.byId.get(v.props.subsystem); return o ? [o.props.name || o.eid, " · "] : null; };
+  const groups = new Map();                                    // SSDD -> its system requirements
+  for (const v of sysReqs) { const d = v.props.source_artifact; if (!groups.has(d)) groups.set(d, []); groups.get(d).push(v); }
+  const rows = [];
+  for (const [docId, list] of [...groups].sort((a, b) => a[0].localeCompare(b[0]))) {
+    const doc = M.byId.get(docId), at = doc && M.byId.get(M.parent.get(docId));
+    rows.push(h("tr.grp", {}, h("td", { colspan: 3 }, M.byId.has(docId) ? nodeLink(docId) : h("span.mono", {}, docId), " ",
+      h("b", {}, doc?.props.name || ""), at ? [" · attached to ", chip(at), " ", at.props.name || at.eid] : null,
+      ` · ${plural(list.length, "system requirement", "system requirements")}`)));
+    for (const v of list) {
+      const kids = (under.get(v.eid) || []).sort(byEid);
+      rows.push(h("tr", {}, h("td", {}, req(v)), h("td.arrow", { title: "derived from (software requirement → system requirement)" }, "←"),
+        h("td", {}, kids.length ? kids.map((k) => req(k, owner(k)))
+          : h("span.state.miss", { title: "No software requirement names this system requirement, and it names none" }, "no software requirement derived from it"))));
+    }
+  }
+  $("#flowtable").replaceChildren(...(rows.length ? [
+    h("thead", {}, h("tr", {}, h("th", {}, "System requirement (SSDD)"), h("th", {}, ""), h("th", {}, "Software requirements derived from it (SRS)"))),
+    h("tbody", {}, rows)]
+    : [h("tbody", {}, h("tr", {}, h("td.note", {}, "No SSDD in the baseline states a system requirement yet. Software requirements can only be derived from system requirements an SSDD states.")))]));
+
+  // software requirements derived from nothing: grouped by SRS, with the likely reason
+  const bySrs = new Map();
+  for (const v of loose) { const d = v.props.source_artifact; if (!bySrs.has(d)) bySrs.set(d, []); bySrs.get(d).push(v); }
+  const reason = (sub) => {
+    // does anything the subsystem is part of have an SSDD that states system requirements?
+    const above = M.path(sub).map((id) => M.byId.get(id)).filter((x) => x && (x.label === "System" || x.label === "Vehicle"));
+    const stating = above.filter((x) => sysReqs.some((r) => r.props.subsystem === x.eid));
+    if (stating.length) return `Not joined to any system requirement of ${stating.map((x) => x.props.name || x.eid).join(" or ")}. Name one on the Traces to: line, or add the system requirement to the SSDD.`;
+    const sys = above.find((x) => x.label === "System");
+    return `${sys ? (sys.props.name || sys.eid) + " (" + sys.eid + ")" : "What it is part of"} has no SSDD that states system requirements, so there is nothing to derive these from yet.`;
+  };
+  $("#flowloose").replaceChildren(...[...bySrs].sort((a, b) => a[0].localeCompare(b[0])).map(([docId, list]) => {
+    const sub = list[0].props.subsystem, o = M.byId.get(sub);
+    return h("div.loose", {},
+      h("h4", {}, `${plural(list.length, "software requirement", "software requirements")} with no system requirement · `,
+        M.byId.has(docId) ? nodeLink(docId) : h("span.mono", {}, docId), o ? ` · ${o.props.name || sub}` : ""),
+      h("p.why", {}, reason(sub)),
+      h("ul", {}, list.map((v) => h("li", {}, h("div.req", { style: "display:grid;grid-template-columns:max-content 1fr;gap:2px 8px" },
+        h("span", {}, nodeLink(v.eid)), h("span", {}, v.props.text || v.props.name || ""))))));
+  }));
+}
+
+// ── Dashboard: requirement coverage by test cases ────────────────────────────
 function renderTrace() {
   const tr = M.data.trace;
   if (!tr) { $("#tracecov").replaceChildren(h("tbody", {}, h("tr", {}, h("td.note", {}, "Not available in this snapshot.")))); $("#untested").hidden = true; return; }
@@ -757,22 +870,7 @@ function renderTrace() {
       cell(r.sysV, r.sys), cell(r.swV, r.sw))),
       h("tr", {}, h("td", {}, h("b", {}, "Total")), h("td", {}, h("b", {}, sum("sys") ? `${sum("sysV")} of ${sum("sys")}` : "none")),
         h("td", {}, h("b", {}, sum("sw") ? `${sum("swV")} of ${sum("sw")}` : "none")))));
-  // Flow-down: which system requirements a software requirement traces to (its "Traces to:" line).
-  const sysReqs = [...M.byId.values()].filter((v) => levelOf(v) === "system");
-  const picked = new Set(M.traces.map((e) => e.to_eid));
-  const open = sysReqs.filter((v) => !picked.has(v.eid)).sort((a, b) => a.eid.localeCompare(b.eid));
-  const swReqs = [...M.byId.values()].filter((v) => levelOf(v) === "software");
-  const under = new Set(M.traces.filter((e) => levelOf(M.byId.get(e.to_eid) || {}) === "system").map((e) => e.from_eid));
-  const loose = swReqs.filter((v) => !under.has(v.eid)).sort((a, b) => a.eid.localeCompare(b.eid));
-  $("#flowdown").hidden = !sysReqs.length;
-  $("#flowdown").replaceChildren(
-    h("summary", {}, `${sysReqs.length - open.length} of ${sysReqs.length} system requirement${sysReqs.length === 1 ? "" : "s"} with a software requirement derived from ${sysReqs.length === 1 ? "it" : "them"}`),
-    open.length ? h("ul", {}, open.map((v) => h("li", {}, nodeLink(v.eid), " ", h("span.note", {}, `${v.props.name || ""} (no software requirement traces to it)`))))
-      : h("p", {}, h("span.note", {}, "Every system requirement has a software requirement tracing to it.")),
-    // one level below: a software requirement hangs under a system requirement
-    h("p", {}, h("b", {}, loose.length ? `${loose.length} software requirement${loose.length === 1 ? "" : "s"} with no system requirement above ${loose.length === 1 ? "it" : "them"}:`
-      : swReqs.length ? "Every software requirement sits under a system requirement." : "")),
-    h("ul", {}, loose.map((v) => h("li", {}, nodeLink(v.eid), " ", h("span.note", {}, v.props.name || "")))));
+  renderFlowDown(tr);
   const un = tr.untested || [];
   $("#untested").hidden = !un.length;
   const nSys = un.filter((u) => u.level === "system").length;
@@ -865,6 +963,20 @@ function renderOntology() {
       ((d.rules || {}).required_documents || []).map((r, i) => h("tr", {}, h("td", {}, i + 1),
         h("td", {}, (r.applies_to || ["Subsystem"]).join(", ")),
         h("td", {}, (r.when || []).length ? r.when.map((c) => c.replace(/_/g, " ")).join(" + ") : h("span.note", {}, "always")), h("td", {}, tags(r.require.map((x) => x.toUpperCase()))), h("td", {}, r.why || ""))))));
+  // Requirement levels: which document states which, and how the two are joined (requirement_classification).
+  const rc = d.requirement_classification || {};
+  if (rc.stated_in) {
+    const order = rc.order || Object.keys(rc.stated_in), docName = (c) => (d.document_types || {})[c]?.name || "";
+    sections.push(ontoPanel("requirements", "Requirement levels", "The document that states a requirement decides its level. A requirement written in the wrong document is reported by the review.",
+      ontoTable(["Level", "Stated only in", "Id", "Belongs to", "Joined to the level above", "Words that mark its subject"],
+        order.map((lv, i) => { const code = rc.stated_in[lv] || "", marker = (rc.id_marker || {})[lv] || "";
+          return h("tr", {}, h("td", {}, h("b", {}, lv + " requirement")),
+            h("td", {}, tags([code.toUpperCase()]), " ", h("span.note", {}, docName(code))),
+            h("td.mono", {}, `${marker}-${code.toUpperCase()}-<code>-0NN`),
+            h("td", {}, i === 0 ? "what the document is attached to: a system, or the vehicle" : "the document's subsystem"),
+            h("td", {}, i === 0 ? h("span.note", {}, "the top level") : [h("b", {}, "derived from"), ` a ${order[i - 1]} requirement: one DERIVED_FROM link, written on the Traces to: (or Derived from:) line of either`]),
+            h("td", {}, tags((rc.subjects || {})[lv] || []))); }))));
+  }
   sections.push(ontoPanel("classes", "Kinds of things", "Every item in the baseline is one of these. Hover an attribute for its type and allowed values; * = required.",
     ontoTable(["Class", "Description", "ID form", "Sits under", "Attributes"],
       Object.entries(d.classes || {}).map(([k, c]) => h("tr", {},
@@ -887,7 +999,7 @@ function renderOntology() {
       ["On each requirement's attribute line", pl.requirement_line], ["In each test case", pl.test_case_fields]]
       .map(([t, v]) => h("div", {}, h("h3", {}, t), h("ul", {}, fieldList(v)))))));
   $("#onto-body").replaceChildren(...sections);
-  $("#onto-nav").replaceChildren(...[["documents", "Document types"], ["rules", "Rules"], ["classes", "Kinds of things"], ["links", "Kinds of links"], ["values", "Allowed values"], ["placement", "Where facts belong"]]
+  $("#onto-nav").replaceChildren(...[["documents", "Document types"], ["rules", "Rules"], ...(rc.stated_in ? [["requirements", "Requirement levels"]] : []), ["classes", "Kinds of things"], ["links", "Kinds of links"], ["values", "Allowed values"], ["placement", "Where facts belong"]]
     .map(([id, label]) => h("button", { type: "button", on: { click: () => document.getElementById("onto-" + id).scrollIntoView({ behavior: "smooth" }) } }, label)));
 }
 $("#onto-copy").addEventListener("click", async () => {
@@ -905,7 +1017,18 @@ function treeRow(v) {
     v.props.wbs_code ? h("span.wbs", {}, v.props.wbs_code) : null,
     v.props.safety_critical ? h("span.chip.sc", {}, "SAFETY") : null,
     v.props.os_class ? h("span.chip.os", {}, v.props.os_class.toUpperCase()) : null,
-    (outs || ins) ? h("span.if", { title: "interfaces out / in" }, `⇄ ${outs} out · ${ins} in`) : null);
+    (outs || ins) ? h("span.if", { title: "interfaces out / in" }, `⇄ ${outs} out · ${ins} in`) : null,
+    v.label === "Requirement" ? flowNote(v) : null);
+}
+// On a requirement's row: what it is derived from (software), or how many are derived from it (system).
+function flowNote(v) {
+  if (levelOf(v) === "software") {
+    const up = M.traces.filter((e) => e.from_eid === v.eid).map((e) => e.to_eid).sort();
+    return up.length ? h("span.flow", { title: "derived from" }, "← " + up.join(", "))
+      : h("span.flow.none", { title: "A software requirement is derived from a system requirement an SSDD states" }, "no system requirement");
+  }
+  const n = M.traces.filter((e) => e.to_eid === v.eid).length;
+  return h("span.flow" + (n ? "" : ".none"), { title: "software requirements derived from it" }, n ? `→ ${n} software requirement${n === 1 ? "" : "s"}` : "none derived from it");
 }
 function treeNode(eid) {
   const v = M.byId.get(eid), kids = M.children.get(eid) || [];
@@ -933,11 +1056,19 @@ function layoutTree() {
 }
 function renderCombined() {
   const { y, depthOf, leaves, ROW } = layoutTree();
-  const W = 132, H = 36, PAD = 20, TOP = 30;
+  const W = 132, H = 36, PAD = 20;
   // Columns by depth; the gap before the subsystem column is wider so the
   // interface arcs have room to run between systems and subsystems.
   const maxDepth = Math.max(...depthOf.values());
-  const X = []; for (let d = 0, x = PAD; d <= maxDepth; d++) { X.push(x); x += W + (d === 3 ? 100 : 18); }
+  // What sits in each column, to head it. One name per line, so a column holding three kinds stays readable.
+  const colName = [...Array(maxDepth + 1)].map(() => new Set());
+  for (const v of M.byId.values()) colName[depthOf.get(v.eid)].add(v.label === "Requirement" ? LEVELS[levelOf(v)].name : typeOf(v).name);
+  const TOP = 14 + 13 * Math.max(...colName.map((c) => c.size));
+  // Software requirements (under an SRS) and the system requirements they are derived from (under an SSDD) sit in
+  // neighbouring columns: the gap between those two is wider, and the derived-from links run through it.
+  const reqs = [...M.byId.values()].filter((v) => v.label === "Requirement");
+  const linkGap = new Set(M.traces.map((e) => Math.min(depthOf.get(e.from_eid), depthOf.get(e.to_eid))));
+  const X = []; for (let d = 0, x = PAD; d <= maxDepth; d++) { X.push(x); x += W + (d === 3 ? 100 : linkGap.has(d) ? 64 : 18); }
   const width = X[maxDepth] + W + PAD, height = TOP + leaves * ROW + PAD;
   // Scale to the panel, but never below ~75% (scroll instead) so labels stay legible.
   const svg = s("svg", { width: "100%", viewBox: `0 0 ${width} ${height}`, role: "img",
@@ -949,9 +1080,7 @@ function renderCombined() {
   const at = (id) => ({ x: X[depthOf.get(id)], y: TOP + y.get(id) });
 
   // column headings
-  const colName = X.map(() => new Set());
-  for (const v of M.byId.values()) colName[depthOf.get(v.eid)].add(typeOf(v).name);
-  X.forEach((x, d) => svg.append(s("text", { x, y: 14, class: "nm" }, [...colName[d]].join(" / ").toUpperCase())));
+  X.forEach((x, d) => [...colName[d]].forEach((name, i) => svg.append(s("text", { x, y: 12 + 13 * i, class: "nm colhead" }, name.toUpperCase()))));
 
   for (const [p, kids] of M.children) for (const c of kids) {
     const a = at(p), b = at(c), isDoc = M.byId.get(c).label === "DesignArtifact";
@@ -970,6 +1099,19 @@ function renderCombined() {
     svg.append(s("text", { class: "iflabel halo", x: Math.min(a.x, b.x) - bulge * 0.75 - 8, y: (y0 + y1) / 2 + 4,
       "text-anchor": "end" }, shortMsg(e.props.message) + (cand ? "?" : "")));
   });
+  // derived from: software requirement -> the system requirement it is derived from. Faint until one end is selected.
+  for (const e of M.traces) {
+    if (!M.byId.has(e.from_eid) || !M.byId.has(e.to_eid)) continue;
+    const a = at(e.from_eid), b = at(e.to_eid);                      // a: software requirement, b: system requirement
+    const left = a.x <= b.x ? a : b, right = a.x <= b.x ? b : a;
+    const x0 = left.x + W, x1 = right.x, y0 = left.y + H / 2, y1 = right.y + H / 2;
+    const same = x1 <= x0;                                           // same column: loop out to the right of it
+    const d = same ? `M${a.x + W},${a.y + H / 2} C${a.x + W + 40},${a.y + H / 2} ${b.x + W + 40},${b.y + H / 2} ${b.x + W},${b.y + H / 2}`
+      : `M${x0},${y0} C${(x0 + x1) / 2},${y0} ${(x0 + x1) / 2},${y1} ${x1},${y1}`;
+    const pth = s("path", { class: "derived", "data-from": e.from_eid, "data-to": e.to_eid, d });
+    pth.append(s("title", {}, `${e.from_eid} is derived from ${e.to_eid}`));
+    svg.append(pth);
+  }
   for (const v of M.byId.values()) {
     const { x, y: yy } = at(v.eid), t = typeOf(v);
     const g = s("g", { class: "node", "data-eid": v.eid, tabindex: 0, role: "button", "aria-label": `${v.eid} ${v.props.name || ""}` });
@@ -1069,8 +1211,9 @@ function renderNetwork() {
 }
 
 // ── Details panel ────────────────────────────────────────────────────────────
-const HIDE = new Set(["id", "name"]);
-const fmt = (v) => (v === true ? "yes" : v === false ? "no" : typeof v === "object" ? JSON.stringify(v) : String(v));
+const HIDE = new Set(["id", "name", "level", "level_source", "tier"]);      // the last three are said in words under "Level"
+const LABEL = { traces_to: "traces to", source_artifact: "stated in", subsystem: "allocated to", artifact_type: "type" };
+const fmt = (v) => (v === true ? "yes" : v === false ? "no" : Array.isArray(v) ? v.join(", ") : typeof v === "object" ? JSON.stringify(v) : String(v));
 function renderDetails() {
   const box = $("#details");
   if (!selected) { box.replaceChildren(h("p.empty", {}, "Select a node in the drawing to see where it sits, what it contains and what it connects to.")); return; }
@@ -1085,11 +1228,14 @@ function renderDetails() {
 
   const props = Object.entries(v.props).filter(([k]) => !HIDE.has(k));
   if (props.length) parts.push(h("h4", {}, "Properties"),
-    h("dl", {}, props.flatMap(([k, val]) => [h("dt", {}, k.replace(/_/g, " ")), h("dd", {}, fmt(val))])));
+    h("dl", {}, props.flatMap(([k, val]) => [h("dt", {}, LABEL[k] || k.replace(/_/g, " ")),
+      h("dd", {}, (k === "source_artifact" || k === "subsystem") && M.byId.has(val) ? nodeLink(val) : fmt(val))])));
 
   const kids = M.children.get(v.eid) || [];
   if (kids.length) parts.push(h("h4", {}, `Contains (${kids.length})`),
-    h("ul", {}, kids.map((id) => h("li", {}, chip(M.byId.get(id)), " ", nodeLink(id), " ", h("span.note", {}, M.byId.get(id).props.name || "")))));
+    h("ul", {}, kids.map((id) => { const k = M.byId.get(id), n = M.traces.filter((e) => e.to_eid === id).length;
+      return h("li", {}, chip(k), " ", nodeLink(id), " ", h("span.note", {}, k.props.name || ""),
+        k.label === "Requirement" && levelOf(k) === "system" ? h("span.note", {}, n ? ` · ${n} software requirement${n === 1 ? "" : "s"} derived from it` : " · none derived from it") : null); })));
 
   const outs = M.ifaces.filter((e) => e.from_eid === v.eid), ins = M.ifaces.filter((e) => e.to_eid === v.eid);
   const ifLine = (e, dir) => h("li", {}, dir, " ", nodeLink(dir === "→" ? e.to_eid : e.from_eid), " ",
@@ -1103,7 +1249,9 @@ function renderDetails() {
       h("li", {}, h("span.mono", {}, dt.toUpperCase().padEnd(5, " ")), " ", docState(v, dt)))));
   }
   if (v.label === "Requirement") {
-    const lv = levelOf(v), up = M.traces.filter((e) => e.from_eid === v.eid), down = M.traces.filter((e) => e.to_eid === v.eid);
+    const byEnd = (k) => (a, b) => a[k].localeCompare(b[k]);
+    const lv = levelOf(v), up = M.traces.filter((e) => e.from_eid === v.eid).sort(byEnd("to_eid")),
+      down = M.traces.filter((e) => e.to_eid === v.eid).sort(byEnd("from_eid"));
     const reqItem = (id) => h("li", {}, nodeLink(id), " ", h("span.note", {}, M.byId.get(id)?.props.name || ""));
     parts.push(h("h4", {}, "Level"), h("p", {}, h("span.chip.t-req", {}, LEVELS[lv].code), " ", LEVELS[lv].name,
       h("span.note", {}, " (" + ({ document: "its document says so: an SSDD states system requirements, an SRS software requirements", id: "from its id", stated: "stated on its Level: line", wording: "from the subject of its \"shall\"", assumed: "assumed: neither stated nor clear from its wording" }[v.props.level_source] || "not recorded; reload the graph") + ")")));
@@ -1138,7 +1286,7 @@ function renderDetails() {
     if (owner) parts.push(h("h4", {}, "Attached to"),
       h("p", {}, chip(owner), " ", nodeLink(owner.eid), " ", h("span.note", {}, owner.props.name || "")));
     const derived = M.sourced.filter((e) => e.to_eid === v.eid);
-    if (derived.length) parts.push(h("h4", {}, "Requirements derived from it"), h("ul", {}, derived.map((e) => {
+    if (derived.length) parts.push(h("h4", {}, "Requirements that cite it as a source"), h("ul", {}, derived.map((e) => {
       const r = M.byId.get(e.from_eid);
       return h("li", {}, nodeLink(e.from_eid), (e.props.sections || []).length ? h("span.mono", {}, " §" + e.props.sections.join(", §")) : "",
         r?.props.subsystem ? [" → ", nodeLink(r.props.subsystem)] : "", " ", h("span.note", {}, r?.props.name || ""));
@@ -1299,7 +1447,7 @@ async function refreshTasks() {
 // ── Views, tabs, legend ──────────────────────────────────────────────────────
 const HELP = {
   tree: "The baseline as an outline: vehicle down to functions and documents. Click ▸ to fold a branch; click a row for its details.",
-  combined: "The same tree laid out left to right, with interfaces drawn as orange arcs between subsystems. A dashed arc is a candidate link that no SE has confirmed yet.",
+  combined: "The same tree laid out left to right, with interfaces drawn as orange arcs between subsystems. A dashed arc is a candidate link that no SE has confirmed yet. System requirements hang under their SSDD and software requirements under their SRS; a brown curve joins a software requirement to the system requirement it is derived from. Click a requirement to light up its links.",
   network: "Every node and link at once, pulled together by their connections. Drag a node to untangle it; click it for details.",
 };
 let view = store.get("view") || "combined";
@@ -1317,7 +1465,8 @@ function renderLegend() {
   const groups = [["top", "Vehicle / family / variant"], ["sys", "System"], ["sub", "Subsystem"], ["fn", "Function"], ["doc", "Document"], ["req", "Requirement"], ["tc", "Test case"]];
   $("#legend").replaceChildren(
     ...groups.filter(([c]) => seen.has(c)).map(([c, n]) => h("span.t-" + c, {}, h("i.sw", {}), h("span", { style: "color:var(--ink-2)" }, n))),
-    h("span", {}, h("i.ln", {}), "interface"), h("span", {}, h("i.ln.dash", {}), "candidate"));
+    h("span", {}, h("i.ln", {}), "interface"), h("span", {}, h("i.ln.dash", {}), "candidate"),
+    M.traces.length ? h("span", {}, h("i.ln.req", {}), "derived from (software → system requirement)") : null);
 }
 
 function showTab(name) {

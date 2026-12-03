@@ -613,7 +613,7 @@ Nothing is guessed. ESAM reads the formats this manual asks you to write, and ev
 
 ### 10.3 Where you see it
 
-- **SE Cockpit Dashboard, Requirement coverage:** per subsystem, how many requirements and how many are verified, plus the list of untested requirements. For SYNTH-LTV today: **0 of 16 verified**, because no test description exists yet. When the Brake ECU's STD is added, four of its nine requirements become verified.
+- **SE Cockpit Dashboard, Requirements:** the flow-down table (each system requirement of an SSDD with the software requirements derived from it, and the software requirements derived from nothing), then per system or subsystem how many requirements are verified, plus the list of untested requirements.
 - **SE Cockpit Graph tab:** requirements sit under their SRS and test cases under their STD. Selecting a requirement shows what verifies it, or "no test case verifies this".
 - **Answers to questions:** asked "How is SW-SRS-BRK-011 verified?", ESAM now checks the requirement itself, not just whether an STD exists, and reports *"no test case verifies SW-SRS-BRK-011"* when that is the case. Once the STD exists, it names TC-BRK-011 and its document.
 
