@@ -102,20 +102,20 @@ def health_report(graph: GraphStore, onto: Ontology, baseline_data: dict, docume
           for r in graph.untested_requirements()]
     # one level below: a software requirement hangs under the system requirement it derives from
     for e in without_parent({r: V[r]["props"] for r in reqs}):
-        f4.append(_f(e, "software requirement with no system requirement above it: its Traces to: line names none "
-                        f"that an SRS defines ({V[e]['props'].get('subsystem')}, {V[e]['props'].get('source_artifact')})",
+        f4.append(_f(e, "software requirement with no system requirement above it: no system requirement an SSDD states "
+                        f"is joined to it ({V[e]['props'].get('subsystem')}, {V[e]['props'].get('source_artifact')})",
                      sc(V[e]["props"].get("subsystem"))))
     for e, v in sorted(V.items()):
         if v["label"] == "TestCase":
             for ref in v["props"].get("verifies", []):
                 if ref not in reqs:
-                    f4.append(_f(e, f"verifies {ref}, which no SRS defines"))
+                    f4.append(_f(e, f"verifies {ref}, which no SRS or SSDD defines"))
         elif v["label"] == "Requirement":
-            # a parent written as a requirement id that no SRS states
+            # a requirement id on its Traces to: line that no document states
             for ref in v["props"].get("traces_to") or []:
                 for parent in _ID.findall(ref):
                     if req_id.match(parent) and parent not in reqs:
-                        f4.append(_f(e, f"traces to {parent}, which no SRS defines", sc(v["props"].get("subsystem"))))
+                        f4.append(_f(e, f"traces to {parent}, which no SRS or SSDD defines", sc(v["props"].get("subsystem"))))
                     elif doc_id.match(parent) and parent != v["props"].get("source_artifact") \
                             and V.get(parent, {}).get("label") != "DesignArtifact":
                         f4.append(_f(e, f"traces to {ref}, but {parent} is not a document in the baseline: the requirement "

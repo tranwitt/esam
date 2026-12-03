@@ -18,7 +18,7 @@ TestCase    ──VERIFIES──────► Requirement    (from its "Verifi
 After load #2: {'vertices': 22, 'edges': 24}   <- must equal load #1
 Idempotent ✓. Re-loading an unchanged baseline changes nothing.
 
-Traceability (from the documents): 23 requirements, 0 test cases, 0 verifies links
+Traceability (from the documents): 21 requirements, 0 test cases, 0 verifies links
 ```
 
 0 test cases because no STD is in the corpus. To see coverage move, keep lesson 06's STD loaded:
@@ -48,7 +48,8 @@ python lessons/06_missing_document/run_test.py --only brake-std           # runs
 - **Dangling references are reported, not stored.** A `Verifies: SRS-BRK-999` with no such requirement becomes an
   `unresolved` entry (printed by `load_graph.py`) and stays in the test case's `verifies` property.
 - **Separate from the baseline counts.** The baseline still loads to exactly 22 vertices / 24 edges (the
-  idempotency check); traceability adds 23 requirements (7 system, 16 software) and 66 edges on top: every software requirement
-  hangs one level below a system requirement by a `TRACES_TO` link (17 of them).
+  idempotency check); traceability adds 21 requirements (5 system, read from the SSDD; 16 software, read from the two SRSs) and 57
+  edges on top. A software requirement hangs one level below a system requirement by a `TRACES_TO` link: 12 of
+  them, leaving five cluster requirements with no system requirement (their system has no SSDD).
 
 `tests/test_traceability.py` covers parsing, loading, revision replacement, the typo report and the prompt.

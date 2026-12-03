@@ -527,13 +527,13 @@ Today a requirement reads:
 A person can see it's safety-related and has a 20 ms deadline. ESAM can't do so reliably. Written for ESAM:
 
 > **SW-SRS-BRK-021** On detection of an internal fault, the software shall revert the hydraulic unit to conventional braking within 20 ms.
-> Safety: SwCI 1 | Timing: 20 ms max | Verification: T | Traces to: SYS-SRS-BRK-041 | Basis: MIL-STD-882E 4.4.2
+> Safety: SwCI 1 | Timing: 20 ms max | Verification: T | Traces to: SYS-SSDD-SUSP-041 | Basis: MIL-STD-882E 4.4.2
 
 In the markdown file, the attribute line sits directly under the requirement, indented two spaces:
 
 ```
 - **SW-SRS-BRK-021** On detection of an internal fault, the software shall revert the hydraulic unit to conventional braking within 20 ms.
-  Safety: SwCI 1 | Timing: 20 ms max | Verification: T | Traces to: SYS-SRS-BRK-041 | Basis: MIL-STD-882E 4.4.2
+  Safety: SwCI 1 | Timing: 20 ms max | Verification: T | Traces to: SYS-SSDD-SUSP-041 | Basis: MIL-STD-882E 4.4.2
 ```
 
 | Field | What goes in it | Checked against |
@@ -541,10 +541,26 @@ In the markdown file, the attribute line sits directly under the requirement, in
 | **Safety** | The SwCI (`SwCI 1` … `SwCI 5`), only on safety requirements | MIL-STD-882E Table V; must equal the SwCI of the safety function it implements |
 | **Timing** | A value with units: `20 ms max`, `100 ms ± 10 ms`, `10 ms period` | Required when the text states a time or rate |
 | **Verification** | I, A, D or T (several allowed: `T, A`) | DI-IPSC-81433A section 4 (qualification provisions) |
-| **Traces to** | Parent IDs: a system requirement, a safety function from the brief (`SSF-ENG-01`), or a source document section (`ICD-ENG-001 §2.1`) | Each must exist; DI-IPSC-81433A 5.a |
+| **Traces to** | Parent IDs: the system requirement it sits under (`SYS-SSDD-SUSP-041`, stated in an SSDD), a safety function from the brief (`SSF-ENG-01`), or a source document section (`ICD-ENG-001 §2.1`) | Each must exist; DI-IPSC-81433A 5.a |
 | **Basis** | The standard clauses the requirement rests on (`MIL-STD-882E 4.4.2`, `DI-IPSC-81433A 3.7`) | Each must exist in ESAM's standards library (§11.4) |
 
 ESAM reads these fields into the graph with the requirement, so "which SwCI 1 requirements are verified only by inspection?" becomes a lookup.
+
+**System requirements go in the SSDD, not the SRS.** An SRS holds software requirements only (`SW-SRS-…`). What a
+system or the vehicle must do, whatever mix of hardware and software does it, is a system requirement, and ESAM
+makes one only from an SSDD. Write it the same way, in a section of the system's (or the vehicle's) SSDD, with
+an id that carries the SSDD's code:
+
+```
+- **SYS-SSDD-SUSP-041** The Brake Control ECU shall revert to conventional braking when it can no longer modulate brake pressure.
+  Safety: SwCI 1 | Verification: T | Traces to: SW-SRS-BRK-021
+```
+
+Every software requirement sits one level below a system requirement. Join the two on a `Traces to:` line, in
+whichever document you are editing: the software requirement names its system requirement
+(`Traces to: SYS-SSDD-SUSP-041`), or the system requirement names the SRS requirements that implement it, as
+above. ESAM reports a software requirement joined to none, a system requirement nothing sits under, and a
+requirement written in the wrong document (a `SYS-` id or "The Brake Control ECU shall" in an SRS).
 
 ### 9.5 In an STD: fixed fields in every test case
 
@@ -581,7 +597,7 @@ Until now the graph knew about **documents**: the Brake ECU has an SRS. It now a
 
 | Item | Read from | Linked to |
 |---|---|---|
-| **Requirement** | Each requirement line in an SRS. Its id says what it is: `SYS-SRS-…` a **system** requirement, `SW-SRS-…` a **software** requirement (an id with no marker is read as system); the two are counted and shown apart, and an id that disagrees with the wording is reported (§9.4) | *specified in* its SRS; *allocated to* the SRS's subsystem; a software requirement sits **one level below** a system requirement: it **traces to** each system requirement on its `Traces to:` line, and one that names none is reported by the review, the draft check (an error) and the health report |
+| **Requirement** | Each requirement line in an SRS (a **software** requirement, `SW-SRS-…`) or in an SSDD (a **system** requirement, `SYS-SSDD-…`). The document decides which: a system requirement is made only from an SSDD, and an SRS holds software requirements only; one written in the wrong document is reported (§9.4) | *specified in* its document; *allocated to* what the document is attached to (the SRS's subsystem; the SSDD's system or vehicle); a software requirement sits **one level below** a system requirement: one **traces to** link joins them, written on the `Traces to:` line of either, and a software requirement joined to none is reported by the review, the draft check (an error) and the health report |
 | **Test case** | Each `TC-…` heading in an STD, with its fixed fields (§9.5) | *specified in* its STD; **verifies** each requirement on its `Verifies:` line |
 
 Nothing is guessed. ESAM reads the formats this manual asks you to write, and every item remembers which document it came from. When a new revision of a document is loaded, everything the old revision contributed is replaced, so a deleted requirement or test case doesn't linger.

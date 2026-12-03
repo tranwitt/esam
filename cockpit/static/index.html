@@ -357,11 +357,11 @@ footer { color: var(--ink-2); font-size: 12px; }
       </div>
       <div class="panel">
         <h2>Requirement coverage</h2>
-        <p class="sub">Requirements are read from each SRS. Each is a system requirement (id <code>SYS-SRS-…</code>: what the subsystem as a
-          whole must do) or a software requirement (id <code>SW-SRS-…</code>: what the software must do); an id with no marker is read as a system requirement; the two are counted apart. Test cases are read
+        <p class="sub">System requirements are read from each SSDD (id <code>SYS-SSDD-…</code>: what a system or the vehicle must do); software
+          requirements are read from each SRS (id <code>SW-SRS-…</code>: what the software must do). An SRS holds software requirements only; the two are counted apart. Test cases are read
           from each STD; a test case covers a requirement through its <em>Verifies:</em> line, and a requirement with no test case
-          verifying it is untested. A software requirement points at the system requirement it derives from with its
-          <em>Traces to:</em> line.</p>
+          verifying it is untested. A software requirement sits one level below the system requirement it derives from; the
+          link is written on the <em>Traces to:</em> line of either one.</p>
         <div class="scroll"><table id="tracecov"></table></div>
         <details class="untested" id="flowdown"></details>
         <details class="untested" id="untested"></details>
@@ -479,7 +479,7 @@ const TYPES = {
   TestCase:       { code: "TC",  cls: "tc",  name: "Test case",      rank: 8, r: 5 },
 };
 // Every requirement read from an SRS is a system or a software requirement, and its id says which
-// (SYS-SRS-… / SW-SRS-…; an unmarked SRS-… is taken as system): props.level; props.level_source says how it was decided.
+// The document decides: an SSDD states system requirements (SYS-SSDD-…), an SRS software requirements (SW-SRS-…): props.level.
 const LEVELS = { system: { code: "SYS REQ", name: "System requirement" }, software: { code: "SW REQ", name: "Software requirement" } };
 const levelById = (id) => (String(id).startsWith("SW-") ? "software" : "system");       // no marker: system
 const levelOf = (v) => (v && v.label === "Requirement" ? (v.props.level || levelById(v.eid)) : null);
@@ -741,8 +741,8 @@ function renderHealth() {
 function renderTrace() {
   const tr = M.data.trace;
   if (!tr) { $("#tracecov").replaceChildren(h("tbody", {}, h("tr", {}, h("td.note", {}, "Not available in this snapshot.")))); $("#untested").hidden = true; return; }
-  // System requirements and software requirements (both from the SRS, see props.level) are counted apart.
-  // A snapshot made before the split has only the totals: its ids were unmarked, which reads as system.
+  // System requirements (from the SSDDs, allocated to a system or the vehicle) and software requirements (from the
+  // SRSs, allocated to a subsystem) are counted apart. A snapshot made before the split has only the totals.
   const rows = tr.summary.filter((r) => r.requirements > 0).map((r) => ({ ...r,
     sys: r.system_requirements ?? r.requirements, sysV: r.system_verified ?? r.verified,
     sw: r.software_requirements ?? 0, swV: r.software_verified ?? 0 }));
@@ -1106,11 +1106,11 @@ function renderDetails() {
     const lv = levelOf(v), up = M.traces.filter((e) => e.from_eid === v.eid), down = M.traces.filter((e) => e.to_eid === v.eid);
     const reqItem = (id) => h("li", {}, nodeLink(id), " ", h("span.note", {}, M.byId.get(id)?.props.name || ""));
     parts.push(h("h4", {}, "Level"), h("p", {}, h("span.chip.t-req", {}, LEVELS[lv].code), " ", LEVELS[lv].name,
-      h("span.note", {}, " (" + ({ id: "its id says so: SYS-SRS-… system, SW-SRS-… software; no marker is read as system", stated: "stated on its Level: line", wording: "from the subject of its \"shall\"", assumed: "assumed: neither stated nor clear from its wording" }[v.props.level_source] || "not recorded; reload the graph") + ")")));
+      h("span.note", {}, " (" + ({ document: "its document says so: an SSDD states system requirements, an SRS software requirements", id: "from its id", stated: "stated on its Level: line", wording: "from the subject of its \"shall\"", assumed: "assumed: neither stated nor clear from its wording" }[v.props.level_source] || "not recorded; reload the graph") + ")")));
     if (up.length) parts.push(h("h4", {}, "Traces to"), h("ul", {}, up.map((e) => reqItem(e.to_eid))));
     else if (lv === "software" && [...M.byId.values()].some((x) => levelOf(x) === "system"))
       parts.push(h("h4", {}, "Traces to"), h("p", {}, h("span.state.miss", {}, "no system requirement"),
-        h("span.note", {}, " A software requirement sits one level below a system requirement: name it on the Traces to: line.")));
+        h("span.note", {}, " A software requirement sits one level below a system requirement, which an SSDD states: name it on the Traces to: line of either.")));
     if (lv === "system") parts.push(h("h4", {}, "Traced to by"), down.length ? h("ul", {}, down.map((e) => reqItem(e.from_eid)))
       : h("p", {}, h("span.note", {}, "no software requirement traces to this yet")));
     const from = M.sourced.filter((e) => e.from_eid === v.eid);

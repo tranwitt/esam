@@ -548,7 +548,7 @@ def test_describe_shows_one_entry_with_what_hangs_on_it(path):
     assert "  interface                SUB-BRK-ECU → SUB-J1939-BB: EBC1 (PGN 61441)" in lines
     assert be.describe("SSDD-SUSP-001", path)[0] == "SSDD-SUSP-001  (document, type ssdd)"
     with pytest.raises(be.BaselineEditError, match="a requirement is read out of a document"):
-        be.describe("SYS-SRS-BRK-040", path)
+        be.describe("SYS-SSDD-SUSP-040", path)
 
 
 def test_the_graph_follows_a_changed_entry_after_a_reload(path, capsys):

@@ -65,3 +65,18 @@ The budget from detection to a lit telltale is 500 ms.
 > Text in the picture (OCR): Figure 1 Brake system in the vehicle Suspension/Steering Vehicle Electronics EBC1 Brake Control ECU (ABS)
 
 Figure 4 — Figure 1 again, reduced
+
+## 6. System requirements
+
+What the system must do, whatever mix of hardware and software does it. System requirements are stated here and nowhere else; the software requirements of a subsystem (SRS) sit one level below them. A Traces to line names the SRS requirements that implement a system requirement, or the document it was derived from.
+
+- **SYS-SSDD-SUSP-040** The Brake Control ECU shall prevent sustained lock-up of any braked wheel during service braking at speeds above 8 km/h.
+  Safety: SwCI 1 | Verification: T, A | Traces to: SW-SRS-BRK-010, SW-SRS-BRK-011
+- **SYS-SSDD-SUSP-041** The Brake Control ECU shall revert to conventional braking when it can no longer modulate brake pressure.
+  Safety: SwCI 1 | Verification: T
+- **SYS-SSDD-SUSP-042** The Brake Control ECU shall report its anti-lock state and its faults to the vehicle over the J1939 backbone.
+  Verification: T | Traces to: ICD-BRK-001 §3.1
+- **SYS-SSDD-SUSP-043** The Brake Control ECU shall complete its power-up self-test within 500 ms of ignition on.
+  Timing: 500 ms max | Verification: T
+- **SYS-SSDD-SUSP-044** The Suspension/Steering system shall make a brake-system fault known to the driver within 500 ms of detecting it.
+  Timing: 500 ms max | Verification: T

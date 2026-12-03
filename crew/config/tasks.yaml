@@ -47,20 +47,20 @@ a2_document_review:
     be stricter; say for each test case MATCHES, STRICTER, WEAKER or UNCLEAR
     and quote both sides. Note test cases whose cited requirement is already
     verified elsewhere, and the subsystem's requirements that remain untested
-    after this document. For an SRS, every requirement is a system
-    requirement (id SYS-SRS-..., what the subsystem as a whole must do) or a
-    software requirement (id SW-SRS-..., what the software must do); the id
-    decides, and an id with no marker (SRS-...) is read as a system
-    requirement. Report the two as separate lists with their counts (levels).
-    Report every issue where an id disagrees with the requirement's Level:
-    line or its wording, giving the id it should have, and every id that
-    is not an SRS- id. Say which system requirement each software
-    requirement traces to (traces_to), and which system requirements no
-    software requirement traces to (traced_by empty). A software requirement
-    sits one level below a system requirement: list every software
-    requirement with no system requirement above it (without_parent) and say
-    that each must name one on its Traces to line before the document is
-    approved. For the other document
+    after this document. The document decides what a requirement is: an SRS
+    holds SOFTWARE requirements only (ids SW-SRS-...), and SYSTEM requirements
+    are made only from an SSDD (ids SYS-SSDD-...). Report the requirements
+    with their count (levels). Report every issue where a requirement is in
+    the wrong document: an id marked for the other level, or a Level: line or
+    wording that says the other level (a system requirement written into an
+    SRS must move to the SSDD of the system or the vehicle). A software
+    requirement sits one level below a system requirement, joined by one
+    trace that either document may state on a Traces to line. For an SRS, say
+    for each software requirement which system requirement it sits under
+    (parents) and list every one with none (without_parent): each must be
+    joined to a system requirement an SSDD states before the document is
+    approved. For an SSDD, list its system requirements, the SRS requirements
+    under each (traced_by), and those with none. For the other document
     types report what the tool set against the baseline and the graph, as
     lists, and judge the text itself: for an interface control document (ICD),
     each interface of the owner (interfaces) with whether the document defines
@@ -206,7 +206,9 @@ b1_gather_basis:
     Gather the basis for {document} (run {run_id}). Run read_brief: report the
     document to write, the subsystem, every safety-significant function (SSF)
     with its severity, control category, SwCI and level-of-rigor text exactly as
-    the tool gives them, and every finding on the brief. Run read_source for each
+    the tool gives them, and every finding on the brief. List the system
+    requirements read_brief returns (system_requirements: id, text, SSDD):
+    the software requirements of this SRS may sit only under these. Run read_source for each
     source and list its numbered sections: each must be traced by a requirement
     or explained. Run check_coverage and walk_graph (direction impact and up) for
     the subsystem: list its interfaces and their messages and status. Use
@@ -238,38 +240,31 @@ b2_draft_srs:
        provisions", "## 5 Requirements traceability", "## 6 Notes". A paragraph with
        no requirements says "No requirements." or "This paragraph has been tailored out."
     3. Each requirement on one line "- **<id>** <one sentence with one 'shall'>", with
-       its attribute line under it, indented two spaces. The id says what kind of
-       requirement it is, and the sentence must agree with it:
-         SYS-SRS-ENG-0NN  a SYSTEM requirement: what the subsystem as a whole must do,
-                          whatever mix of hardware and software does it. Its subject is
-                          the unit ("The Engine Control Module shall ...").
-         SW-SRS-ENG-0NN   a SOFTWARE requirement: what the software itself must do. Its
-                          subject is the software ("... the software shall ...").
-       A software requirement sits ONE LEVEL BELOW a system requirement: every
-       software requirement lists, in its Traces to, the id of the system
-       requirement it derives from (one of this document, or one already in the
-       graph), and a draft where one does not is in error. So write the system
-       requirements first. A system requirement is written from a source: a
-       section of the system-level or vehicle-level design description (SSDD)
-       that allocates a function or states a design decision for this subsystem,
-       an interface document section, or the brief; it names that section in its
-       Traces to and never traces to a software requirement. Do not invent a
-       system requirement no source supports: if a software requirement has no
-       supported parent, say so in the notes for the SE instead of making one up. Numbers
-       run from 010 in steps of 1 or 10 and are not reused between the two kinds
-       (SYS-SRS-ENG-010, SW-SRS-ENG-020, ... -099; never -001 to -009, which are
-       document numbers). Use the document's own code in place of ENG. An id with
-       no SYS- or SW- marker is read as a system requirement and reported: always
-       write the marker. For example:
-         - **SYS-SRS-ENG-010** The Engine Control Module shall withdraw engine braking while the brake ECU reports anti-lock control active.
-           Verification: T | Traces to: ICD-ENG-001 §2.1
+       its attribute line under it, indented two spaces. An SRS holds SOFTWARE
+       requirements only: what the software itself must do, with the software as
+       the subject ("... the software shall ..."), ids SW-SRS-ENG-0NN (the
+       document's own code in place of ENG; numbers from 010, never -001 to -009,
+       which are document numbers; always write the SW- marker).
+       Never write a system requirement into the draft. SYSTEM requirements (what
+       a system or the vehicle must do, whatever mix of hardware and software
+       does it) are made only from an SSDD, by the SE, and are already in the
+       graph with ids SYS-SSDD-...: read_brief lists them (system_requirements),
+       those stated for what this subsystem is part of first. A software
+       requirement sits ONE LEVEL BELOW a system requirement: every software
+       requirement lists, in its Traces to, the id of the system requirement it
+       derives from, chosen from that list by what the two say. A draft where a
+       software requirement names none is in error. If no listed system
+       requirement supports a software requirement the sources call for, do not
+       invent one and do not pick an unrelated one: write the software
+       requirement without it and say in the notes for the SE which system
+       requirement is missing from which SSDD, so the SE can add it there. For example:
          - **SW-SRS-ENG-020** While ABS active is 01 in EBC1, the software shall inhibit the engine compression brake.
-           Safety: SwCI 2 | Verification: T | Traces to: SSF-ENG-01, ICD-ENG-001 §2.1, SYS-SRS-ENG-010 | Basis: MIL-STD-882E 4.4.2
+           Safety: SwCI 2 | Verification: T | Traces to: SSF-ENG-01, ICD-ENG-001 §2.1, SYS-SSDD-LTV-042 | Basis: MIL-STD-882E 4.4.2
        Fields: Safety (SwCI n), Timing (value with units), Verification, Traces to, Basis.
        Safety only for safety requirements (all of 3.7), and equal to the SwCI of the
        SSF it traces to. Verification is I, A, D or T. Traces to lists SSF ids,
-       source sections written "ICD-ENG-001 §2.1", and system requirement ids of this
-       document. A source may be a system-level or vehicle-level design description:
+       source sections written "ICD-ENG-001 §2.1", and the system requirement id
+       (SYS-SSDD-...) it sits under. A source may be a system-level or vehicle-level design description:
        write it the same way ("SSDD-LTV-001 §4"). Each source section named becomes a
        link in the graph from the requirement to that document, so name the section
        the requirement really comes from. Basis lists ONLY standard
@@ -294,11 +289,13 @@ b3_verify_srs:
     requirement, not merely exists; (3) judge it against the ISO/IEC/IEEE 29148
     characteristics by name (necessary, unambiguous, singular, verifiable,
     feasible, correct): these are names only, the standard's text is not held.
-    (4) check its kind: a SYS-SRS-... id states what the unit as a whole must
-    do, a SW-SRS-... id what the software must do; where the id and the
-    sentence disagree, renumber or reword it, and give any unmarked id its
-    marker. Say for each software requirement which system requirement it
-    traces to, and list the system requirements nothing traces to.
+    (4) check its kind: an SRS holds software requirements only (ids
+    SW-SRS-...); remove any system requirement from the draft and say that it
+    belongs in the SSDD, reword a requirement whose subject is not the
+    software, and give any unmarked id its SW- marker. Say for each software
+    requirement which system requirement (SYS-SSDD-..., from read_brief) it
+    sits under and whether that parent really calls for it; list the software
+    requirements with none.
     Where a requirement is wrong, uncited or unsupported, correct it or remove
     it with save_draft (never add content without a source), then run
     check_draft again. Flag any hazard the requirements create or leave open.

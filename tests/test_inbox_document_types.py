@@ -34,10 +34,8 @@ DOCS = {
                "## 2. Received\n\n| Message | PGN | From | Use |\n|---|---|---|---|\n| EBC1 | PGN 61441 | SUB-BRK-ECU | traction control |\n\n"
                "## 3. Sent\n\n| Message | PGN | Period |\n|---|---|---|\n| EEC1 | PGN 61444 | 10 ms |\n"),
     "srs": doc("SRS-ENG-001", "Engine Control Module Software Requirements", "SRS", "Subsystem", "SUB-ENG-ECM",
-               "## 3. Requirements\n\n- **SYS-SRS-ENG-040** The Engine Control Module shall broadcast engine speed.\n"
-               "  Verification: T | Traces to: SSDD-PWR-001 §2\n"
-               "- **SW-SRS-ENG-010** The software shall transmit EEC1 every 10 ms.\n"
-               "  Timing: 10 ms | Verification: T | Traces to: SYS-SRS-ENG-040\n"),
+               "## 3. Requirements\n\n- **SW-SRS-ENG-010** The software shall transmit EEC1 every 10 ms.\n"
+               "  Timing: 10 ms | Verification: T | Traces to: SYS-SSDD-SUSP-042, SSDD-PWR-001 §2\n"),
     "sdd": doc("SDD-DCL-002", "Driver Digital Cluster Software Design, Part 2", "SDD", "Subsystem", "SUB-DCL",
                "## 1. Scope\n\nThe design of the warning path of the Driver Digital Cluster.\n\n## 2. Brake warning\n\n"
                "The brake-system warning telltale (FN-DCL-BRKWARN) is driven by a task that reads EBC1 and meets "
@@ -128,7 +126,8 @@ def test_each_type_is_found_classified_and_reviewed(bench):
     assert icd["mentions"]["entries"] == ["SUB-BRK-ECU", "SUB-ENG-ECM", "SUB-J1939-BB"]
 
     srs = seen["srs"][1]
-    assert srs["levels"] == {"system": 1, "software": 1} and srs["issues"] == []
+    assert srs["levels"] == {"system": 0, "software": 1} and srs["issues"] == []          # software requirements only
+    assert srs["requirements"][0]["parents"] == ["SYS-SSDD-SUSP-042"]                      # a system requirement an SSDD states
     assert srs["requirements"][0]["derived_from"] == [{"document": "SSDD-PWR-001", "section": "2", "in_baseline": True}]
 
     sdd = seen["sdd"][1]                    # its subsystem's functions and requirements
@@ -148,7 +147,7 @@ def test_each_type_is_found_classified_and_reviewed(bench):
 
     stp = seen["stp"][1]                    # which of the subsystem's requirements it plans for
     assert stp["requirements_planned"] == ["SW-SRS-BRK-010", "SW-SRS-BRK-011", "SW-SRS-BRK-020"]
-    assert "SYS-SRS-BRK-043" in stp["requirements_not_mentioned"] and "SYS-SRS-BRK-043" in stp["untested_now"]
+    assert "SW-SRS-BRK-032" in stp["requirements_not_mentioned"] and "SW-SRS-BRK-032" in stp["untested_now"]
     assert stp["issues"] == []
 
     report = seen["str"][1]                 # a result per test case, set against the STD in the graph
@@ -180,20 +179,27 @@ def test_what_a_review_catches_whatever_the_type(bench):
     entry = {**intake.read_header(cut), "revision": "B"}
     review = intake.review_document(cut, entry, graph, s)
     assert review["requirements_derived_from_it"] == [
-        {"requirement": "SYS-SRS-BRK-041", "sections": ["2.1"], "allocated_to": "SUB-BRK-ECU"},
-        {"requirement": "SYS-SRS-BRK-042", "sections": ["4"], "allocated_to": "SUB-BRK-ECU"}]
-    assert [i for i in review["issues"] if "SYS-SRS" in i] == [
-        "SYS-SRS-BRK-042 was derived from §4 of this document, and this revision has no section 4: the requirement's "
+        {"requirement": "SW-SRS-BRK-021", "sections": ["2.1"], "allocated_to": "SUB-BRK-ECU"},
+        {"requirement": "SW-SRS-BRK-031", "sections": ["4"], "allocated_to": "SUB-BRK-ECU"}]
+    assert [i for i in review["issues"] if "was derived from" in i] == [
+        "SW-SRS-BRK-031 was derived from §4 of this document, and this revision has no section 4: the requirement's "
         "trace would point at nothing"]
     # an ICD revision that no longer defines what the baseline says it defines
     icd = (s.documents_dir / "ICD-BRK-001.md").read_text().replace("EBC1", "EBX9").replace("61441", "60000")
     entry = next(a for a in yaml.safe_load(s.baseline_yaml.read_text())["artifacts"] if a["id"] == "ICD-BRK-001")
     review = intake.review_document(icd, entry, graph, s)
     assert any("carries 'EBC1 (PGN 61441)' as defined in this document, but the text does not mention it" in i for i in review["issues"])
-    # ... and the shipped documents themselves raise nothing
+    # ... and the shipped documents themselves raise nothing, but for the gap the corpus shows on purpose:
+    # the cluster's display requirements have no system requirement, because its system has no SSDD
     for a in yaml.safe_load(settings.baseline_yaml.read_text())["artifacts"]:
         text = (s.documents_dir / a["file"]).read_text()
-        assert intake.review_document(text, a, graph, s)["issues"] == [], a["id"]
+        issues = intake.review_document(text, a, graph, s)["issues"]
+        if a["id"] == "SRS-DCL-001":
+            assert [i.split(":")[0] for i in issues] == ["SW-SRS-DCL-010", "SW-SRS-DCL-011", "SW-SRS-DCL-022",
+                                                         "SW-SRS-DCL-030", "SW-SRS-DCL-031"]
+            assert all("sits one level below a system requirement" in i for i in issues)
+        else:
+            assert issues == [], a["id"]
 
 
 def test_a_type_the_ontology_does_not_know_is_stopped_at_the_ontology_check(bench):

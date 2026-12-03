@@ -217,7 +217,7 @@ def test_reload_with_graph_rebuilds_the_graph_too(s, capsys):
     store, graph = FakeStore(), FakeGraph()
     assert ia.run(args("reload", with_graph=True), store=store, emb=FakeEmbedder(), s=s, graph=graph) == 0
     out = capsys.readouterr().out
-    assert "Graph reloaded from the baseline." in out and graph.resets == 1 and len(graph.v) == 45
+    assert "Graph reloaded from the baseline." in out and graph.resets == 1 and len(graph.v) == 43
 
 
 def test_the_crew_command_line_offers_it():

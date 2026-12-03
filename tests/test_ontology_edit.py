@@ -43,7 +43,7 @@ def diff(before: str, after: str) -> tuple[list[str], list[str]]:
 def test_the_sample_ontology_has_its_sections_where_they_belong():
     data = load_ontology().data
     assert list(data["placement"]) == ["baseline", "document_header", "requirement_line", "test_case_fields"]
-    assert list(data["requirement_classification"]) == ["order", "id_marker", "unmarked", "default", "subjects"]
+    assert list(data["requirement_classification"]) == ["order", "stated_in", "id_marker", "unmarked", "default", "subjects"]
 
 
 def test_values_and_value_sets(s):
@@ -254,7 +254,8 @@ def test_show(s):
     assert sub[0] == "Subsystem  (id ^SUB-[A-Z0-9-]+$; part of System)"
     assert "  safety_critical          boolean, REQUIRED  — Can its failure contribute to a hazard?" in sub
     assert any("one of os_class" in ln for ln in sub) and any("0..253" in ln for ln in sub)
-    assert oe.show(o, "words")[0] == "ids: SYS-SRS-... is system, SW-SRS-... is software; an unmarked SRS-... is system"
+    assert oe.show(o, "words")[0] == ("ids: SYS-SSDD-... is system (stated in an SSDD), SW-SRS-... is software (stated in an SRS); "
+                                         "an id with no marker takes the level of its document")
     with pytest.raises(oe.OntologyEditError, match="show takes a section"):
         oe.show(o, "nonsense")
 

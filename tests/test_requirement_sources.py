@@ -1,6 +1,7 @@
-"""A requirement's link to the document it was derived from (SOURCED_FROM):
-a requirement written for one subsystem that points back to a system-level
-or vehicle-level design description (SSDD), or to an ICD."""
+"""A requirement's link to the document it was derived from (SOURCED_FROM): a software requirement
+written for one subsystem that points back to a section of a system-level or vehicle-level design
+description (SSDD) or of an ICD, and a system requirement (stated in an SSDD) that cites an ICD.
+The system requirement a software requirement sits under is a different link (TRACES_TO)."""
 
 import shutil
 from dataclasses import replace
@@ -27,10 +28,10 @@ SRS = """# SRS-ENG-001 — Engine Control Module Software Requirements
 
 ## 3. Requirements
 
-- **SYS-SRS-ENG-040** The Engine Control Module shall keep the engine running with no data bus.
-  Verification: T | Traces to: SSDD-LTV-001 §2, SSDD-PWR-001 §5, SSDD-LTV-001 § 4
+- **SW-SRS-ENG-012** The software shall keep the engine running with no data bus.
+  Verification: T | Traces to: SYS-SSDD-LTV-041, SSDD-LTV-001 §2, SSDD-PWR-001 §5, SSDD-LTV-001 § 4
 - **SW-SRS-ENG-010** The software shall stop limiting engine torque when no EBC1 frame is received for 300 ms.
-  Timing: 300 ms | Verification: T | Traces to: SYS-SRS-ENG-040, SSDD-PWR-001 §3, ICD-ENG-001 §2.1, SSF-ENG-03, SRS-ENG-001
+  Timing: 300 ms | Verification: T | Traces to: SYS-SSDD-LTV-041, SSDD-PWR-001 §3, ICD-ENG-001 §2.1, SSF-ENG-03, SRS-ENG-001
 - **SW-SRS-ENG-011** The software shall report its state every 10 ms.
   Verification: T | Traces to: SSDD-PWR-001
 """
@@ -39,16 +40,16 @@ SRS = """# SRS-ENG-001 — Engine Control Module Software Requirements
 def test_a_document_on_the_traces_to_line_becomes_a_link_with_its_sections():
     ex = read_requirements(SRS, "SRS-ENG-001", "SUB-ENG-ECM")
     links = {(e.from_eid, e.to_eid): e.props for e in ex.edges if e.type == "SOURCED_FROM"}
-    assert links == {("SYS-SRS-ENG-040", "SSDD-LTV-001"): {"sections": ["2", "4"]},      # one link per document, its sections together
-                     ("SYS-SRS-ENG-040", "SSDD-PWR-001"): {"sections": ["5"]},
+    assert links == {("SW-SRS-ENG-012", "SSDD-LTV-001"): {"sections": ["2", "4"]},      # one link per document, its sections together
+                     ("SW-SRS-ENG-012", "SSDD-PWR-001"): {"sections": ["5"]},
                      ("SW-SRS-ENG-010", "SSDD-PWR-001"): {"sections": ["3"]},
                      ("SW-SRS-ENG-010", "ICD-ENG-001"): {"sections": ["2.1"]},
                      ("SW-SRS-ENG-011", "SSDD-PWR-001"): {"sections": []}}               # the whole document
     # a requirement, a safety function and the document itself are not sources
-    assert not any(to in ("SYS-SRS-ENG-040", "SSF-ENG-03", "SRS-ENG-001") for _, to in links)
-    # the requirement is still allocated to its subsystem and its parent requirement
+    assert not any(to in ("SYS-SSDD-LTV-041", "SSF-ENG-03", "SRS-ENG-001") for _, to in links)
+    # the requirement is still allocated to its subsystem and joined to its system requirement
     assert {(e.type, e.to_eid) for e in ex.edges if e.from_eid == "SW-SRS-ENG-010"} >= {
-        ("ALLOCATED_TO", "SUB-ENG-ECM"), ("SPECIFIED_IN", "SRS-ENG-001"), ("TRACES_TO", "SYS-SRS-ENG-040")}
+        ("ALLOCATED_TO", "SUB-ENG-ECM"), ("SPECIFIED_IN", "SRS-ENG-001"), ("TRACES_TO", "SYS-SSDD-LTV-041")}
 
 
 @pytest.fixture
@@ -72,22 +73,24 @@ def test_a_subsystem_requirement_is_linked_to_the_vehicle_and_the_system_ssdd_in
     assert counts["sources_not_in_graph"] == [{"requirement": "SW-SRS-ENG-010", "cites": "ICD-ENG-001"}]
     snap = graph.snapshot()
     edges = {(e["from_eid"], e["type"], e["to_eid"]) for e in snap["edges"]}
-    assert {("SYS-SRS-ENG-040", "SOURCED_FROM", "SSDD-LTV-001"), ("SYS-SRS-ENG-040", "SOURCED_FROM", "SSDD-PWR-001"),
-            ("SW-SRS-ENG-010", "SOURCED_FROM", "SSDD-PWR-001"), ("SYS-SRS-ENG-040", "ALLOCATED_TO", "SUB-ENG-ECM"),
+    assert {("SW-SRS-ENG-012", "SOURCED_FROM", "SSDD-LTV-001"), ("SW-SRS-ENG-012", "SOURCED_FROM", "SSDD-PWR-001"),
+            ("SW-SRS-ENG-010", "SOURCED_FROM", "SSDD-PWR-001"), ("SW-SRS-ENG-012", "ALLOCATED_TO", "SUB-ENG-ECM"),
+            ("SW-SRS-ENG-010", "TRACES_TO", "SYS-SSDD-LTV-041"), ("SYS-SSDD-LTV-041", "SPECIFIED_IN", "SSDD-LTV-001"),
+            ("SYS-SSDD-LTV-041", "ALLOCATED_TO", "V-001"),
             ("V-001", "HAS_ARTIFACT", "SSDD-LTV-001"), ("SYS-PWR", "HAS_ARTIFACT", "SSDD-PWR-001")} <= edges
     assert not any(t == "SOURCED_FROM" and to == "ICD-ENG-001" for _, t, to in edges)        # not ingested: no vertex to link to
     assert not any(t == "TRACES_TO" and to.startswith("SSDD") for _, t, to in edges)         # TRACES_TO stays requirement to requirement
 
     # from the requirement: the documents it came from, and what each is attached to
-    assert sources_of(snap, "SYS-SRS-ENG-040") == [
+    assert sources_of(snap, "SW-SRS-ENG-012") == [
         {"document": "SSDD-LTV-001", "name": "SYNTH-LTV Vehicle System/Subsystem Design Description", "type": "ssdd",
          "attached_to": "V-001", "sections": ["2", "4"]},
         {"document": "SSDD-PWR-001", "name": "Power Package/Drive Train System Design Description", "type": "ssdd",
          "attached_to": "SYS-PWR", "sections": ["5"]}]
     # from the document: what was derived from it, and the subsystem each landed on
     assert [(r["requirement"], r["level"], r["sections"], r["allocated_to"], r["specified_in"])
-            for r in derived_from(snap, "SSDD-LTV-001")] == [("SYS-SRS-ENG-040", "system", ["2", "4"], "SUB-ENG-ECM", "SRS-ENG-001")]
-    assert [r["requirement"] for r in derived_from(snap, "SSDD-PWR-001")] == ["SW-SRS-ENG-010", "SW-SRS-ENG-011", "SYS-SRS-ENG-040"]
+            for r in derived_from(snap, "SSDD-LTV-001")] == [("SW-SRS-ENG-012", "software", ["2", "4"], "SUB-ENG-ECM", "SRS-ENG-001")]
+    assert [r["requirement"] for r in derived_from(snap, "SSDD-PWR-001")] == ["SW-SRS-ENG-010", "SW-SRS-ENG-011", "SW-SRS-ENG-012"]
     assert derived_from(snap, "SDD-BRK-001") == []
 
     # the graph utility agrees that this is what the graph should hold
@@ -110,14 +113,24 @@ def test_the_link_appears_once_the_cited_document_is_ingested(s):
     assert [(r["requirement"], r["sections"]) for r in derived_from(graph.snapshot(), "ICD-ENG-001")] == [("SW-SRS-ENG-010", ["2.1"])]
 
 
-def test_the_sample_corpus_shows_a_system_ssdd_flowing_down_to_a_subsystem():
+def test_the_sample_corpus_states_system_requirements_in_the_ssdd_and_joins_the_srs_to_them():
     graph = FakeGraph()
     counts = intake.reload_graph(graph, settings)
     assert counts["sourced"] == 3 and counts["sources_not_in_graph"] == []
-    got = derived_from(graph.snapshot(), "SSDD-SUSP-001")
-    assert [(r["requirement"], r["sections"], r["allocated_to"]) for r in got] == [
-        ("SYS-SRS-BRK-041", ["2.1"], "SUB-BRK-ECU"), ("SYS-SRS-BRK-042", ["4"], "SUB-BRK-ECU")]
-    assert [x["document"] for x in sources_of(graph.snapshot(), "SYS-SRS-BRK-042")] == ["SSDD-SUSP-001", "ICD-BRK-001"]
+    snap = graph.snapshot()
+    # a software requirement may still cite the section of the design description it was written from
+    assert [(r["requirement"], r["sections"], r["allocated_to"]) for r in derived_from(snap, "SSDD-SUSP-001")] == [
+        ("SW-SRS-BRK-021", ["2.1"], "SUB-BRK-ECU"), ("SW-SRS-BRK-031", ["4"], "SUB-BRK-ECU")]
+    # a system requirement is stated IN the design description; the document it cites is its source
+    assert [x["document"] for x in sources_of(snap, "SYS-SSDD-SUSP-042")] == ["ICD-BRK-001"]
+    assert [(r["requirement"], r["sections"], r["allocated_to"], r["specified_in"]) for r in derived_from(snap, "ICD-BRK-001")] == [
+        ("SYS-SSDD-SUSP-042", ["3.1"], "SYS-SUSP", "SSDD-SUSP-001")]
+    edges = {(e["from_eid"], e["type"], e["to_eid"]) for e in snap["edges"]}
+    stated = sorted(a for a, t, to in edges if t == "SPECIFIED_IN" and to == "SSDD-SUSP-001")
+    assert stated == [f"SYS-SSDD-SUSP-04{n}" for n in range(5)]
+    # the subsystem's software requirements hang under them, across the two documents
+    assert {("SW-SRS-BRK-030", "TRACES_TO", "SYS-SSDD-SUSP-042"), ("SW-SRS-BRK-010", "TRACES_TO", "SYS-SSDD-SUSP-040"),
+            ("SW-SRS-BRK-030", "SPECIFIED_IN", "SRS-BRK-001"), ("SW-SRS-BRK-030", "ALLOCATED_TO", "SUB-BRK-ECU")} <= edges
 
 
 def test_health_and_review_name_a_source_that_is_not_in_the_baseline(s):
@@ -135,7 +148,7 @@ def test_health_and_review_name_a_source_that_is_not_in_the_baseline(s):
     entry = intake.read_header(SRS)
     review = intake.review_document(SRS, entry, graph, s)
     by_id = {r["id"]: r for r in review["requirements"]}
-    assert by_id["SYS-SRS-ENG-040"]["derived_from"] == [
+    assert by_id["SW-SRS-ENG-012"]["derived_from"] == [
         {"document": "SSDD-LTV-001", "section": "2", "in_baseline": True}, {"document": "SSDD-PWR-001", "section": "5", "in_baseline": True},
         {"document": "SSDD-LTV-001", "section": "4", "in_baseline": True}]
     assert [i for i in review["issues"] if "not a document in the baseline" in i] == [
@@ -154,8 +167,9 @@ def test_the_ontology_has_the_relationship_and_the_cockpit_draws_it():
 # ── the worked example: the engine controller's SRS and the vehicle-level SSDD ──
 
 def test_the_authoring_example_links_a_requirement_to_the_vehicle_level_ssdd(tmp_path):
-    """data/briefs/SRS-ENG-001.yaml names the vehicle-level SSDD-LTV-001 as a source and the reference
-    draft's SYS-SRS-ENG-041 traces to its section 2. Once both are in the baseline the graph holds the link."""
+    """The vehicle-level SSDD-LTV-001 states the system requirements (section 7); the reference draft of the
+    engine controller's SRS holds software requirements that trace to them. Once both are in the baseline
+    the graph joins the two documents."""
     from esamkit.srs import check_brief, check_srs, load_brief
     from esamkit.standards import default_library
     from test_srs import BRIEF, DRAFT, _Graph
@@ -177,15 +191,16 @@ def test_the_authoring_example_links_a_requirement_to_the_vehicle_level_ssdd(tmp
     counts = intake.reload_graph(graph, s)
     assert counts["sources_not_in_graph"] == []
     snap = graph.snapshot()
-    assert sources_of(snap, "SYS-SRS-ENG-041") == [
-        {"document": "SSDD-LTV-001", "name": "SYNTH-LTV Vehicle System/Subsystem Design Description", "type": "ssdd",
-         "attached_to": "V-001", "sections": ["2"]}]                               # the VEHICLE's document
-    assert [(r["requirement"], r["sections"], r["allocated_to"]) for r in derived_from(snap, "SSDD-LTV-001")] == [
-        ("SYS-SRS-ENG-041", ["2"], "SUB-ENG-ECM"), ("SYS-SRS-ENG-043", ["2"], "SUB-ENG-ECM")]   # ... and the subsystem they landed on
-    # the software requirement under it reaches the vehicle document through its system requirement
+    # the system requirements are the VEHICLE's: stated in its SSDD, allocated to it
     edges = {(e["from_eid"], e["type"], e["to_eid"]) for e in snap["edges"]}
-    assert {("SW-SRS-ENG-021", "TRACES_TO", "SYS-SRS-ENG-041"), ("SYS-SRS-ENG-041", "SOURCED_FROM", "SSDD-LTV-001"),
-            ("SYS-SRS-ENG-041", "ALLOCATED_TO", "SUB-ENG-ECM"), ("V-001", "HAS_ARTIFACT", "SSDD-LTV-001")} <= edges
+    assert {("SYS-SSDD-LTV-041", "SPECIFIED_IN", "SSDD-LTV-001"), ("SYS-SSDD-LTV-041", "ALLOCATED_TO", "V-001"),
+            ("V-001", "HAS_ARTIFACT", "SSDD-LTV-001")} <= edges
+    # each software requirement of the engine controller's SRS hangs under one of them
+    assert {(a, to) for a, t, to in edges if t == "TRACES_TO" and a.startswith("SW-SRS-ENG")} == {
+        ("SW-SRS-ENG-010", "SYS-SSDD-LTV-040"), ("SW-SRS-ENG-021", "SYS-SSDD-LTV-041"),
+        ("SW-SRS-ENG-020", "SYS-SSDD-LTV-042"), ("SW-SRS-ENG-030", "SYS-SSDD-LTV-043")}
+    # and a software requirement still names the document sections it was written from
+    assert [x["document"] for x in sources_of(snap, "SW-SRS-ENG-010")] == ["ICD-ENG-001"]
 
 
 # ── a source from the wrong part of the vehicle ──────────────────────────────
@@ -228,6 +243,6 @@ def test_a_source_document_from_another_system_is_pointed_out(s):
     data = yaml.safe_load(s.baseline_yaml.read_text())
     rep = health_report(graph, load_ontology(), data, s.documents_dir, {a["id"]: 1 for a in data["artifacts"]})
     found = [f"{f['where']}: {f['message']}" for f in next(c for c in rep["checks"] if c["id"] == 4)["findings"]]
-    assert any(m.startswith("SYS-SRS-DCL-040: traces to SSDD-PWR-001 §5, but SSDD-PWR-001 is attached to the system SYS-PWR") for m in found)
+    assert any(m.startswith("SW-SRS-DCL-012: traces to SSDD-PWR-001 §5, but SSDD-PWR-001 is attached to the system SYS-PWR") for m in found)
     # the link is made all the same: the SE decides whether it is right
-    assert "SYS-SRS-DCL-040" in [r["requirement"] for r in derived_from(graph.snapshot(), "SSDD-PWR-001")]
+    assert "SW-SRS-DCL-012" in [r["requirement"] for r in derived_from(graph.snapshot(), "SSDD-PWR-001")]
