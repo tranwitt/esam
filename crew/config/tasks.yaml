@@ -79,7 +79,17 @@ a2_document_review:
     (requirements_with_a_failed_test) and the test cases with no result
     (test_cases_without_a_result). For every type, if the tool returns
     requirements_derived_from_it, list them: those requirements cite sections
-    of this document, so say whether this revision still supports each. If review_document returns baseline_from_diagrams, the
+    of this document, so say whether this revision still supports each. For
+    every type the tool also returns specification: for each data item
+    description that specifies this type of document (an ICD is compared with
+    both the IRS and the IDD), its top-level paragraphs and the heading of
+    this document named like each. List the paragraphs with no such heading
+    (not_found) as "content the DID calls for that has no heading of its
+    own" and say, from the text, whether the document covers each elsewhere;
+    this is advice to the SE, not a defect, because a document may be in
+    developer format. To quote what a paragraph must contain, use
+    standard_clause with the citation given (e.g. 'DI-IPSC-81435 4') and cite
+    only what it returns. If review_document returns baseline_from_diagrams, the
     document's diagrams were analysed for the vehicle baseline: list every
     system and subsystem it would add (id, name, where it goes, which picture)
     and what an SE still has to supply for each, say whether they will be

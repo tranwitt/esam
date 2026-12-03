@@ -25,7 +25,7 @@ The lessons grew into a working system an SE can use (learning build, synthetic 
 | **Traceability + health report** | Requirements read from each SRS, where the id says system (`SYS-SRS-…`) or software (`SW-SRS-…`); an id with no marker is read as system, and test cases, all read from the documents; six checks on the baseline, only integrity blocks | §5, §10 |
 | **SE Cockpit** | Dashboard, Graph, Ontology and Tasks tabs (`uvicorn cockpit.app:app --port 8080`) | `cockpit/README.md` |
 | **The agents (CrewAI)** | Review a document → **SE approves** → ingest + verify; ask questions; draft an SRS from an SE brief with an evidence pack; a task list and worker; full run logs | §11, §12, `crew/README.md` |
-| **Standards library** | MIL-STD-882E (extract) and the SRS DID (DI-IPSC-81433A), cited only by real clause | §11.4 |
+| **Standards library** | MIL-STD-882E (extract) and the MIL-STD-498 data item descriptions for every document type reviewed (SRS, SDD, SSDD, IRS, IDD, STP, STD, STR), cited only by real clause | §11.4 |
 
 **For SEs:** [`docs/ESAM_SE_User_Manual.md`](docs/ESAM_SE_User_Manual.md) (§12: working with the agents).
 **For whoever runs it:** [`HOW_TO_START.md`](HOW_TO_START.md) and [`crew/README.md`](crew/README.md).

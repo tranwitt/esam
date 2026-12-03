@@ -338,6 +338,10 @@ def review_document(text: str, entry: dict, graph: GraphStore, s: Settings = def
             out["issues"].append("no requirement lines ('- **SW-SRS-…** The software shall …' or "
                                  "'- **SYS-SRS-…** The <unit> shall …') found")
     _review_against_graph(text, entry, snap, graph, out, s)
+    # What the type's data item description says such a document contains, beside this one's headings.
+    # A list for the reviewer, never an issue: a document in developer format may use other names.
+    from .standards import for_document_type, outline_check
+    out["specification"] = [outline_check(out["sections"], std) for std in for_document_type(dtype)]
     return out
 
 

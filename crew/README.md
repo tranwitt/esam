@@ -396,8 +396,27 @@ judges the wording. A type the ontology does not have (say `OCD-…`) is stopped
 
 "Issues" are what makes a document wrong about the baseline; the other lists are for the reviewer to weigh (a
 design need not name every function). A failed test in a test report does not stop its ingestion: the report is
-a fact, and the approval request says which requirements it leaves failed. There is no section-by-section check
-against a data item description for these types: the standards library holds the SRS's (DI-IPSC-81433A) only.
+a fact, and the approval request says which requirements it leaves failed.
+
+**Against the type's specification.** The standards library holds the MIL-STD-498 data item description (DID)
+of every type reviewed, and the review returns `specification`: per DID, its top-level paragraphs and the heading
+of the document named like each, with `not_found` for those with none.
+
+| Type | DID | Top-level paragraphs it gives the document |
+|---|---|---|
+| SRS | DI-IPSC-81433A | Scope, Referenced documents, Requirements, Qualification provisions, Requirements traceability, Notes |
+| SDD | DI-IPSC-81435 | Scope, Referenced documents, CSCI-wide design decisions, CSCI architectural design, CSCI detailed design, Requirements traceability, Notes |
+| SSDD | DI-IPSC-81432 | Scope, Referenced documents, System-wide design decisions, System architectural design, Requirements traceability, Notes |
+| ICD | DI-IPSC-81434 (IRS) and DI-IPSC-81436 (IDD) | IRS: Scope, Referenced documents, Requirements, Qualification provisions, Requirements traceability, Notes. IDD: Scope, Referenced documents, Interface design, Requirements traceability, Notes |
+| STP | DI-IPSC-81438 | Scope, Referenced documents, Software test environment, Test identification, Test schedules, Requirements traceability, Notes |
+| STD | DI-IPSC-81439 | Scope, Referenced documents, Test preparations, Test descriptions, Requirements traceability, Notes |
+| STR | DI-IPSC-81440 | Scope, Referenced documents, Overview of test results, Detailed test results, Test log, Notes |
+
+This list is advice, never an issue, and it does not stop an approval: the DIDs let the contract allow developer
+format, and a document may cover a paragraph under another name. The match is on the words of the headings (a
+comparison ESAM defines, not a rule of the DID), and only the top-level paragraphs are compared. The review
+agents are told to say, from the text, whether each paragraph without a heading is covered elsewhere, and can
+quote what a paragraph must contain with `standard_clause` (`DI-IPSC-81439 4.x.y.4`).
 
 **Word documents and pictures.** `review` and `inbox` take `.md .txt .docx .doc .rtf` and picture files.
 The file is converted to markdown once, when it arrives (`esamkit/readers.py`); the agents review that
@@ -591,6 +610,7 @@ traceability checks and keeps the MISSING section. Read-only: `ask` never change
 |---|---|---|
 | MIL-STD-882E (2012) | 74 clauses: 3.2 definitions, section 4 with Tables I–VI, Appendix B | `pdftotext` of the public PDF; `python -m esamkit.standards extract-882e <pdf>` rebuilds it and refuses a PDF with a different SHA-256 |
 | DI-IPSC-81433A (1999) | Full text, 39 clauses (the SRS outline + the DID's instructions as I.0–I.4) | Transcribed from the scanned PDF (no text layer) |
+| DI-IPSC-81432 SSDD, -81434 IRS, -81435 SDD, -81436 IDD, -81438 STP, -81439 STD, -81440 STR (1994) | Full text of each, 14 to 34 clauses (the document's outline + the form's blocks as I.3, I.7, I.10.1, I.10.2) | `pdftotext` of the PDF version (text layer; Distribution Statement A); `python -m esamkit.standards extract-did docs/<number>.pdf` rebuilds one and refuses a PDF with a different SHA-256. These are the 1994 issues: the 1999 revisions (…A) superseded them, are scans, and are not held |
 | ISO/IEC/IEEE 29148 (2018) | Name and its requirement characteristics only | Copyrighted: no text |
 
 Tables I, IV, V and VI are also held as data (`library.yaml`), and `tests/test_standards.py` checks every Table V

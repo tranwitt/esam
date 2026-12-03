@@ -127,6 +127,14 @@ Branch `feature/word-diagrams-endpoint-failover` (not merged).
   `check_self` and the editor refuse a rule that could never be met. Tests: `tests/test_document_needs.py`
   (in-memory graph). `tests/test_health.py` (PostgreSQL) expectations were updated to the values the in-memory
   run gives but NOT run against a database. Sample corpus now reports V-001 and SYS-VETR as missing an SSDD.
+- **DIDs for every reviewed document type**: `data/standards/DI-IPSC-81432|81434|81435|81436|81438|81439|81440.md`
+  (SSDD, IRS, SDD, IDD, STP, STD, STR; 1994 issues, Distribution Statement A), PDFs in `docs/`, catalogued in
+  `library.yaml` with SHA-256 and `document_type:`. Source: github.com/VCTLabs/MIL-STD-498 (the PDF versions
+  have a text layer). `standards.extract_did / did_text / did_facts`, CLI `extract-did`; clause ids now allow
+  `x`/`y` segments anywhere (`4.x.y.1`). `standards.for_document_type`, `outline_check`; `intake.review_document`
+  returns `specification` (advice, never an issue); a2 task text and `standard_clause` for the review agents.
+  NOT held: the 1999 revisions (…A; scans on everyspec, not reachable from the build sandbox). An ICD is
+  compared with both IRS and IDD. No DID is held for the DBDD or SSS.
 - **Interactive editing**: `python -m crew.main baseline edit` / `ontology edit` (`crew/interactive.py`,
   `tests/test_interactive.py`): menus and questions on plain `input()`, each change built as the argv of the
   existing command, run once with `--dry-run` (preview) and once for real after `y`. `Console(ask=, out=)` is
