@@ -514,9 +514,10 @@ in SRS-BRK-001:
   Traces to: SYS-SSDD-SUSP-040
 ```
 
-**A software requirement sits one level below a system requirement.** The ontology gives the order
-(`requirement_classification.order: [system, software]`; `tier` 1 and 2). The two are joined by one `TRACES_TO`
-link, stored software → system, and **either document may state it** on a `Traces to:` line: the software
+**A software requirement is derived from a system requirement** and sits one level below it. The ontology gives
+the order (`requirement_classification.order: [system, software]`; `tier` 1 and 2). The two are joined by one
+`DERIVED_FROM` link, software requirement → system requirement (`SW-SRS-BRK-012 —DERIVED_FROM→ SYS-SSDD-SUSP-040`),
+and **either document may state it** on a `Traces to:` line (`Derived from:` is read the same way): the software
 requirement names its system requirement, or the system requirement names the SRS requirements that implement
 it (both shown above). A document reloaded on its own gets back the links the other document states.
 
@@ -550,7 +551,7 @@ system requirement at the ICD it was derived from:
   Traces to: SYS-SSDD-SUSP-042, SSDD-SUSP-001 §4
 ```
 
-gives `SW-SRS-BRK-031 —TRACES_TO→ SYS-SSDD-SUSP-042` and `—SOURCED_FROM→ SSDD-SUSP-001` (§4), beside its
+gives `SW-SRS-BRK-031 —DERIVED_FROM→ SYS-SSDD-SUSP-042` and `—SOURCED_FROM→ SSDD-SUSP-001` (§4), beside its
 `ALLOCATED_TO → SUB-BRK-ECU`. `verified_by SSDD-SUSP-001` (the crew tool) lists the requirements derived from a
 document, and the Cockpit shows "Derived from" on the requirement and "Requirements derived from it" on the
 document.
