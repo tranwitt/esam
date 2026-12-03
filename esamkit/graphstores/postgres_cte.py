@@ -285,7 +285,7 @@ SELECT s.properties->>'id'   AS eid,
 FROM graph_vertices s
 LEFT JOIN graph_edges a    ON a.to_id = s.id AND a.type = 'ALLOCATED_TO'
 LEFT JOIN graph_vertices r ON r.id = a.from_id AND r.label = 'Requirement'
-WHERE s.label = 'Subsystem'
+WHERE s.label IN ('Subsystem', 'System', 'Vehicle')      -- a system requirement is allocated to its SSDD's system or vehicle
 GROUP BY s.id
 ORDER BY eid
 """

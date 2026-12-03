@@ -243,7 +243,7 @@ class CheckCoverageTool(WorkbenchTool):
 
 
 class RequirementInput(BaseModel):
-    requirement_id: str = Field(..., description="Requirement id: SYS-SRS-BRK-040 (system), SW-SRS-BRK-011 (software); an unmarked SRS-BRK-011 is read as system. Or a document id (SSDD-SUSP-001) to list the requirements derived from it")
+    requirement_id: str = Field(..., description="Requirement id: SYS-SSDD-SUSP-040 (a system requirement, stated in an SSDD), SW-SRS-BRK-011 (a software requirement, stated in an SRS). Or a document id (SSDD-SUSP-001) to list the requirements derived from it")
 
 
 class VerifiedByTool(WorkbenchTool):
@@ -449,11 +449,15 @@ class ReadBriefTool(AuthoringTool):
     name: str = "read_brief"
     description: str = ("The SE's authoring brief, checked: the document to write, its sources, and each "
                         "safety-significant function (SSF) with the SwCI MIL-STD-882E Table V gives it, the level of "
-                        "rigor that SwCI requires, and the findings on the brief. Takes no input.")
+                        "rigor that SwCI requires, and the findings on the brief. Also system_requirements: the "
+                        "system requirements the SSDDs in the graph state (those of what this subsystem is part of "
+                        "first), which are the only ones a software requirement of the SRS may sit under. Takes no input.")
 
     def _call(self, **_) -> str:
+        from esamkit.srs import system_requirements_for
         brief, a, _, _ = _authoring(self._wb)
-        return _dump({"brief": {k: v for k, v in brief.items() if not k.startswith("_")}, "assessment": a})
+        return _dump({"brief": {k: v for k, v in brief.items() if not k.startswith("_")}, "assessment": a,
+                      "system_requirements": system_requirements_for(self._wb.graph, a["document"]["attached_to"])})
 
 
 class DocInput(BaseModel):

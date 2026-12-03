@@ -43,9 +43,9 @@ from .ingest import ingest_file, make_chunks
 from .diagram_baseline import DiagramBaselineError
 from .ontology import Ontology, check_baseline, default_ontology, find_node, part_sets
 from .readers import PICTURES, convert
-from .traceability import (_DOC_REF, _ID, LEVELS, classification_rules, id_for, id_parts, load_traceability, parents_of,
-                           read_requirements, without_parent,
-                           read_test_cases, shall_subject)
+from .traceability import (_DOC_REF, _ID, LEVELS, classification_rules, flow_links, id_for, id_parts, level_above,
+                           level_of_document, load_traceability, read_requirements, read_test_cases, shall_subject, stated_in,
+                           without_parent)
 from .vectorstores.base import VectorStore
 
 _TITLE = re.compile(r"^#\s+(?P<id>[A-Z]+-[A-Z0-9]+-\d{3})\s*[—–-]\s*(?P<name>.+?)\s*$")
@@ -53,7 +53,7 @@ _SECTION = re.compile(r"^#{2,3}\s+(?P<title>.+?)\s*$")
 
 
 _OWNER_COLUMNS = ("subsystem", "system", "vehicle", "attached to", "attached_to")
-_REQ_ID = re.compile(r"^((SYS|SW)-)?SRS-[A-Z0-9]+-0[1-9]\d$")      # a requirement id (ontology: classes.Requirement.id_pattern)
+_REQ_ID = re.compile(r"^((SYS|SW)-)?(SRS|SSDD)-[A-Z0-9]+-0[1-9]\d$")      # a requirement id (ontology: classes.Requirement.id_pattern)
 ORIGINALS = "originals"
 
 
@@ -269,30 +269,40 @@ def review_document(text: str, entry: dict, graph: GraphStore, s: Settings = def
         out["test_cases"] = cases
         out["still_untested"] = [r["eid"] for r in graph.untested_requirements()
                                  if r["subsystem"] == entry.get("attached_to") and r["eid"] not in covered]
-    elif dtype == "srs":
-        # Every requirement is a SYSTEM or a SOFTWARE requirement and its id says which (SYS-SRS-… / SW-SRS-…;
-        # plain SRS-… is taken as system). Its `Level:` line and its wording are the cross-check (traceability.classify).
+    elif level_of_document(dtype):
+        # The DOCUMENT decides the level: an SRS states software requirements only, an SSDD system requirements
+        # (requirement_classification.stated_in). The id, the `Level:` line and the wording are cross-checks.
         rules = classification_rules()
         markers = rules["id_marker"]
-        found = read_requirements(text, aid, entry.get("attached_to", "")).vertices
+        level = level_of_document(dtype, rules)
+        other = next(lv for lv in LEVELS if lv != level)
+        home = stated_in(rules)                                                         # {level: document type}
+        found = read_requirements(text, aid, entry.get("attached_to", ""), rules, dtype).vertices
         documents = {v["eid"] for v in snap["vertices"] if v["label"] == "DesignArtifact"}
         base_data = yaml.safe_load(s.baseline_yaml.read_text())
-        others = {r for r, p in reqs.items() if p.get("source_artifact") != aid}
+        elsewhere = {r: p for r, p in reqs.items() if p.get("source_artifact") != aid}     # the graph, less this document
         here = {v.eid: v.props for v in found}
-        level_of = lambda rid: (here.get(rid) or reqs.get(rid) or {}).get("level")            # noqa: E731
+        everything = {**elsewhere, **here}
+        links = flow_links(everything, rules)                                           # (software, system), stated on either side
+        code = aid.split("-")[1] if aid.count("-") >= 2 else "<code>"
+        form = f"{markers.get(level, '')}-{home[level].upper()}-{code}-0NN"             # SW-SRS-BRK-0NN | SYS-SSDD-SUSP-0NN
         out["requirements"] = []
         for v in found:
             p = v.props
-            parents = [{"id": r, "exists": r in here or r in reqs, "level": level_of(r),
-                        "text": (here.get(r) or reqs.get(r) or {}).get("text", "")}
-                       for ref in p.get("traces_to", []) for r in _ID.findall(ref) if _REQ_ID.match(r)]
-            # the documents it is derived from ("SSDD-LTV-001 §4"): each becomes a SOURCED_FROM link if the document is listed
+            named = [{"id": r, "exists": r in everything, "level": (everything.get(r) or {}).get("level"),
+                      "text": (everything.get(r) or {}).get("text", "")}
+                     for ref in p.get("traces_to", []) for r in _ID.findall(ref) if _REQ_ID.match(r)]
+            # the documents it is derived from ("ICD-BRK-001 §3.1"): each becomes a SOURCED_FROM link if the document is listed
             sources = [{"document": m["doc"], "section": m["sec"], "in_baseline": m["doc"] in documents}
                        for ref in p.get("traces_to", []) if (m := _DOC_REF.fullmatch(ref.strip()))
                        and m["doc"] != aid and not _REQ_ID.match(m["doc"])]
-            out["requirements"].append({"id": v.eid, "level": p["level"], "level_source": p["level_source"],
-                                        "text": p["text"], "section": p["section"], "traces_to": parents,
-                                        "derived_from": sources})
+            row = {"id": v.eid, "level": p["level"], "level_source": p["level_source"], "tier": p.get("tier"),
+                   "text": p["text"], "section": p["section"], "traces_to": named, "derived_from": sources}
+            if level_above(level, rules):
+                row["parents"] = [upper for lower, upper in links if lower == v.eid]     # the system requirements it sits under
+            else:
+                row["traced_by"] = [lower for lower, upper in links if upper == v.eid]   # the SRS requirements under it
+            out["requirements"].append(row)
             out["issues"] += [f"{v.eid}: traces to {x['document']}" + (f" §{x['section']}" if x["section"] else "")
                               + f", but {x['document']} is not a document in the baseline: ingest it first, or the "
                                 "requirement will have no link to it in the graph" for x in sources if not x["in_baseline"]]
@@ -302,53 +312,48 @@ def review_document(text: str, entry: dict, graph: GraphStore, s: Settings = def
             if p.get("level_as_written"):
                 out["issues"].append(f"{v.eid}: Level: {p['level_as_written']!r} is not 'system' or 'software'")
             if p.get("level_expected"):
-                why = ("its attribute line says 'Level: " + p["level_expected"] + "'" if p["level_expected_by"] == "stated"
-                       else f"its wording reads as a {p['level_expected']} requirement (\"{shall_subject(p['text'])} shall\")")
-                says = (f"the id has no SYS- or SW- marker, so it is read as a {p['level']} requirement, but"
-                        if id_parts(v.eid, rules)[0] is None else f"the id says {p['level']} requirement, but")
-                out["issues"].append(f"{v.eid}: {says} {why}. If it is a "
-                                     f"{p['level_expected']} requirement, number it {id_for(v.eid, p['level_expected'], rules)}")
-            if p["level_source"] != "id":
-                out["issues"].append(f"{v.eid}: the id does not say whether this is a system or a software requirement: "
-                                     f"use {markers.get('system', 'SYS')}-SRS-<code>-0NN (system) or "
-                                     f"{markers.get('software', 'SW')}-SRS-<code>-0NN (software). "
-                                     f"Taken as {p['level']} ({p['level_source']})")
-            for parent in parents:
-                if not parent["exists"]:
-                    out["issues"].append(f"{v.eid}: traces to {parent['id']}, which is not a requirement in this document or the graph")
-                elif p["level"] == "system" and parent["level"] == "software":
-                    out["issues"].append(f"{v.eid}: a system requirement traces to the software requirement {parent['id']}; "
-                                         "the trace goes from software up to system")
-        # one level below: a software requirement names the system requirement (here or in the graph) it sits under
-        known = {r: p.get("level") for r, p in reqs.items()}
-        out["without_parent"] = without_parent(here, known, rules)
-        for r in out["requirements"]:
-            r["tier"] = here[r["id"]].get("tier")
-            r["parents"] = [x for x in parents_of(here[r["id"]], {**known, **{i: p["level"] for i, p in here.items()}}, rules)
-                            if x in here or x in reqs]
-        out["issues"] += [f"{rid}: a software requirement sits one level below a system requirement, but its Traces to: line "
-                          "names none that exists. Add the system requirement it derives from "
-                          f"(Traces to: {markers.get('system', 'SYS')}-SRS-…), or write that system requirement first"
+                why = {"id": f"its id is marked as a {other} requirement",
+                       "stated": f"its attribute line says 'Level: {p['level_expected']}'",
+                       "wording": f"its wording reads as a {p['level_expected']} requirement (\"{shall_subject(p['text'])} shall\")",
+                       }[p["level_expected_by"]]
+                rule = (f"an {dtype.upper()} holds {level} requirements only" if dtype == "srs"
+                        else f"an {dtype.upper()} states {level} requirements")
+                out["issues"].append(
+                    f"{v.eid}: {rule}, but {why}. A {other} requirement is stated in an {home[other].upper()}"
+                    + (" (the system's, or the vehicle's)" if other == "system" else " (the subsystem's)")
+                    + f": move it there. If it is a {level} requirement, "
+                    + (f"number it {id_for(v.eid, level, rules)}" if p["level_expected_by"] == "id" else "reword it"))
+            elif id_parts(v.eid, rules)[0] is None and not _REQ_ID.match(v.eid):
+                out["issues"].append(f"{v.eid}: not a requirement id of this document: use {form}")
+            elif id_parts(v.eid, rules)[0] is None:
+                out["issues"].append(f"{v.eid}: the id has no {markers.get(level, '')}- marker. It is read as a {level} "
+                                     f"requirement, as every requirement of an {dtype.upper()} is: number it {id_for(v.eid, level, rules)}")
+            for x in named:
+                if not x["exists"]:
+                    out["issues"].append(f"{v.eid}: traces to {x['id']}, which is not a requirement in this document or the graph")
+                elif x["level"] == level:
+                    out["issues"].append(f"{v.eid}: traces to {x['id']}, another {level} requirement. A trace joins a software "
+                                         "requirement (SRS) and the system requirement (SSDD) it sits under")
+        # one level below: a software requirement is joined to a system requirement, stated here or in the SSDD
+        out["without_parent"] = without_parent(here, elsewhere, rules)
+        out["issues"] += [f"{rid}: a software requirement sits one level below a system requirement, but none that exists is "
+                          f"joined to it. Name the system requirement on its Traces to: line (Traces to: "
+                          f"{markers.get('system', 'SYS')}-{home['system'].upper()}-…), or name this requirement on the system "
+                          f"requirement's Traces to: line in the {home['system'].upper()}. System requirements are stated in the "
+                          f"{home['system'].upper()} of the system or the vehicle: if none fits, it is added there first"
                           for rid in out["without_parent"]]
         out["levels"] = {lv: sum(r["level"] == lv for r in out["requirements"]) for lv in LEVELS}
-        # which system requirements a software requirement (here or already in the graph) traces to
-        children: dict[str, set[str]] = {}
-        for r in out["requirements"]:
-            for parent in r["traces_to"]:
-                children.setdefault(parent["id"], set()).add(r["id"])
-        for e in snap["edges"]:
-            if e["type"] == "TRACES_TO" and e["from_eid"] not in here:
-                children.setdefault(e["to_eid"], set()).add(e["from_eid"])
-        for r in out["requirements"]:
-            if r["level"] == "system":
-                r["traced_by"] = sorted(children.get(r["id"], ()))
         ids = [v.eid for v in found]
         out["issues"] += [f"{i}: requirement id used twice" for i in sorted({i for i in ids if ids.count(i) > 1})]
-        out["issues"] += [f"{v.eid}: already specified in {reqs[v.eid]['source_artifact']}" for v in found if v.eid in others]
+        out["issues"] += [f"{v.eid}: already specified in {reqs[v.eid]['source_artifact']}" for v in found if v.eid in elsewhere]
         out["issues"] += [f"{v.eid}: no 'shall'" for v in found if " shall " not in f" {v.props['text'].lower()} "]
-        if not found:
-            out["issues"].append("no requirement lines ('- **SW-SRS-…** The software shall …' or "
-                                 "'- **SYS-SRS-…** The <unit> shall …') found")
+        if not found and dtype == "srs":
+            out["issues"].append(f"no requirement lines ('- **{form}** The software shall …') found. An SRS holds the "
+                                 "software requirements; system requirements are stated in the SSDD")
+        elif not found:
+            # an SSDD with no requirement lines is still a design description: said, not an issue
+            out["notes"] = [f"no system requirement lines ('- **{form}** The <system> shall …') in this document: "
+                            "software requirements can only sit under system requirements an SSDD states"]
     _review_against_graph(text, entry, snap, graph, out, s)
     # What the type's data item description says such a document contains, beside this one's headings.
     # A list for the reviewer, never an issue: a document in developer format may use other names.
@@ -386,7 +391,7 @@ def _review_against_graph(text: str, entry: dict, snap: dict, graph: GraphStore,
     if out["chunks"] == 0 or len(re.sub(r"[\s|#-]", "", body)) < 80:
         issues.append("the document has almost no text under its title and header table")
     named = set(_ID.findall(body))
-    tree = {x for x in _TREE_ID.findall(_ID.sub(" ", body)) if not x.startswith(("SYS-SRS", "SW-SRS"))}
+    tree = {x for x in _TREE_ID.findall(_ID.sub(" ", body)) if not x.startswith(("SYS-SRS", "SW-SRS", "SYS-SSDD", "SW-SSDD"))}
     try:                                                  # the baseline file is the authority; the graph may be behind it
         from .baseline_edit import nodes
         base = yaml.safe_load(s.baseline_yaml.read_text())
@@ -405,8 +410,10 @@ def _review_against_graph(text: str, entry: dict, snap: dict, graph: GraphStore,
         for x in mentions["documents"]:
             if V.get(x, {}).get("label") != "DesignArtifact" and x not in listed:
                 issues.append(f"refers to {x}, which is not a document in the baseline")
+        own = {r["id"] for r in out.get("requirements") or []} | {       # the ones this document states, or was told are missing
+            p["id"] for r in out.get("requirements") or [] for p in r.get("traces_to") or []}
         for x in mentions["requirements"]:
-            if V.get(x, {}).get("label") != "Requirement":
+            if V.get(x, {}).get("label") != "Requirement" and x not in own:
                 issues.append(f"cites {x}, which is not a requirement in the graph")
 
     # ── every type: requirements already derived from this document cite its sections; are they still there? ──

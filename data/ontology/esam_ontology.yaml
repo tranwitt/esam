@@ -27,7 +27,7 @@
 
 metadata:
   name: "ESAM ontology"
-  version: "0.16"
+  version: "0.17"
   owner: "SE team"
   standards:
     - "MIL-STD-881F Appendix G: WBS structure and codes"
@@ -208,16 +208,16 @@ classes:
   # not written in the baseline: esamkit/traceability.py. Each records the
   # document it came from, so a new revision replaces what the old one gave.
   Requirement:
-    description: "One 'shall' statement in an SRS. Its id says whether it is a system requirement ('- **SYS-SRS-…**', or the unmarked '- **SRS-…**') or a software requirement ('- **SW-SRS-…**')."
-    id_pattern: '^((SYS|SW)-)?SRS-[A-Z0-9]+-0[1-9]\d$'
+    description: "One 'shall' statement. A system requirement is stated in an SSDD ('- **SYS-SSDD-SUSP-040**'), a software requirement in an SRS ('- **SW-SRS-BRK-010**', or the unmarked '- **SRS-BRK-011**'). The document decides the level; an SRS holds software requirements only."
+    id_pattern: '^((SYS|SW)-)?(SRS|SSDD)-[A-Z0-9]+-0[1-9]\d$'
     source: document
     attributes:
       text: { type: text, required: true }
       # system | software, and how that was decided (see requirement_classification):
-      #   id       from its id: SYS-SRS-… (or plain SRS-…) is a system requirement, SW-SRS-… a software requirement
-      #   stated / wording / assumed   only for an id that is not an SRS- id (which the review reports)
+      #   document from the type of document that states it (requirement_classification.stated_in):
+      #            an SSDD states system requirements, an SRS software requirements
       level: { type: enum, values: requirement_level, required: true }
-      level_source: { type: text, description: "id | stated | wording | assumed" }
+      level_source: { type: text, description: "document" }
       tier: { type: integer, min: 1, description: "Depth of its level (requirement_classification.order): 1 system, 2 software. A requirement of tier 2 sits under one of tier 1" }
       section: { type: text }
       subsystem: { type: ref, class: Subsystem }
@@ -259,9 +259,9 @@ relationships:
       source_artifact: { type: ref, class: DesignArtifact, description: "The interface document that defines it" }
   VERIFIES:      { from: [TestCase], to: [Requirement], meaning: "test case verifies requirement (from its Verifies: line)" }
   SPECIFIED_IN:  { from: [Requirement, TestCase], to: [DesignArtifact], meaning: "item is stated in document" }
-  ALLOCATED_TO:  { from: [Requirement], to: [Subsystem], meaning: "requirement is met by subsystem (the SRS's subsystem)" }
+  ALLOCATED_TO:  { from: [Requirement], to: [Subsystem, System, Vehicle], meaning: "requirement is met by what its document is attached to: a software requirement by the SRS's subsystem, a system requirement by the SSDD's system or vehicle" }
   SOURCED_FROM:  { from: [Requirement], to: [DesignArtifact], meaning: "requirement is derived from that document (a document on its Traces to: line, e.g. 'SSDD-LTV-001 §4'); the link carries the sections cited" }
-  TRACES_TO:     { from: [Requirement], to: [Requirement], meaning: "requirement is derived from another (from its Traces to: line): software requirement -> system requirement" }
+  TRACES_TO:     { from: [Requirement], to: [Requirement], meaning: "a software requirement (SRS) sits under a system requirement (SSDD); stated on the Traces to: line of either, stored software requirement -> system requirement" }
 
 # ── Kinds of documents ───────────────────────────────────────────────────────
 # standard:  where the name comes from.
@@ -327,46 +327,61 @@ placement:
     timing: { type: text, pattern: '^\d+(\.\d+)? ?(ms|s|us)( max| min| ± ?\d+(\.\d+)? ?(ms|s|us))?$', description: "e.g. '20 ms max', '100 ms ± 10 ms'" }
     verification: { values: verification_method }
     traces_to: { type: ref_list, description: "Parent requirement IDs" }
-    level: { values: requirement_level, description: "Optional. Level: system or software; must agree with the requirement's id" }
+    level: { values: requirement_level, description: "Optional. Level: system or software; must agree with the document that states the requirement" }
   test_case_fields:
     verifies: { type: ref_list, class: Requirement, required: true }
     method: { values: verification_method, required: true }
 
 # ── System requirement or software requirement? ──────────────────────────────
-# The ID says it. Both kinds are written in the SRS, and a marker in front
-# of "SRS-" tells them apart:
+# The DOCUMENT says it (`stated_in`):
 #
-#     - **SYS-SRS-BRK-050** The Brake Control ECU shall prevent wheel lock-up ...   system
-#     - **SW-SRS-BRK-060** The software shall command pressure release ...         software
-#       Verification: T | Traces to: SYS-SRS-BRK-050
+#   a system requirement is made only from an SSDD, the system's or the vehicle's
+#     - **SYS-SSDD-SUSP-040** The Brake Control ECU shall prevent wheel lock-up ...
+#       Verification: T | Traces to: SW-SRS-BRK-010
 #
-# `id_marker` is that marker for each level. An id with no marker
-# (SRS-BRK-011) is taken as `unmarked` says: a system requirement, until it is
-# marked SW-. The review asks for the marker when its wording reads as software.
-# To use other markers change them here and in classes.Requirement.id_pattern.
+#   an SRS holds software requirements only
+#     - **SW-SRS-BRK-060** The software shall command pressure release ...
+#       Verification: T | Traces to: SYS-SSDD-SUSP-040
 #
-# The rest is a CROSS-CHECK, so a requirement numbered as the wrong kind is
-# noticed: the review reports an id whose level disagrees with
+# A system requirement belongs to what its SSDD is attached to (a system, or the
+# vehicle); a software requirement to its SRS's subsystem. The two are joined by one
+# link, software -> system, which either `Traces to:` line may state (see `order`).
+#
+# `id_marker` is the marker an id starts with for each level, in front of the document
+# part (SYS-SSDD-…, SW-SRS-…). An id with no marker is accepted and takes the level of
+# its document. To use other markers change them here and in
+# classes.Requirement.id_pattern.
+#
+# The rest is a CROSS-CHECK, so a requirement written in the wrong document is noticed.
+# The review reports a requirement whose document disagrees with
+#   - the marker of its id (a SYS- id in an SRS),
 #   - `Level:` on the requirement's attribute line, or
 #   - the SUBJECT of its "shall" (the words just before "shall"):
 #        "... the software shall ..."        -> software
 #        "The Brake Control ECU shall ..."   -> system
 #     A subject with a software word is software, whatever else it names
 #     ("the ECU software shall"). Add your programme's own words below.
-# An id that is not an SRS- id at all is reported too, and classified by
-# that same check, falling back to `default`.
 requirement_classification:
   # The levels, highest first. A requirement sits ONE LEVEL BELOW a requirement of the level before
-  # its own: every software requirement names, on its `Traces to:` line, the system requirement (of the
-  # same document or of one already ingested) it derives from, and hangs under it in the graph by a
-  # TRACES_TO link. A software requirement that names none is reported by the document review, by the
-  # check of a drafted SRS (an error) and by the health report. System requirements are the top level:
-  # they derive from documents (an SSDD or ICD section), not from another requirement.
+  # its own: every software requirement is joined to the system requirement it derives from by a
+  # TRACES_TO link (software -> system). Either document may state the link on a `Traces to:` line:
+  # the software requirement names its system requirement, or the system requirement names the SRS
+  # requirements that implement it. A software requirement joined to none is reported by the document
+  # review, by the check of a drafted SRS (an error) and by the health report.
   order: [system, software]
+  # Which type of document states the requirements of each level. The DOCUMENT decides the level:
+  # a system requirement is made only from an SSDD (the system's, or the vehicle's); an SRS holds
+  # software requirements only. A requirement whose id or wording says the other level is reported
+  # ("SYS-… in an SRS: state it in the SSDD").
+  stated_in:
+    system: ssdd
+    software: srs
+  # The marker an id starts with, in front of the document part: SYS-SSDD-SUSP-040, SW-SRS-BRK-010.
+  # An id with no marker (SRS-BRK-011) is accepted and takes the level of its document.
   id_marker:
     system: SYS
     software: SW
-  unmarked: system
+  unmarked: software
   default: software
   subjects:
     software: [software, firmware, csci, csc, application, program, code, algorithm, task, routine, function block]

@@ -702,8 +702,9 @@ def show(onto: Ontology, what: str | None = None) -> list[str]:
 
     def words():
         rc = onto.requirement_classification()
-        out.append(f"ids: " + ", ".join(f"{m}-SRS-... is {lv}" for lv, m in rc["id_marker"].items())
-                   + f"; an unmarked SRS-... is {rc['unmarked']}")
+        out.append("ids: " + ", ".join(f"{m}-{rc['stated_in'][lv].upper()}-... is {lv} (stated in an {rc['stated_in'][lv].upper()})"
+                                       for lv, m in rc["id_marker"].items() if lv in rc["stated_in"])
+                   + "; an id with no marker takes the level of its document")
         for level, ws in rc["subjects"].items():
             out.append(f"{level:<9} {', '.join(ws)}")
 

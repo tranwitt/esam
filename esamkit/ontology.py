@@ -98,15 +98,17 @@ class Ontology:
         return {t: out[t] for t in self.document_types if t in out}
 
     def requirement_classification(self) -> dict:
-        """How an SRS requirement is told to be a system or a software
-        requirement: {"id_marker": {level: marker}, "unmarked": level,
-        "default": level, "subjects": {level: [words]}}. The marker in the id
-        decides (SYS-SRS-…, SW-SRS-…; `unmarked` for plain SRS-…); the rest is
-        the cross-check (and the fallback for an id that is not an SRS- id)."""
+        """How a requirement is told to be a system or a software requirement:
+        {"order": [levels, highest first], "stated_in": {level: document type},
+        "id_marker": {level: marker}, "unmarked": level, "default": level,
+        "subjects": {level: [words]}}. The document that states it decides
+        (an SSDD: system; an SRS: software); the marker in the id
+        (SYS-SSDD-…, SW-SRS-…) and the wording are the cross-checks."""
         rc = self.data.get("requirement_classification") or {}
         return {"order": [str(x) for x in rc.get("order") or ["system", "software"]],
+                "stated_in": {str(k): str(v).lower() for k, v in (rc.get("stated_in") or {"system": "ssdd", "software": "srs"}).items()},
                 "id_marker": {k: str(v).upper() for k, v in (rc.get("id_marker") or {}).items()},
-                "unmarked": rc.get("unmarked") or "system",
+                "unmarked": rc.get("unmarked") or "software",
                 "default": rc.get("default") or "software",
                 "subjects": {k: [str(w).lower() for w in v or []] for k, v in (rc.get("subjects") or {}).items()}}
 

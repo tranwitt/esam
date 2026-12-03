@@ -60,3 +60,18 @@ the rest for the cluster.
 
 The lead variant (VAR-001) carries every system listed here. A derivative variant that changes a
 system will state the difference in its own revision of this document.
+
+## 7. System requirements
+
+What the vehicle's systems must do, whatever mix of hardware and software does it. System requirements
+are stated here and nowhere else; the software requirements of a subsystem (SRS) sit one level below
+them and name them on a `Traces to:` line.
+
+- **SYS-SSDD-LTV-040** The Engine Control Module shall reduce engine torque when the brake ECU requests traction control.
+  Verification: T
+- **SYS-SSDD-LTV-041** The Engine Control Module shall keep controlling the engine, in a defined degraded mode, when it loses the J1939 backbone.
+  Verification: T
+- **SYS-SSDD-LTV-042** The Engine Control Module shall withdraw engine braking while the brake ECU reports anti-lock control active.
+  Verification: T
+- **SYS-SSDD-LTV-043** The Engine Control Module shall exchange data with the other electronic control units only over the J1939 backbone.
+  Verification: I

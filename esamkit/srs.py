@@ -10,9 +10,9 @@ against the standards it claims to follow, and packaged as evidence.
   check_brief The SwCI of each SSF from Table V, its level-of-rigor tasks, and
               where the brief disagrees with the baseline.
   check_srs   The draft against DI-IPSC-81433A (outline), the ontology and SE
-              manual §9.4 (requirement form and attributes; each id marked
-              SYS-SRS-… system or SW-SRS-… software, and agreeing with its
-              wording; an unmarked id is read as system), the brief (every
+              manual §9.4 (requirement form and attributes; software
+              requirements only, ids SW-SRS-…, each sitting under a system
+              requirement an SSDD in the graph states), the brief (every
               SSF implemented, SwCI as assessed), the sources (every section
               accounted for), the graph (every interface addressed) and the
               standards library (every Basis citation real). Findings name the
@@ -32,7 +32,7 @@ from pathlib import Path
 
 import yaml
 
-from .traceability import classification_rules, id_for, id_parts, shall_subject, without_parent
+from .traceability import classification_rules, id_for, id_parts, shall_subject, stated_in, without_parent
 from .config import PROJECT_ROOT, Settings, settings as default_settings
 from .graphstores.base import GraphStore
 from .intake import ontology_check, read_header, source_outside
@@ -165,6 +165,27 @@ def draft_sections(text: str) -> dict[str, dict]:
     return {k: {"title": v["title"], "body": "\n".join(v["lines"]).strip()} for k, v in out.items()}
 
 
+def system_requirements_for(graph, owner: str) -> list[dict]:
+    """The system requirements a software requirement of `owner` (a subsystem) may sit under: those stated
+    in an SSDD attached to what the subsystem is part of (its system, the vehicle), nearest first, then the
+    rest of the graph's. [{"id", "text", "document", "allocated_to", "traced_by": [software requirement ids]}]"""
+    snap = graph.snapshot()
+    parent = {e["from_eid"]: e["to_eid"] for e in snap["edges"] if e["type"] == "PART_OF"}
+    above, cur = [], owner
+    while cur in parent:
+        cur = parent[cur]
+        above.append(cur)
+    under: dict[str, list[str]] = {}
+    for e in snap["edges"]:
+        if e["type"] == "TRACES_TO":
+            under.setdefault(e["to_eid"], []).append(e["from_eid"])
+    rows = [{"id": v["eid"], "text": v["props"].get("text", ""), "document": v["props"].get("source_artifact"),
+             "allocated_to": v["props"].get("subsystem"), "traced_by": sorted(under.get(v["eid"], []))}
+            for v in snap["vertices"] if v["label"] == "Requirement" and v["props"].get("level") == "system"]
+    rank = lambda r: (above.index(r["allocated_to"]) if r["allocated_to"] in above else len(above), r["id"])  # noqa: E731
+    return sorted(rows, key=rank)
+
+
 def check_srs(text: str, brief: dict, assessment: dict, graph: GraphStore, lib: Library, onto: Ontology,
               s: Settings = default_settings) -> dict:
     F: list[dict] = []
@@ -196,14 +217,15 @@ def check_srs(text: str, brief: dict, assessment: dict, graph: GraphStore, lib: 
     # Requirements: form and attributes.
     prefix = doc["id"].rsplit("-", 1)[0] + "-"                      # "SRS-ENG-": what every requirement id of this document carries
     rules = classification_rules()
-    sys_form, sw_form = (f"{rules['id_marker'].get(lv, lv.upper())}-{prefix}" for lv in ("system", "software"))
+    sw_form = f"{rules['id_marker'].get('software', 'SW')}-{prefix}"            # "SW-SRS-ENG-": an SRS holds software requirements only
+    ssdd = stated_in(rules)["system"].upper()                                    # where system requirements are stated: "SSDD"
     pattern = onto.classes["Requirement"]["id_pattern"]
     read = {v.eid for v in reqs}
     for m in _BOLD_ITEM.finditer(text):         # looks like a requirement, but ESAM can't read it as one
         if m["id"] not in read:
             F.append(_f("error", "requirement id", m["id"], f"not readable as a requirement: use the form "
-                        f"{sys_form}0NN for a system requirement or {sw_form}0NN for a software requirement "
-                        f"(e.g. {sw_form}010), so it matches {pattern}", "SE manual §9.6"))
+                        f"{sw_form}0NN (e.g. {sw_form}010), so it matches {pattern}. An SRS holds software requirements "
+                        f"only; a system requirement is stated in the {ssdd}", "SE manual §9.6"))
     elsewhere = {v["eid"]: v["props"].get("source_artifact") for v in graph.snapshot()["vertices"]
                  if v["label"] == "Requirement" and v["props"].get("source_artifact") != doc["id"]}
     ids = [v.eid for v in reqs]
@@ -213,27 +235,30 @@ def check_srs(text: str, brief: dict, assessment: dict, graph: GraphStore, lib: 
     methods, swcis = onto.allowed("verification_method"), onto.allowed("software_criticality")
     for v in reqs:
         p, rid, low = v.props, v.eid, f" {v.props['text'].lower()} "
-        if not re.match(pattern, rid) or not id_parts(rid)[1].startswith(prefix):      # the level marker (SYS-SRS-…) aside
-            F.append(_f("error", "requirement id", rid, f"renumber it {sys_form}010 to {sys_form}099 (system) or {sw_form}010 to "
-                        f"{sw_form}099 (software); 001-009 are document numbers: {doc['id']} is this document; "
-                        f"the form is {pattern}", "ontology Requirement.id_pattern"))
-        # System or software: the id says it (SYS-SRS-… / SW-SRS-…). An unmarked id is accepted and read as the
-        # ontology's `unmarked` level (system); a Level: line or wording that says otherwise is reported.
+        if not re.match(pattern, rid) or not id_parts(rid)[1].startswith(prefix):      # the SW- marker aside
+            F.append(_f("error", "requirement id", rid, f"renumber it {sw_form}010 to {sw_form}099; 001-009 are document "
+                        f"numbers: {doc['id']} is this document; the form is {pattern}", "ontology Requirement.id_pattern"))
+        # An SRS holds software requirements only (ontology requirement_classification.stated_in). A requirement
+        # whose id, Level: line or wording says "system" does not belong in the draft: it is stated in the SSDD.
         marker = id_parts(rid, rules)[0]
         if p.get("level_as_written"):
             F.append(_f("error", "requirement level", rid, f"Level: {p['level_as_written']!r} is not 'system' or 'software'",
                         "ontology requirement_classification"))
         if p.get("level_expected"):
-            why = (f"its attribute line says 'Level: {p['level_expected']}'" if p["level_expected_by"] == "stated"
-                   else f"its wording reads as a {p['level_expected']} requirement (\"{shall_subject(p['text'])} shall\")")
-            says = (f"the id says {p['level']} requirement" if marker else
-                    f"the id has no SYS- or SW- marker, so it is read as a {p['level']} requirement")
-            F.append(_f("error" if p["level_expected_by"] == "stated" else "warning", "requirement level", rid,
-                        f"{says}, but {why}: if it is a {p['level_expected']} requirement, number it "
-                        f"{id_for(rid, p['level_expected'], rules)}", "ontology requirement_classification"))
+            by = p["level_expected_by"]
+            why = {"id": "its id is marked as a system requirement",
+                   "stated": f"its attribute line says 'Level: {p['level_expected']}'",
+                   "wording": f"its wording reads as a {p['level_expected']} requirement (\"{shall_subject(p['text'])} shall\")"}[by]
+            F.append(_f("warning" if by == "wording" else "error", "requirement level", rid,
+                        f"an SRS holds software requirements only, but {why}. A system requirement is made only from the "
+                        f"{ssdd} of the system or the vehicle: take it out of the draft and trace the software requirements "
+                        f"to the system requirement the {ssdd} states. If it is a software requirement, "
+                        + (f"number it {id_for(rid, 'software', rules)}" if by == "id" else "say what the software shall do"),
+                        "ontology requirement_classification"))
         elif not marker and re.match(pattern, rid):
-            F.append(_f("warning", "requirement level", rid, f"no SYS- or SW- marker: read as a {p['level']} requirement. "
-                        f"Number it {id_for(rid, p['level'], rules)} to say so", "ontology requirement_classification"))
+            F.append(_f("warning", "requirement level", rid, f"no SW- marker: read as a software requirement, as every "
+                        f"requirement of an SRS is. Number it {id_for(rid, 'software', rules)} to say so",
+                        "ontology requirement_classification"))
         if ids.count(rid) > 1:
             F.append(_f("error", "requirement id", rid, "used twice in this document", "DI-IPSC-81433A 3"))
         if rid in elsewhere:
@@ -298,25 +323,23 @@ def check_srs(text: str, brief: dict, assessment: dict, graph: GraphStore, lib: 
             if not r["ok"]:
                 F.append(_f("error", "standards trace", rid, f"Basis {b!r}: {r['reason']}", "standards library"))
 
-    # Flow-down: a software requirement names the system requirement it derives from; a system requirement
-    # that nothing derives from is worth a look (it may be met by hardware alone).
-    level = {v.eid: v.props["level"] for v in reqs}
-    in_graph = {v["eid"]: v["props"].get("level") for v in graph.snapshot()["vertices"] if v["label"] == "Requirement"}
-    for rid in without_parent({v.eid: v.props for v in reqs}, in_graph):
+    # Flow-down: every software requirement sits under a system requirement, and system requirements come
+    # from an SSDD already in the graph. The ones stated for what this subsystem is part of are offered.
+    in_graph = {v["eid"]: v["props"] for v in graph.snapshot()["vertices"] if v["label"] == "Requirement"}
+    available = system_requirements_for(graph, doc["attached_to"])
+    offer = ("System requirements stated for what this subsystem is part of: "
+             + "; ".join(f"{x['id']} ({x['document']}: {x['text'][:70]})" for x in available[:8])) if available else (
+             f"No {ssdd} in the graph states a system requirement for what this subsystem is part of: the SE adds "
+             f"them to the {ssdd} and ingests it, then the draft can trace to them")
+    for rid in without_parent({v.eid: v.props for v in reqs}, in_graph, rules):
         F.append(_f("error", "flow-down", rid, "a software requirement sits one level below a system requirement, but its "
-                    "'Traces to' names no system requirement of this document or of the graph: add the SYS-SRS- id it "
-                    "derives from; if none exists yet, write the system requirement first, from the section of the "
-                    "system design description (SSDD) or interface document that calls for it", "DI-IPSC-81433A 5a"))
-    derived_from = {t for v in reqs if v.props["level"] == "software" for t in v.props.get("traces_to") or []}
+                    f"'Traces to' names no system requirement that the graph holds (ids of the form SYS-{ssdd}-…). {offer}",
+                    "DI-IPSC-81433A 5a"))
     for v in reqs:
-        if v.props["level"] == "system" and v.eid not in derived_from and any(lv == "software" for lv in level.values()):
-            F.append(_f("warning", "flow-down", v.eid, "a system requirement that no software requirement of this document "
-                        "traces to: add it to the 'Traces to' of the software requirements that implement it, or say "
-                        "that software has no part in it", "DI-IPSC-81433A 5a"))
-        for t in v.props.get("traces_to") or []:
-            if v.props["level"] == "system" and level.get(t) == "software":
-                F.append(_f("error", "flow-down", v.eid, f"a system requirement traces to the software requirement {t}; "
-                            "the trace goes from software up to system", "DI-IPSC-81433A 5a"))
+        for x in v.props.get("traces_to") or []:
+            if x in read and x != v.eid:
+                F.append(_f("error", "flow-down", v.eid, f"traces to {x}, another requirement of this SRS. A trace joins a "
+                            f"software requirement and the system requirement ({ssdd}) it sits under", "DI-IPSC-81433A 5a"))
 
     # Coverage: SSFs, source sections, interfaces.
     traced = {t for v in reqs for t in v.props.get("traces_to") or []}
@@ -349,6 +372,10 @@ def check_srs(text: str, brief: dict, assessment: dict, graph: GraphStore, lib: 
                               **{k: v.props.get(k) for k in
                                  ("text", "verification", "safety", "timing", "traces_to", "basis")}} for v in reqs],
             "levels": {lv: sum(v.props["level"] == lv for v in reqs) for lv in ("system", "software")},
+            # what each software requirement sits under, and the system requirements the SSDDs offer this subsystem
+            "parents": {v.eid: [x for x in v.props.get("traces_to") or [] if in_graph.get(x, {}).get("level") == "system"]
+                        for v in reqs},
+            "system_requirements": available,
             "draft_sha": sha(text)}
 
 

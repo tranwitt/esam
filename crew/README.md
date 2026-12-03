@@ -494,69 +494,69 @@ split over several SRS parts all land on the subsystem. The required-documents r
 the type; an incomplete set shows as a warning in health check 5 and beside the document in the Cockpit.
 Documents without `part` (two ICDs for one ECU) are simply two documents.
 
-**System requirements and software requirements.** Both are written in the SRS, and a marker in front of `SRS-` in the
-**id** says which a requirement is:
+**System requirements and software requirements.** The **document** decides which a requirement is
+(the ontology's `requirement_classification.stated_in`):
 
-| Id | It is | Meaning |
-|---|---|---|
-| `SYS-SRS-BRK-050` | a **system** requirement | what the subsystem as a whole must do, whatever mix of hardware and software does it |
-| `SW-SRS-BRK-060` | a **software** requirement | what the software itself must do |
-| `SRS-BRK-011` | a **system** requirement, first | no marker: accepted and read as a system requirement. If its wording reads as software ("the software shall"), the review says so and gives the id it should have (`SW-SRS-BRK-011`) |
+| Stated in | Id | It is | Belongs to |
+|---|---|---|---|
+| an **SSDD**, the system's or the vehicle's | `SYS-SSDD-SUSP-040` | a **system** requirement: what a system or the vehicle must do, whatever mix of hardware and software does it | what the SSDD is attached to (a system, or the vehicle) |
+| an **SRS** | `SW-SRS-BRK-060` | a **software** requirement: what the software itself must do | the SRS's subsystem |
+
+A system requirement is made only from an SSDD. An SRS holds software requirements only.
 
 ```
-- **SYS-SRS-BRK-050** The Brake Control ECU shall prevent sustained lock-up of any braked wheel above 8 km/h.
-  Safety: SwCI 1 | Verification: T, A
+in SSDD-SUSP-001:
+- **SYS-SSDD-SUSP-040** The Brake Control ECU shall prevent sustained lock-up of any braked wheel during service braking at speeds above 8 km/h.
+  Safety: SwCI 1 | Verification: T, A | Traces to: SW-SRS-BRK-010, SW-SRS-BRK-011
 
-- **SW-SRS-BRK-060** The software shall command pressure release within 20 ms of detecting incipient lock-up.
-  Timing: 20 ms max | Verification: T | Traces to: SYS-SRS-BRK-050
+in SRS-BRK-001:
+- **SW-SRS-BRK-012** The software shall support a crew-selectable off-road ABS mode ...
+  Traces to: SYS-SSDD-SUSP-040
 ```
-
-The two example specifications show both kinds: `data/documents/SRS-BRK-001.md` and `SRS-DCL-001.md` each end with
-a *System requirements* section (`SYS-SRS-BRK-040` … `043`, `SYS-SRS-DCL-040` … `042`); their software requirements
-are `SW-SRS-BRK-010` … `032` and `SW-SRS-DCL-010` … `031`, and every one traces to one of them. `SYS-SRS-BRK-043` is deliberately traced to by nothing, so the flow-down gap shows.
 
 **A software requirement sits one level below a system requirement.** The ontology gives the order
-(`requirement_classification.order: [system, software]`). System requirements are the top level (`tier` 1): they
-derive from documents, an SSDD or ICD section on their `Traces to:` line. Every software requirement (`tier` 2)
-names on its `Traces to:` line the system requirement it derives from, one of the same document or one already in
-the graph, and hangs under it by a `TRACES_TO` link. Both levels stay `ALLOCATED_TO` the subsystem, so coverage by
-subsystem is unchanged. A software requirement that names no system requirement that exists is reported:
+(`requirement_classification.order: [system, software]`; `tier` 1 and 2). The two are joined by one `TRACES_TO`
+link, stored software → system, and **either document may state it** on a `Traces to:` line: the software
+requirement names its system requirement, or the system requirement names the SRS requirements that implement
+it (both shown above). A document reloaded on its own gets back the links the other document states.
 
-| Where | How |
+| Reported | Where |
 |---|---|
-| Document review (`review`, `inbox`) | an issue per requirement, and the list `without_parent`; each requirement shows its `tier` and `parents` |
-| Check of a drafted SRS (Pipeline B) | an **error** (`flow-down`): the draft does not pass |
-| Health report | a finding under check 4 (traceability) |
-| Cockpit | "N software requirements with no system requirement above them" under the flow-down summary, and on the requirement itself |
+| A requirement in the wrong document: a `SYS-` id, `Level: system` or a system subject ("The Brake Control ECU shall") in an SRS; the reverse in an SSDD. The message says where it belongs | the document review (an issue); the check of a drafted SRS (an error; a warning when only the wording says so) |
+| A software requirement joined to no system requirement that exists (`without_parent`) | the review of the SRS (an issue each), the check of a drafted SRS (an error), health check 4, the Cockpit's flow-down summary |
+| A system requirement no software requirement sits under (`traced_by` empty) | the review of the SSDD, health check 4's flow-down summary, the Cockpit |
+| A trace to another requirement of the same level, or to one that does not exist | the review |
 
-Tracing only to a safety function, a document section, or another software requirement does not count as a parent.
+The examples: `SSDD-SUSP-001.md` section 6 states `SYS-SSDD-SUSP-040` … `044` (and its Word original,
+`originals/SSDD-SUSP-001.doc`, has the same section). `SRS-BRK-001.md` and `SRS-DCL-001.md` hold software
+requirements only. Every brake requirement sits under one of the five; `SYS-SSDD-SUSP-043` is deliberately left
+with nothing under it. The cluster's two brake warning requirements sit under `SYS-SSDD-SUSP-044`; its other
+five have **no system requirement**, because the Vehicle Electronics system has no SSDD to state one. That gap
+is shown on purpose: the review of `SRS-DCL-001` and the health report list them.
 
-Each requirement in the graph carries `level`, `tier` (and `level_source: id`). `Traces to:` from a software requirement
-to a system requirement becomes a `TRACES_TO` link.
+Each requirement in the graph carries `level`, `tier` and `level_source: document`, is `SPECIFIED_IN` its
+document and `ALLOCATED_TO` what that document is attached to. An SSDD without requirement lines is still a
+design description: the review says so and raises nothing.
 
 **From a requirement back to the document it came from.** A document named on a `Traces to:` line, with or
-without a section (`SSDD-LTV-001 §4`, `ICD-BRK-001 §3.1`, `SSDD-PWR-001`), becomes a `SOURCED_FROM` link from the
-requirement to that document, carrying the sections cited. This is how a requirement written for one subsystem
-points back to the system-level or vehicle-level SSDD it was derived from:
+without a section (`SSDD-SUSP-001 §4`, `ICD-BRK-001 §3.1`, `SSDD-PWR-001`), becomes a `SOURCED_FROM` link from the
+requirement to that document, carrying the sections cited. A software requirement can so point at the section
+of a design description or an ICD it was written from, beside the system requirement it sits under, and a
+system requirement at the ICD it was derived from:
 
 ```
-- **SYS-SRS-BRK-042** The Brake Control ECU shall report its anti-lock state and its faults to
-  the vehicle over the J1939 backbone.
-  Verification: T | Traces to: SSDD-SUSP-001 §4, ICD-BRK-001 §3.1
+- **SW-SRS-BRK-031** The software shall set the amber warning lamp request in EBC1 whenever
+  anti-lock modulation is unavailable.
+  Traces to: SYS-SSDD-SUSP-042, SSDD-SUSP-001 §4
 ```
 
-gives `SYS-SRS-BRK-042 —SOURCED_FROM→ SSDD-SUSP-001` (§4) and `→ ICD-BRK-001` (§3.1), beside its
-`ALLOCATED_TO → SUB-BRK-ECU`. So the graph answers both ways: `verified_by SYS-SRS-BRK-042` lists
-`derived_from_documents` (each with what it is attached to: a subsystem, a system or the vehicle), and
-`verified_by SSDD-SUSP-001` lists the requirements derived from that document and the subsystem each is
-allocated to. The Cockpit shows "Derived from" on a requirement and "Requirements derived from it" on a
-document. In Pipeline B, list the SSDD under `sources:` in the brief; the draft's `Traces to:` entries then
-become these links when the SRS is ingested.
+gives `SW-SRS-BRK-031 —TRACES_TO→ SYS-SSDD-SUSP-042` and `—SOURCED_FROM→ SSDD-SUSP-001` (§4), beside its
+`ALLOCATED_TO → SUB-BRK-ECU`. `verified_by SSDD-SUSP-001` (the crew tool) lists the requirements derived from a
+document, and the Cockpit shows "Derived from" on the requirement and "Requirements derived from it" on the
+document.
 
-- The link is made only to a document the baseline lists. One that is cited but not ingested yet is named by the
-  review of the SRS, by the health report (check 4) and by `graph reload` ("not linked: …"), and is linked by
-  the reload that follows its ingestion (every ingest reloads the graph).
-- `TRACES_TO` stays requirement-to-requirement; a requirement id, a safety function (`SSF-…`) and the SRS itself
+- A link is made only to a document the baseline lists; one cited but not ingested yet is reported by the review
+  and by health check 4, and linked at the next graph reload after it is. A requirement id or a safety function
   on a `Traces to:` line are not sources.
 - **A source from the wrong part of the vehicle is pointed out.** A system-level or vehicle-level document
   describes what is under it, so citing one the subsystem is *not* under (the power package's SSDD for the driver
@@ -564,33 +564,27 @@ become these links when the SRS is ingested.
   naming where the document is attached and where the subsystem sits. The link is still made: the SE decides.
   The vehicle's own SSDD never warns (everything is under the vehicle), nor does a document attached to another
   subsystem (a receiver rightly cites the sender's ICD).
-- **Worked example: a requirement linked to the vehicle-level SSDD.** The authoring example
-  (`data/briefs/SRS-ENG-001.yaml`) names the vehicle's `SSDD-LTV-001` as a source, and its reference draft
-  (`tests/fixtures/SRS-ENG-001_reference.md`) has:
+- **Worked example: the vehicle-level SSDD.** `SSDD-LTV-001` (one of lesson 06's staged documents) states the
+  engine controller's system requirements in its section 7 (`SYS-SSDD-LTV-040` … `043`, allocated to `V-001`).
+  The authoring example (`data/briefs/SRS-ENG-001.yaml`) lists it as a source, and the reference draft
+  (`tests/fixtures/SRS-ENG-001_reference.md`) holds software requirements that sit under them:
 
   ```
-  - **SYS-SRS-ENG-041** The Engine Control Module shall keep controlling the engine, in a defined degraded mode, when it loses the J1939 backbone.
-    Verification: T | Traces to: SSDD-LTV-001 §2
+  - **SW-SRS-ENG-021** If no EBC1 frame is received for 300 ms, the software shall set a lost-communication trouble code in DM1.
+    Safety: SwCI 2 | Timing: 300 ms timeout | Verification: T | Traces to: SSF-ENG-03, ICD-ENG-001 §2.1, SYS-SSDD-LTV-041 | Basis: MIL-STD-882E B.2.2.5a
   ```
 
-  `SSDD-LTV-001 §2` is the vehicle-wide decision that a subsystem losing the backbone keeps its own function.
-  With both documents ingested the graph holds `SYS-SRS-ENG-041 —SOURCED_FROM→ SSDD-LTV-001` (§2, attached to
-  `V-001`) and `—ALLOCATED_TO→ SUB-ENG-ECM`, and the software requirement `SW-SRS-ENG-021` reaches the vehicle
-  document through it (`TRACES_TO SYS-SRS-ENG-041`). `SSDD-LTV-001` is one of lesson 06's staged documents, so
-  it is not in the sample graph until ingested:
-  `python -m crew.main review lessons/06_missing_document/staged/SSDD-LTV-001.md`, then `approve`.
-- Each requirement is still allocated to the one subsystem its SRS belongs to. A vehicle SSDD that allocates
-  functions to several subsystems flows down through one SRS per subsystem, each citing its section. The review of an SRS lists the two levels apart with counts,
-shows each parent's text, and says which system requirements no software requirement traces to. The health
-report, `verified_by`, `graph reload` and the Cockpit's requirement coverage show the two apart as well. Test
-cases cite either kind on their `Verifies:` line.
+  Ingest the SSDD first (`python -m crew.main review lessons/06_missing_document/staged/SSDD-LTV-001.md`, then
+  `approve`): its system requirements must be in the graph before an SRS can sit under them.
 
-So that a requirement numbered as the wrong kind is noticed, the review cross-checks every id against the
-requirement itself and gives the id it should have: an optional `Level: system` / `Level: software` on its
-attribute line, and the subject of its "shall" ("… the software shall" reads as software, "The Brake Control ECU
-shall" as system; a software word wins). An id that is not an `SRS-` id is reported and classified by that same
-check. The markers and the word lists are in the ontology (`requirement_classification` in
-`data/ontology/esam_ontology.yaml`).
+The review of an SRS lists its software requirements with the system requirement each sits under; the review of
+an SSDD lists its system requirements with the SRS requirements under each.
+
+The wording cross-check reads an optional `Level: system` / `Level: software` on the attribute line and the
+subject of the "shall" ("… the software shall" reads as software, "The Brake Control ECU shall" as system; a
+software word wins). The markers and the word lists are in the ontology (`requirement_classification` in
+`data/ontology/esam_ontology.yaml`). Test cases cite either kind on their `Verifies:` line, and the Cockpit's
+requirement coverage counts the two apart, each under what it is allocated to.
 
 **System-level documents (SSDD).** Every document type is attached to a subsystem except the SSDD, which the
 ontology lets sit on the vehicle system, one system or a subsystem (`document_types.ssdd.attaches_to:
@@ -637,27 +631,26 @@ is not held.
 safety assessment (severity and control category per safety-significant function). ESAM computes the SwCI and never
 assesses safety itself.
 
-The draft uses the same id convention as every SRS: `SYS-SRS-<code>-0NN` for what the unit as a whole must do,
-`SW-SRS-<code>-0NN` for what the software must do, and every software requirement lists the system requirement it
-sits under in its `Traces to`. The system requirements are written first, from the sources: list the system-level
-or vehicle-level SSDD under `sources:` in the brief and the authoring agents can read it (`read_source`), a system
-requirement may cite any of its sections (`Traces to: SSDD-LTV-001 §2`; a section it does not have is an error),
-and the check lists the SSDD sections no requirement was written from (a warning each). The reference draft has
-two system requirements from the vehicle SSDD (`SYS-SRS-ENG-041`, `-043`). The lint (`check_srs`) holds the draft to it:
+**In a drafted SRS.** The draft holds software requirements only, ids `SW-SRS-<code>-0NN`, and
+every one lists in its `Traces to` a system requirement the graph already holds. `read_brief` gives the
+authoring agents the system requirements the SSDDs state (`system_requirements`: those of what the subsystem
+is part of first), and the check's error message offers them again. The agents are told never to write a
+system requirement into the draft, and not to invent or borrow a parent: a software requirement with no
+supported system requirement is reported to the SE, who adds the system requirement to the SSDD. The check
+(`check_srs`) holds the draft to it:
 
 | Finding | Level |
 |---|---|
-| An id that is not this document's, or not in either form | error |
-| `Level:` on the attribute line disagrees with the id (or is neither `system` nor `software`) | error |
-| The wording disagrees with the id ("the software shall" under a `SYS-` id), with the id it should have | warning |
-| An id with no marker: accepted, read as a system requirement, and asked to take its marker | warning |
-| A software requirement whose `Traces to` names no system requirement of the draft or the graph (it sits one level below one) | error |
-| A system requirement no software requirement of the draft traces to | warning |
-| A system requirement that traces to a software requirement | error |
+| An id that is not this document's (`SW-SRS-<code>-010` … `-099`) | error |
+| A requirement marked as a system requirement (a `SYS-` id), or with `Level: system`: an SRS holds software requirements only | error |
+| A requirement worded as a system requirement ("The Engine Control Module shall") under a software id | warning |
+| `Level:` that is neither `system` nor `software` | error |
+| An id with no marker: accepted as a software requirement and asked to take `SW-` | warning |
+| A software requirement whose `Traces to` names no system requirement the graph holds, with the ones available | error |
+| A trace to another requirement of the same SRS | error |
 
-The drafting agent is told to write a system requirement only where a source or the brief states one, and the
-verifier checks each requirement's kind. `traceability_matrix.csv` has a `level` column and the evidence index
-counts the two kinds. `tests/fixtures/SRS-ENG-001_reference.md` is a draft in this form that passes.
+`traceability_matrix.csv` has a `level` column and the evidence index counts the requirements.
+`tests/fixtures/SRS-ENG-001_reference.md` is a draft in this form that passes.
 
 | Step | Agent | Tools | Decides |
 |---|---|---|---|
