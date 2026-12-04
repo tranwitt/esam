@@ -41,7 +41,7 @@ def test_synth_ltv_report(graph, data):
     assert not rep["blocked"] and c[5]["status"] == "pass"
     assert [(f["where"], f["critical"]) for f in c[1]["findings"]] == [
         ("SUB-BRK-ECU", True), ("SUB-DCL", False), ("SUB-ENG-ECM", False), ("SUB-J1939-BB", True),
-        ("SYS-VETR", False), ("V-001", False)]            # every system and vehicle needs an SSDD (ontology rules 4, 5)
+        ("SYS-VETR", False), ("VAR-001", False)]          # every system and variant needs an SSDD (ontology rules 4, 5)
     assert len(c[3]["findings"]) == 1 and "candidate" in c[3]["findings"][0]["message"]
     assert len(c[4]["findings"]) == 21 + 5                # 16 software and 5 system requirements, none tested yet; 5 software requirements with no system requirement
     roll = {r["eid"]: (r["present"], r["required"], r["percent"]) for r in c[6]["rollup"]}

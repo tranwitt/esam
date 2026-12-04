@@ -22,17 +22,17 @@ SYSTEM = {"SYS-SSDD-LTV-040": "The Engine Control Module shall reduce engine tor
 
 class _Graph:
     """Just enough graph: the subsystem under its system and vehicle, its candidate EBC1 interface, one brake
-    requirement, and the system requirements the vehicle's SSDD states (SSDD-LTV-001 §7, already ingested)."""
+    requirement, and the system requirements the variant's SSDD states (SSDD-LTV-001 §7, already ingested)."""
     def snapshot(self):
         system = [{"eid": i, "label": "Requirement", "props": {"level": "system", "text": text, "source_artifact": "SSDD-LTV-001",
-                                                               "subsystem": "V-001"}} for i, text in SYSTEM.items()]
+                                                               "subsystem": "VAR-001"}} for i, text in SYSTEM.items()]
         return {"vertices": [{"eid": "SUB-ENG-ECM", "label": "Subsystem", "props": {}},
                              {"eid": "SW-SRS-BRK-011", "label": "Requirement",
                               "props": {"source_artifact": "SRS-BRK-001", "level": "software"}}] + system,
                 "edges": [{"type": "INTERFACES_WITH", "from_eid": "SUB-J1939-BB", "to_eid": "SUB-ENG-ECM",
                            "props": {"message": "EBC1 (PGN 61441)"}},
                           {"type": "PART_OF", "from_eid": "SUB-ENG-ECM", "to_eid": "SYS-PWR", "props": {}},
-                          {"type": "PART_OF", "from_eid": "SYS-PWR", "to_eid": "V-001", "props": {}}]}
+                          {"type": "PART_OF", "from_eid": "SYS-PWR", "to_eid": "VAR-001", "props": {}}]}
 
 
 @pytest.fixture(scope="module")
@@ -61,7 +61,7 @@ def test_brief_swci_from_table_v(ctx):
 def test_reference_draft_passes(ctx):
     r = _lint(ctx, DRAFT)
     assert r["ok"], [f for f in r["findings"] if f["level"] == "error"]
-    # an SRS holds software requirements only; each sits under a system requirement the vehicle's SSDD states
+    # an SRS holds software requirements only; each sits under a system requirement the variant's SSDD states
     assert len(r["requirements"]) == 4 and r["levels"] == {"system": 0, "software": 4}
     assert r["parents"] == {"SW-SRS-ENG-010": ["SYS-SSDD-LTV-040"], "SW-SRS-ENG-030": ["SYS-SSDD-LTV-043"],
                             "SW-SRS-ENG-020": ["SYS-SSDD-LTV-042"], "SW-SRS-ENG-021": ["SYS-SSDD-LTV-041"]}
@@ -145,7 +145,7 @@ def test_an_srs_holds_software_requirements_only(ctx):
     assert not r["ok"] and r["levels"] == {"system": 0, "software": 5}         # read as what an SRS holds, and reported
     msg = _level(r, "error")["SYS-SRS-ENG-040"]
     assert msg.startswith("an SRS holds software requirements only, but its id is marked as a system requirement. "
-                          "A system requirement is made only from the SSDD of the system or the vehicle")
+                          "A system requirement is made only from the SSDD of the system or the variant")
     assert "number it SW-SRS-ENG-040" in msg
     # marked software but worded as a system requirement: a warning to reword or move it
     worded = _lint(ctx, DRAFT.replace("the software shall limit engine torque", "the Engine Control Module shall limit engine torque"))
@@ -207,7 +207,7 @@ def test_the_design_descriptions_are_sources_and_state_the_system_requirements(c
     brief, a, lib, onto = ctx
     assert {x["id"]: sorted(x["sections"]) for x in a["sources"]}["SSDD-LTV-001"] == ["1", "2", "3", "4", "5", "6", "7"]
     staged = PROJECT_ROOT / "lessons" / "06_missing_document" / "staged" / "SSDD-LTV-001.md"
-    stated = read_requirements(staged.read_text(), "SSDD-LTV-001", "V-001", doc_type="ssdd").vertices
+    stated = read_requirements(staged.read_text(), "SSDD-LTV-001", "VAR-001", doc_type="ssdd").vertices
     assert {v.eid: v.props["text"] for v in stated} == SYSTEM                  # what the test graph holds is what the SSDD says
     assert {v.props["level"] for v in stated} == {"system"} and not any("level_expected" in v.props for v in stated)
     r = _lint(ctx, DRAFT.replace("Traces to: ICD-ENG-001 §3.1, SYS-SSDD-LTV-043", "Traces to: ICD-ENG-001 §3.1, SSDD-LTV-001 §2, SYS-SSDD-LTV-043"))

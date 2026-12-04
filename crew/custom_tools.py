@@ -251,7 +251,7 @@ class VerifiedByTool(WorkbenchTool):
     description: str = ("The requirement's text, its level (system or software), the test cases that verify it "
                         "(none = untested), and its trace: the system requirements it derives from, the "
                         "software requirements that derive from it, and the documents it was derived from "
-                        "(e.g. a system or vehicle SSDD section). Given a DOCUMENT id instead (SSDD-LTV-001), "
+                        "(e.g. a system or variant SSDD section). Given a DOCUMENT id instead (SSDD-LTV-001), "
                         "the requirements derived from that document and the subsystem each is allocated to.")
     args_schema: type[BaseModel] = RequirementInput
 

@@ -27,6 +27,15 @@ Branch `feature/word-diagrams-endpoint-failover` (not merged).
   Intake converts once at `receive`, reviews the markdown, keeps the original in `data/documents/originals/`.
 - **Embeddings**: `ESAM_EMBED_MODEL` + `ESAM_EMBED_BASE_URL` (old names still read). Endpoint client is stdlib.
 - **Models**: `esamkit/llm.py` (chat | responses | auto, fallbacks with cooldown); `crew/llm.py` `FailoverLLM`.
+- **The top-level SSDD belongs to the VARIANT, not the vehicle** (ontology v0.19; supersedes the "SSDD on the
+  vehicle system" and "System or Vehicle" wording in older bullets below): `document_types.ssdd.attaches_to:
+  [Variant, System, Subsystem]`, `HAS_ARTIFACT.from: [Variant, System, Subsystem]`, `ALLOCATED_TO.to: [Subsystem,
+  System, Variant]`, rule 4 is `applies_to: [Variant]` (every variant needs an SSDD). A system requirement stated
+  in a variant's SSDD is allocated to the variant; `TRACE_SUMMARY` SQL lists Subsystem, System and Variant rows.
+  The staged `SSDD-LTV-001` is attached to `VAR-001`; the sample finding moved from V-001 to VAR-001 (roll-up
+  unchanged: 7 of 13, 54%). A baseline that still attaches an SSDD to a vehicle now fails `ontology check`:
+  re-attach it (`baseline set SSDD-… --in VAR-…`) and reload the graph. Not run here: the PostgreSQL-backed tests
+  (`test_cockpit`, `test_health`, `test_traceability` expectations edited by hand), the live Cockpit, the agents.
 - **SSDD on the vehicle system**: `document_types.ssdd.attaches_to: [Vehicle, System, Subsystem]` (ontology v0.4);
   `HAS_ARTIFACT` may start from Vehicle or System. Sample: `lessons/06_missing_document/staged/SSDD-LTV-001.md`
   (attached to V-001; not added to the baseline). Tests: `tests/test_ssdd.py`. The Cockpit lists such documents under

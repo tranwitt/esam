@@ -287,12 +287,12 @@ ESAM checks the baseline, its documents and the graph, and shows the result at t
 
 | # | Check | What it finds (SYNTH-LTV today) | Effect |
 |---|---|---|---|
-| 1 | **Required documents**, from the ontology's rules (§8.4) | Brake ECU has no STD; the J1939 backbone, the cluster and the engine ECM have no ICD; the Vehicle Electronics system and the vehicle have no SSDD | Reported |
+| 1 | **Required documents**, from the ontology's rules (§8.4) | Brake ECU has no STD; the J1939 backbone, the cluster and the engine ECM have no ICD; the Vehicle Electronics system and the lead variant have no SSDD | Reported |
 | 2 | **Interfaces** | A subsystem receives a message but has no interface document saying how it uses it; a confirmed link that cites no interface document; a message nobody originates | Reported |
 | 3 | **Awaiting SE review** | Candidate links: "EBC1 to the engine ECM is a candidate" | Reported |
 | 4 | **Traceability** (§10) | Requirements no test case verifies (16 today); a test case whose `Verifies:` line names a requirement that doesn't exist | Reported |
 | 5 | **Integrity** | The baseline breaks the ontology; a listed document file is missing; the graph is out of step with the baseline; a document has no searchable text, or searchable text exists for a document the baseline no longer lists | **Blocks approval** |
-| 6 | **Roll-up**, walking *up* the tree (§4) | Suspension/Steering 80%, Vehicle Electronics 40%, Power Pack/Drive Train 50%, the whole vehicle 54% of required documents (each system and the vehicle count their own SSDD) | Reported |
+| 6 | **Roll-up**, walking *up* the tree (§4) | Suspension/Steering 80%, Vehicle Electronics 40%, Power Pack/Drive Train 50%, the whole vehicle 54% of required documents (each system and the variant count their own SSDD) | Reported |
 
 Gaps are normal mid-programme, so checks 1–4 and 6 inform you and never block. Check 5 means the load itself is broken (what ESAM searches no longer matches what the baseline says), so it blocks approval until fixed. Findings on safety-critical items are marked ⚠.
 
@@ -449,7 +449,7 @@ For SYNTH-LTV, these rules give:
 | Driver cluster (software, interfaces) | SRS, SDD, ICD | SRS, SDD | ICD |
 | Engine ECM (interfaces) | ICD | none | ICD |
 
-That's 9 required documents on subsystems, 5 present and 4 missing, 2 of them on safety-critical subsystems. (Each system and the vehicle also need an SSDD: rules 4 and 5.) A fixed checklist of four types for every subsystem would report 16 required and 11 missing, most of them documents nobody needs (an SDD for a CAN backbone).
+That's 9 required documents on subsystems, 5 present and 4 missing, 2 of them on safety-critical subsystems. (Each system and the variant also need an SSDD: rules 4 and 5.) A fixed checklist of four types for every subsystem would report 16 required and 11 missing, most of them documents nobody needs (an SDD for a CAN backbone).
 
 The rules are SE policy. Change them in the ontology and every check that uses them changes with it.
 
@@ -547,8 +547,8 @@ In the markdown file, the attribute line sits directly under the requirement, in
 ESAM reads these fields into the graph with the requirement, so "which SwCI 1 requirements are verified only by inspection?" becomes a lookup.
 
 **System requirements go in the SSDD, not the SRS.** An SRS holds software requirements only (`SW-SRS-…`). What a
-system or the vehicle must do, whatever mix of hardware and software does it, is a system requirement, and ESAM
-makes one only from an SSDD. Write it the same way, in a section of the system's (or the vehicle's) SSDD, with
+system or the variant must do, whatever mix of hardware and software does it, is a system requirement, and ESAM
+makes one only from an SSDD. Write it the same way, in a section of the system's (or the variant's) SSDD, with
 an id that carries the SSDD's code:
 
 ```
@@ -597,7 +597,7 @@ Until now the graph knew about **documents**: the Brake ECU has an SRS. It now a
 
 | Item | Read from | Linked to |
 |---|---|---|
-| **Requirement** | Each requirement line in an SRS (a **software** requirement, `SW-SRS-…`) or in an SSDD (a **system** requirement, `SYS-SSDD-…`). The document decides which: a system requirement is made only from an SSDD, and an SRS holds software requirements only; one written in the wrong document is reported (§9.4) | *specified in* its document; *allocated to* what the document is attached to (the SRS's subsystem; the SSDD's system or vehicle); a software requirement is **derived from** a system requirement and sits one level below it: one *derived from* link joins them, written on the `Traces to:` (or `Derived from:`) line of either, and a software requirement joined to none is reported by the review, the draft check (an error) and the health report |
+| **Requirement** | Each requirement line in an SRS (a **software** requirement, `SW-SRS-…`) or in an SSDD (a **system** requirement, `SYS-SSDD-…`). The document decides which: a system requirement is made only from an SSDD, and an SRS holds software requirements only; one written in the wrong document is reported (§9.4) | *specified in* its document; *allocated to* what the document is attached to (the SRS's subsystem; the SSDD's system or variant); a software requirement is **derived from** a system requirement and sits one level below it: one *derived from* link joins them, written on the `Traces to:` (or `Derived from:`) line of either, and a software requirement joined to none is reported by the review, the draft check (an error) and the health report |
 | **Test case** | Each `TC-…` heading in an STD, with its fixed fields (§9.5) | *specified in* its STD; **verifies** each requirement on its `Verifies:` line |
 
 Nothing is guessed. ESAM reads the formats this manual asks you to write, and every item remembers which document it came from. When a new revision of a document is loaded, everything the old revision contributed is replaced, so a deleted requirement or test case doesn't linger.
@@ -753,7 +753,7 @@ Good questions name the thing you care about: *"Which brake ECU requirements hav
 | STD-BRK-001 | STD | A | SUB-BRK-ECU |
 ```
 
-The last column is what the document belongs to: a subsystem, or for a system-level design (an SSDD) the vehicle system (`V-001`) or one system (`SYS-…`); the column may then be headed System. A document delivered in several parts is several documents: each part has its own id (`SSDD-LTV-001`, `SSDD-LTV-002`, …) and a fifth column, Part, saying which it is (`2 of 3`); ESAM reports which parts are still missing. ESAM stores the document under its id (`STD-BRK-001.md`). The document may be markdown, a Word file (`.docx` or `.doc`: the title in the Title or Heading 1 style, and the same table) or a picture of a diagram (which states nothing about itself, so whoever queues it supplies the id, name, revision and subsystem). A Word file or picture is converted to text for review; the approval request lists each picture and how it was read, and the file as delivered is kept in `data/documents/originals/`. Pictures in a Word file are read where they stand, including pictures the text wraps around, pictures in table cells and diagrams drawn with Word shapes; logos in page headers and footers are left out. For a new revision of an existing document, raise the revision letter: ESAM refuses a second copy at the same revision.
+The last column is what the document belongs to: a subsystem, or for a system-level design (an SSDD) a variant (`VAR-001`) or one system (`SYS-…`); the column may then be headed System or Variant. A document delivered in several parts is several documents: each part has its own id (`SSDD-LTV-001`, `SSDD-LTV-002`, …) and a fifth column, Part, saying which it is (`2 of 3`); ESAM reports which parts are still missing. ESAM stores the document under its id (`STD-BRK-001.md`). The document may be markdown, a Word file (`.docx` or `.doc`: the title in the Title or Heading 1 style, and the same table) or a picture of a diagram (which states nothing about itself, so whoever queues it supplies the id, name, revision and subsystem). A Word file or picture is converted to text for review; the approval request lists each picture and how it was read, and the file as delivered is kept in `data/documents/originals/`. Pictures in a Word file are read where they stand, including pictures the text wraps around, pictures in table cells and diagrams drawn with Word shapes; logos in page headers and footers are left out. For a new revision of an existing document, raise the revision letter: ESAM refuses a second copy at the same revision.
 
 **2. Queue the review.** Put the file in the ESAM inbox (`work/inbox/`), then in the Cockpit choose *Review a document for ingestion* and pick it.
 

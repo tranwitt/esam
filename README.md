@@ -271,7 +271,7 @@ change is made by the same command you could have typed (it is printed afterward
 repeated or scripted), with the same checks, and "Undo the last change" in the menu takes it back.
 
 **What you add is held to the ontology's document rules.** The rules in `data/ontology/esam_ontology.yaml`
-(`ontology show rules`) say which documents each entry must have, and they cover systems and vehicles as well
+(`ontology show rules`) say which documents each entry must have, and they cover systems and variants as well
 as subsystems:
 
 | Applies to | When | Must have |
@@ -280,12 +280,12 @@ as subsystems:
 | a subsystem | it is safety-critical software | STD |
 | a subsystem | it has an interface | ICD |
 | every system | always | SSDD |
-| every vehicle | always | SSDD |
+| every variant | always | SSDD |
 
-`baseline add` ends by listing what the new system, subsystem or vehicle must have (`SSDD  MISSING …`), and
+`baseline add` ends by listing what the new system, subsystem or variant must have (`SSDD  MISSING …`), and
 `baseline show ID` says for any entry which it has, which are covered and which are missing. A document of the
-type on what the entry is part of counts: a vehicle-level SSDD covers the vehicle's systems, which then read
-`covered by SSDD-LTV-001 (on V-001)`. Adding an entry is never refused for lacking documents (they come later,
+type on what the entry is part of counts: a variant-level SSDD covers the variant's systems, which then read
+`covered by SSDD-LTV-001 (on VAR-001)`. Adding an entry is never refused for lacking documents (they come later,
 through the inbox); until then the health report (check 1 and the roll-up) and the Cockpit dashboard list them
 as missing. To change what is required: `ontology add rule --applies-to System --require ssdd --why "…"`, or
 `ontology remove rule N`.

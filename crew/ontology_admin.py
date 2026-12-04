@@ -8,7 +8,7 @@ Change the ontology from the command line, without editing YAML.
     python -m crew.main ontology add value supplier_tier tier1 "Delivers to the prime" --new-set
     python -m crew.main ontology add attribute Subsystem supplier --description "Who builds it"
     python -m crew.main ontology add attribute Subsystem tier --type enum --values supplier_tier
-    python -m crew.main ontology add document-type sss "System/Subsystem Specification" --attaches-to Vehicle System
+    python -m crew.main ontology add document-type sss "System/Subsystem Specification" --attaches-to Variant System
     python -m crew.main ontology add rule --when software has_interfaces --require icd --why "Interfaced software has an ICD."
     python -m crew.main ontology add rule --applies-to System --require ssdd --why "Each system has a design description."
     python -m crew.main ontology add word software bootloader
@@ -105,7 +105,7 @@ def add_arguments(p: argparse.ArgumentParser) -> None:
     x.add_argument("--when", nargs="*", default=[], metavar="CONDITION",
                    help=", ".join(oe.CONDITIONS) + " (for a system or vehicle: of something under it; may be left out)")
     x.add_argument("--applies-to", nargs="+", metavar="CLASS",
-                   help="what the rule is about: Subsystem (when left out), System, Vehicle")
+                   help="what the rule is about: Subsystem (when left out), System, Variant")
     x.add_argument("--require", nargs="+", required=True, metavar="TYPE", help="the document types it requires")
     x.add_argument("--why", required=True, help="the reason, in quotes")
     changing.append(x)

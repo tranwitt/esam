@@ -15,7 +15,7 @@ from esamkit.intake import baseline_line, ingest, ontology_check, read_header, r
 from esamkit.ontology import check_baseline, default_ontology, part_sets
 
 
-def ssdd(n, total=3, owner="V-001", **kw):
+def ssdd(n, total=3, owner="VAR-001", **kw):
     return {"id": f"SSDD-LTV-00{n}", "name": f"SYNTH-LTV System Design, Part {n}: {'Overview Architecture Interfaces'.split()[n - 1]}",
             "type": "ssdd", "revision": "A", "attached_to": owner, "part": f"{n} of {total}", "file": f"SSDD-LTV-00{n}.md", **kw}
 
@@ -23,7 +23,7 @@ def ssdd(n, total=3, owner="V-001", **kw):
 def doc_text(e):
     cols = "| Document | Type | Revision | System | Part |\n|---|---|---|---|---|\n"
     return (f"# {e['id']} — {e['name']}\n\n{cols}| {e['id']} | SSDD | {e['revision']} | {e['attached_to']} | {e['part']} |\n\n"
-            f"## 1. Scope\n\nThis is part {e['part']} of the system design of the SYNTH-LTV vehicle.\n\n"
+            f"## 1. Scope\n\nThis is part {e['part']} of the system design of the SYNTH-LTV lead variant.\n\n"
             f"## 2. Content\n\nDesign decisions recorded in part {e['part']}.\n")
 
 
@@ -55,7 +55,7 @@ def test_header_states_the_part_and_the_baseline_line_keeps_it():
 def test_a_complete_set_passes_and_an_incomplete_one_is_a_warning_not_an_error(onto, data):
     assert findings(onto, data, ssdd(1), ssdd(2), ssdd(3)) == []
     got = findings(onto, data, ssdd(1), ssdd(3))
-    assert got == ["warning: SSDD for V-001: part 2 of 3 is not in the baseline (have: SSDD-LTV-001, SSDD-LTV-003)"]
+    assert got == ["warning: SSDD for VAR-001: part 2 of 3 is not in the baseline (have: SSDD-LTV-001, SSDD-LTV-003)"]
     only_first = findings(onto, data, ssdd(1))
     assert len(only_first) == 1 and "parts 2, 3 of 3 are not in the baseline" in only_first[0]
 
@@ -75,20 +75,20 @@ def test_sets_are_per_type_and_owner_and_documents_without_a_part_are_just_docum
     icd2 = {"id": "ICD-BRK-002", "name": "Brake ECU diagnostic interface", "type": "icd", "revision": "A",
             "attached_to": "SUB-BRK-ECU", "file": "ICD-BRK-002.md"}
     assert findings(onto, data, icd2) == []
-    # a 2-part SSDD on the vehicle and a 1-part-of-2 on a system are different sets
+    # a 2-part SSDD on the variant and a 1-part-of-2 on a system are different sets
     sys_part = dict(ssdd(3, total=2, owner="SYS-VETR"), part="1 of 2")
     got = findings(onto, data, ssdd(1, total=2), ssdd(2, total=2), sys_part)
     assert len(got) == 1 and "SSDD for SYS-VETR: part 2 of 2 is not in the baseline" in got[0]
     sets = part_sets([ssdd(1, total=2), ssdd(2, total=2), sys_part, icd2])
     assert [(s["type"], s["attached_to"], s["total"], s["missing"]) for s in sets] == [
-        ("ssdd", "SYS-VETR", 2, [2]), ("ssdd", "V-001", 2, [])]
+        ("ssdd", "SYS-VETR", 2, [2]), ("ssdd", "VAR-001", 2, [])]
 
 
 def test_the_graph_gets_every_part(tmp_path):
     path = tmp_path / "baseline.yaml"
     path.write_text(settings.baseline_yaml.read_text().rstrip("\n") + "\n" + "".join(baseline_line(ssdd(n)) + "\n" for n in (1, 2, 3)))
     base = load_baseline(path)
-    owned = sorted(e.to_eid for e in base.edges if e.type == "HAS_ARTIFACT" and e.from_eid == "V-001")
+    owned = sorted(e.to_eid for e in base.edges if e.type == "HAS_ARTIFACT" and e.from_eid == "VAR-001")
     assert owned == ["SSDD-LTV-001", "SSDD-LTV-002", "SSDD-LTV-003"]
     assert base.vertex("SSDD-LTV-002").props["part"] == "2 of 3" and "part" not in base.vertex("SRS-BRK-001").props
     idx = base.artifact_index()

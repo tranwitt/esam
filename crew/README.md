@@ -183,10 +183,10 @@ command lists the choices; `--id` gives the id yourself; `--set key=value` sets 
 has for that kind of entry; `--dry-run` shows the lines and writes nothing; `--reload-graph` rebuilds the graph
 afterwards.
 
-- **What is added is told which documents it needs.** After a system, subsystem or vehicle is written, the
+- **What is added is told which documents it needs.** After a system, subsystem, variant or vehicle is written, the
   command lists what the ontology's rules require of it and whether it is there: `SSDD  MISSING`, `has
   SSDD-SUSP-001`, or `covered by SSDD-LTV-001 (on V-001)` when what it is part of has one. Every system and
-  every vehicle needs an SSDD; a subsystem needs what its attributes bring (software: SRS and SDD;
+  every variant needs an SSDD; a subsystem needs what its attributes bring (software: SRS and SDD;
   safety-critical software: STD; an interface: ICD). `baseline show ID` says the same for any entry. The entry
   is not refused for lacking them: the health report (check 1, and the roll-up, where a system and the vehicle
   now count their own documents) and the Cockpit ("System-level documents") list them as missing until they
@@ -317,9 +317,9 @@ python -m crew.main ontology history
 | `word` | words that mark the subject of a "shall" as `software` or `system` | | |
 | `answer`, `synonym` | words in a question that point to a document type; other names for it | | |
 
-- **Rules cover subsystems, systems and vehicles.** A rule is about subsystems unless `--applies-to System`
+- **Rules cover subsystems, systems, variants and vehicles.** A rule is about subsystems unless `--applies-to System`
   (or `Vehicle`) says otherwise; `--when` may then be left out, meaning every system. The shipped rules require
-  an SSDD of every system and every vehicle. A condition on a system or vehicle holds when it holds for a
+  an SSDD of every system and every variant. A condition on a system or variant holds when it holds for a
   subsystem under it (`--applies-to System --when safety_critical`: systems with a safety-critical subsystem).
   A rule that could never be met is refused: one about a class documents cannot be attached to, or requiring
   a type that cannot be attached to that class (an ICD of every system, while ICDs attach to subsystems only).
@@ -476,7 +476,7 @@ Set it per run with `--diagram-baseline`, or as the default with `ESAM_DIAGRAM_B
 - The document itself must be attached to something already in the baseline: it cannot be attached to a
   subsystem its own diagram proposes.
 
-**Several documents of one type; documents in parts.** A subsystem (or the vehicle, for an SSDD) may have more
+**Several documents of one type; documents in parts.** A subsystem (or a system or the variant, for an SSDD) may have more
 than one document of a type. Each is its own baseline entry with its own id (`SSDD-LTV-001`, `SSDD-LTV-002`, …;
 ids run 001–009 per type and owner code) and is reviewed, approved, ingested and undone on its own: a document
 replaces another only when it has the **same id** at a later revision. When they are parts of one document,
@@ -499,7 +499,7 @@ Documents without `part` (two ICDs for one ECU) are simply two documents.
 
 | Stated in | Id | It is | Belongs to |
 |---|---|---|---|
-| an **SSDD**, the system's or the vehicle's | `SYS-SSDD-SUSP-040` | a **system** requirement: what a system or the vehicle must do, whatever mix of hardware and software does it | what the SSDD is attached to (a system, or the vehicle) |
+| an **SSDD**, the system's or the variant's | `SYS-SSDD-SUSP-040` | a **system** requirement: what a system or the variant must do, whatever mix of hardware and software does it | what the SSDD is attached to (a system, or the variant) |
 | an **SRS** | `SW-SRS-BRK-060` | a **software** requirement: what the software itself must do | the SRS's subsystem |
 
 A system requirement is made only from an SSDD. An SRS holds software requirements only.
@@ -559,14 +559,14 @@ document.
 - A link is made only to a document the baseline lists; one cited but not ingested yet is reported by the review
   and by health check 4, and linked at the next graph reload after it is. A requirement id or a safety function
   on a `Traces to:` line are not sources.
-- **A source from the wrong part of the vehicle is pointed out.** A system-level or vehicle-level document
+- **A source from the wrong part of the vehicle is pointed out.** A system-level or variant-level document
   describes what is under it, so citing one the subsystem is *not* under (the power package's SSDD for the driver
   display) gets a warning from the brief check, an issue in the SRS review and a finding in health check 4, each
   naming where the document is attached and where the subsystem sits. The link is still made: the SE decides.
-  The vehicle's own SSDD never warns (everything is under the vehicle), nor does a document attached to another
+  The variant's own SSDD never warns (everything in the variant is under it), nor does a document attached to another
   subsystem (a receiver rightly cites the sender's ICD).
-- **Worked example: the vehicle-level SSDD.** `SSDD-LTV-001` (one of lesson 06's staged documents) states the
-  engine controller's system requirements in its section 7 (`SYS-SSDD-LTV-040` … `043`, allocated to `V-001`).
+- **Worked example: the variant-level SSDD.** `SSDD-LTV-001` (one of lesson 06's staged documents) states the
+  engine controller's system requirements in its section 7 (`SYS-SSDD-LTV-040` … `043`, allocated to `VAR-001`).
   The authoring example (`data/briefs/SRS-ENG-001.yaml`) lists it as a source, and the reference draft
   (`tests/fixtures/SRS-ENG-001_reference.md`) holds software requirements that sit under them:
 

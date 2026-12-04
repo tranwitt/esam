@@ -146,8 +146,8 @@ def test_the_rule_is_the_ontologys(onto):
     pattern = re.compile(onto.classes["Requirement"]["id_pattern"])
     assert all(pattern.match(i) for i in ("SYS-SSDD-SUSP-050", "SW-SRS-BRK-060", "SRS-BRK-011"))
     assert not any(pattern.match(i) for i in ("SYS-BRK-050", "REQ-BRK-050", "HW-SRS-BRK-050", "SW-SRS-BRK-005", "SSDD-SUSP-001"))
-    # a system requirement is met by the system or vehicle its SSDD is attached to
-    assert onto.relationships["ALLOCATED_TO"]["to"] == ["Subsystem", "System", "Vehicle"]
+    # a system requirement is met by the system or variant its SSDD is attached to
+    assert onto.relationships["ALLOCATED_TO"]["to"] == ["Subsystem", "System", "Variant"]
     for change, message in ((lambda rc: rc["id_marker"].update(system="SYSTEM"), "id_marker.system = 'SYSTEM' does not fit"),
                             (lambda rc: rc["id_marker"].update(system="SW"), "two levels share one id marker"),
                             (lambda rc: rc["id_marker"].pop("software"), "id_marker has no marker for software requirements"),
@@ -368,10 +368,10 @@ def test_the_review_refuses_a_system_requirement_in_an_srs(s):
     assert {r["level"] for r in rev["requirements"]} == {"software"} and rev["levels"] == {"system": 0, "software": 5}
     issues = rev["issues"]
     assert ("SYS-SRS-BRK-060: an SRS holds software requirements only, but its id is marked as a system requirement. A system "
-            "requirement is stated in an SSDD (the system's, or the vehicle's): move it there. If it is a software requirement, "
+            "requirement is stated in an SSDD (the system's, or the variant's): move it there. If it is a software requirement, "
             "number it SW-SRS-BRK-060") in issues
     assert ('SW-SRS-BRK-064: an SRS holds software requirements only, but its wording reads as a system requirement '
-            '("the brake control ecu shall"). A system requirement is stated in an SSDD (the system\'s, or the vehicle\'s): '
+            '("the brake control ecu shall"). A system requirement is stated in an SSDD (the system\'s, or the variant\'s): '
             'move it there. If it is a software requirement, reword it') in issues
     assert ("SRS-BRK-061: the id has no SW- marker. It is read as a software requirement, as every requirement of an SRS is: "
             "number it SW-SRS-BRK-061") in issues
@@ -450,11 +450,11 @@ def test_a_test_case_can_verify_either_level(s):
     assert [(c["id"], c["level"]) for c in cases[0]["verifies"]] == [("SYS-SSDD-SUSP-050", "system"), ("SW-SRS-BRK-060", "software")]
 
 
-def test_a_document_held_by_the_vehicle_covers_the_subsystems_under_it(s):
-    ssdd = {"id": "SSDD-LTV-001", "name": "Vehicle design", "type": "ssdd", "revision": "A", "attached_to": "V-001", "file": "SSDD-LTV-001.md"}
+def test_a_document_held_by_the_variant_covers_the_subsystems_under_it(s):
+    ssdd = {"id": "SSDD-LTV-001", "name": "Variant design", "type": "ssdd", "revision": "A", "attached_to": "VAR-001", "file": "SSDD-LTV-001.md"}
     s.baseline_yaml.write_text(s.baseline_yaml.read_text() + baseline_line(ssdd) + "\n")
     g, _, _ = loaded(s)
-    assert missing_documents(g, ["SUB-BRK-ECU", "SUB-DCL"], ["ssdd"]) == []            # the SSDD is on V-001, above both
+    assert missing_documents(g, ["SUB-BRK-ECU", "SUB-DCL"], ["ssdd"]) == []            # the SSDD is on VAR-001, above both
     assert {"eid": "SUB-ENG-ECM", "doc_type": "std"} in missing_documents(g, ["SUB-ENG-ECM"], ["std"])
 
 

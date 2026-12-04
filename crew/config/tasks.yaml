@@ -53,7 +53,7 @@ a2_document_review:
     with their count (levels). Report every issue where a requirement is in
     the wrong document: an id marked for the other level, or a Level: line or
     wording that says the other level (a system requirement written into an
-    SRS must move to the SSDD of the system or the vehicle). A software
+    SRS must move to the SSDD of the system or the variant). A software
     requirement sits one level below a system requirement, joined by one
     trace that either document may state on a Traces to line. For an SRS, say
     for each software requirement which system requirement it sits under
@@ -71,7 +71,7 @@ a2_document_review:
     description (SDD), the subsystem's functions the design does not mention
     (functions_not_mentioned) and how many of its requirements it cites
     (requirements_cited, requirements_not_cited); say whether the design
-    explains how each function is realised. For a system or vehicle design
+    explains how each function is realised. For a system or variant design
     description (SSDD), the systems and subsystems under its owner that it
     does not mention (not_mentioned); check that what it allocates to a
     subsystem agrees with the baseline. For a test plan (STP), the
@@ -246,7 +246,7 @@ b2_draft_srs:
        document's own code in place of ENG; numbers from 010, never -001 to -009,
        which are document numbers; always write the SW- marker).
        Never write a system requirement into the draft. SYSTEM requirements (what
-       a system or the vehicle must do, whatever mix of hardware and software
+       a system or the variant must do, whatever mix of hardware and software
        does it) are made only from an SSDD, by the SE, and are already in the
        graph with ids SYS-SSDD-...: read_brief lists them (system_requirements),
        those stated for what this subsystem is part of first. A software
@@ -264,7 +264,7 @@ b2_draft_srs:
        Safety only for safety requirements (all of 3.7), and equal to the SwCI of the
        SSF it traces to. Verification is I, A, D or T. Traces to lists SSF ids,
        source sections written "ICD-ENG-001 §2.1", and the system requirement id
-       (SYS-SSDD-...) it sits under. A source may be a system-level or vehicle-level design description:
+       (SYS-SSDD-...) it sits under. A source may be a system-level or variant-level design description:
        write it the same way ("SSDD-LTV-001 §4"). Each source section named becomes a
        link in the graph from the requirement to that document, so name the section
        the requirement really comes from. Basis lists ONLY standard

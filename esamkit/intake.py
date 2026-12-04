@@ -52,7 +52,7 @@ _TITLE = re.compile(r"^#\s+(?P<id>[A-Z]+-[A-Z0-9]+-\d{3})\s*[—–-]\s*(?P<name
 _SECTION = re.compile(r"^#{2,3}\s+(?P<title>.+?)\s*$")
 
 
-_OWNER_COLUMNS = ("subsystem", "system", "vehicle", "attached to", "attached_to")
+_OWNER_COLUMNS = ("subsystem", "system", "variant", "vehicle", "attached to", "attached_to")
 _REQ_ID = re.compile(r"^((SYS|SW)-)?(SRS|SSDD)-[A-Z0-9]+-0[1-9]\d$")      # a requirement id (ontology: classes.Requirement.id_pattern)
 ORIGINALS = "originals"
 
@@ -147,7 +147,7 @@ def read_header(text: str) -> dict:
     """The baseline entry the document describes itself as: its title line
     `# <ID> — <name>` and the `| Document | Type | Revision | Subsystem |` table.
     The last column is what the document is attached to; for a system-level
-    document (an SSDD on V-001 or SYS-…) it may be headed System, Vehicle or
+    document (an SSDD on VAR-001 or SYS-…) it may be headed System, Variant or
     Attached to instead. A document that is one part of several adds a Part
     column: `2 of 3`.
     Fields it doesn't state are left out (the ontology check reports them)."""
@@ -199,7 +199,7 @@ def ontology_check(onto: Ontology, baseline_yaml: Path, entry: dict) -> dict:
     owner_class, owner = find_node(data, entry.get("attached_to")) or (None, None)
     subsystem = owner if owner_class == "Subsystem" else None
     required = {}
-    if owner is not None:                                 # a subsystem, a system or the vehicle: what its rules ask for
+    if owner is not None:                                 # a subsystem, a system or a variant: what its rules ask for
         try:
             from .baseline import load_baseline
             from .coverage import document_needs, snapshot_of_baseline
@@ -219,7 +219,7 @@ def ontology_check(onto: Ontology, baseline_yaml: Path, entry: dict) -> dict:
             "replaces_revision": current.get("revision") if current else None,
             "document_type": {"code": entry.get("type"), "name": dtype.get("name"), "standard": dtype.get("standard")},
             # what the document is attached to. Kept under "subsystem" for its readers; "class" says what it is
-            # (Subsystem, or Vehicle / System for a system-level document such as an SSDD).
+            # (Subsystem, or Variant / System for a system-level document such as an SSDD).
             "subsystem": {"id": entry.get("attached_to"), "name": (owner or {}).get("name"), "class": owner_class,
                           "safety_critical": bool((subsystem or {}).get("safety_critical"))},
             "may_attach_to": onto.attach_classes(entry.get("type")),
@@ -320,7 +320,7 @@ def review_document(text: str, entry: dict, graph: GraphStore, s: Settings = def
                         else f"an {dtype.upper()} states {level} requirements")
                 out["issues"].append(
                     f"{v.eid}: {rule}, but {why}. A {other} requirement is stated in an {home[other].upper()}"
-                    + (" (the system's, or the vehicle's)" if other == "system" else " (the subsystem's)")
+                    + (" (the system's, or the variant's)" if other == "system" else " (the subsystem's)")
                     + f": move it there. If it is a {level} requirement, "
                     + (f"number it {id_for(v.eid, level, rules)}" if p["level_expected_by"] == "id" else "reword it"))
             elif id_parts(v.eid, rules)[0] is None and not _REQ_ID.match(v.eid):
@@ -340,7 +340,7 @@ def review_document(text: str, entry: dict, graph: GraphStore, s: Settings = def
                           f"joined to it. Name the system requirement on its Traces to: line (Traces to: "
                           f"{markers.get('system', 'SYS')}-{home['system'].upper()}-…), or name this requirement on the system "
                           f"requirement's Traces to: line in the {home['system'].upper()}. System requirements are stated in the "
-                          f"{home['system'].upper()} of the system or the vehicle: if none fits, it is added there first"
+                          f"{home['system'].upper()} of the system or the variant: if none fits, it is added there first"
                           for rid in out["without_parent"]]
         out["levels"] = {lv: sum(r["level"] == lv for r in out["requirements"]) for lv in LEVELS}
         ids = [v.eid for v in found]
@@ -478,7 +478,7 @@ def _review_against_graph(text: str, entry: dict, snap: dict, graph: GraphStore,
         out["requirements_not_cited"] = [r for r in reqs if r not in named]
 
     elif dtype == "ssdd":
-        # A system-level or vehicle-level design: the systems and subsystems under what it is attached to.
+        # A system-level or variant-level design: the systems and subsystems under what it is attached to.
         covers = [{"id": v["eid"], "class": v["label"], "name": v["props"].get("name", ""),
                    "in_document": _said(low, v["eid"], v["props"].get("name", ""))}
                   for label in ("System", "Subsystem") for v in owned(label)]
@@ -557,8 +557,8 @@ def _remove_line(baseline_yaml: Path, line: str) -> bool:
 def source_outside(baseline_data: dict, subsystem_id: str | None, document_id: str) -> str | None:
     """Why a document is an unexpected source for a subsystem's requirements, or None.
 
-    A system-level or vehicle-level document (an SSDD attached to a system,
-    a variant, a family or the vehicle) describes what is under it. Citing
+    A system-level or variant-level document (an SSDD attached to a system
+    or a variant) describes what is under it. Citing
     one that the subsystem is NOT under (the power package's SSDD for a
     display in vehicle electronics) is usually a slip, so it is pointed
     out. A document attached to ANOTHER SUBSYSTEM is not: a receiver

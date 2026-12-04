@@ -536,7 +536,7 @@ class Edit:
     # ── rules ──
 
     def add_rule(self, when: list[str], require: list[str], why: str, applies_to: list[str] | None = None) -> dict:
-        """A rule is about subsystems unless `applies_to` names other classes (System, Vehicle);
+        """A rule is about subsystems unless `applies_to` names other classes (System, Variant);
         `when` may be empty then: every system, say, must have the documents."""
         when, require = list(dict.fromkeys(when or [])), [str(t).lower() for t in dict.fromkeys(require or [])]
         classes = list(dict.fromkeys(applies_to or []))
@@ -544,7 +544,7 @@ class Edit:
         if (not when and not classes) or not require or not why:
             raise OntologyEditError("a rule needs --when (one or more of: " + ", ".join(CONDITIONS)
                                     + "), --require (document types) and --why \"the reason\". For a rule about every "
-                                      "system or vehicle, give --applies-to System (or Vehicle) and leave --when out")
+                                      "system or variant, give --applies-to System (or Variant) and leave --when out")
         owners = self.onto.relationships.get("HAS_ARTIFACT", {}).get("from", [])
         for cls in classes or ["Subsystem"]:
             if cls not in owners:

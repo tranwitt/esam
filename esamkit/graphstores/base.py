@@ -80,8 +80,8 @@ class GraphStore(ABC):
 
     @abstractmethod
     def trace_summary(self) -> list[dict]:
-        """Per subsystem, system and vehicle (a software requirement is allocated to its SRS's
-        subsystem, a system requirement to its SSDD's system or vehicle): how many requirements are allocated to it and how
+        """Per subsystem, system and variant (a software requirement is allocated to its SRS's
+        subsystem, a system requirement to its SSDD's system or variant): how many requirements are allocated to it and how
         many have a test case verifying them, in total and split by level
         (system_requirements / system_verified, software_requirements /
         software_verified)."""
