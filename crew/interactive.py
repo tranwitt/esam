@@ -444,7 +444,7 @@ class OntologySession(_Session):
         owners = self.onto.relationships.get("HAS_ARTIFACT", {}).get("from", ["Subsystem"])
         self.c.say("What is the rule about?")
         cls = self.c.choose("About", [(c, {"Subsystem": "a subsystem, when it is …", "System": "every system (or those where …)",
-                                           "Vehicle": "every vehicle (or those where …)"}.get(c, c)) for c in owners])
+                                           "Variant": "every variant (or those where …)"}.get(c, c)) for c in owners])
         self.c.say("When must it hold?" + ("" if cls == "Subsystem" else " (for a system or vehicle: when it holds for a subsystem under it)"))
         meaning = {"software": "it is software (has an operating-system class)", "has_interfaces": "it has an interface",
                    "safety_critical": "it is safety-critical"}

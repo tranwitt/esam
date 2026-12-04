@@ -148,13 +148,13 @@ def test_document_types_rules_and_what_they_bring(s):
     before = s.ontology_yaml.read_text()
     res = edit(s).add_document_type("SSS", "System/Subsystem Specification", standard="MIL-STD-498",
                                     answers=["system requirement", "capability"], synonyms=["system spec"],
-                                    attaches_to=["Vehicle", "System"])
+                                    attaches_to=["Variant", "System"])
     assert res["text"].split("\n") == ["  sss:", '    name: "System/Subsystem Specification"', '    standard: "MIL-STD-498"',
-                                       "    attaches_to: [Vehicle, System]", "    answers: [system requirement, capability]",
+                                       "    attaches_to: [Variant, System]", "    answers: [system requirement, capability]",
                                        '    synonyms: ["system spec"]']
     assert "document ids may now start with SSS-" in res["notes"][0]
     o = onto(s)
-    assert o.attach_classes("sss") == ["Vehicle", "System"] and o.doc_type_cues()["sss"] == ["system requirement", "capability", "system spec"]
+    assert o.attach_classes("sss") == ["Variant", "System"] and o.doc_type_cues()["sss"] == ["system requirement", "capability", "system spec"]
     assert o.classes["DesignArtifact"]["id_pattern"] == r"^(ICD|SRS|SDD|SSDD|STD|STP|STR|SSS)-[A-Z0-9]+-00[1-9]$"
     assert o.check_self() == [] and "sss" in o.allowed("document_types")
 
@@ -164,19 +164,19 @@ def test_document_types_rules_and_what_they_bring(s):
                                        '      why: "Each system has a specification."']
     assert "the systems the rule covers now show these documents as missing" in res["notes"][0]
     assert onto(s).required_documents({}, False, "System").keys() == {"ssdd", "sss"}
-    assert onto(s).required_documents({}, False, "Vehicle").keys() == {"ssdd"}
+    assert onto(s).required_documents({}, False, "Variant").keys() == {"ssdd"}
     assert onto(s).required_documents({"os_class": "rtos", "safety_critical": True}, False).keys() == {"srs", "sdd", "std"}
 
     for call, why in [(lambda e: e.add_document_type("sss", "Again"), "sss is already there"),
                       (lambda e: e.add_document_type("x", "Too short"), "2 to 8 letters or digits"),
                       (lambda e: e.add_document_type("ocd", " "), "full name in quotes"),
                       (lambda e: e.add_document_type("ocd", "Operational Concept", attaches_to=["Function"]),
-                       "cannot be attached to a Function: the choices are Vehicle, System, Subsystem"),
+                       "cannot be attached to a Function: the choices are Variant, System, Subsystem"),
                       (lambda e: e.add_rule(["software"], ["srs"], "again"), "rule 1 already says that"),
                       (lambda e: e.add_rule(["armoured"], ["srs"], "x"), "'armoured' is not a condition. The conditions: software"),
                       (lambda e: e.add_rule(["software"], ["nope"], "x"), "there is no document type 'nope'"),
                       (lambda e: e.add_rule(["software"], ["std"], " "), "a rule needs --when"),
-                      (lambda e: e.add_rule([], ["srs"], "x"), "For a rule about every system or vehicle, give --applies-to"),
+                      (lambda e: e.add_rule([], ["srs"], "x"), "For a rule about every system or variant, give --applies-to"),
                       (lambda e: e.add_rule(["software"], ["sss"], "x"), "A rule requiring one of every Subsystem could never be met"),
                       (lambda e: e.add_rule([], ["icd"], "x", ["System"]), "A rule requiring one of every System could never be met"),
                       (lambda e: e.add_rule([], ["ssdd"], "x", ["Function"]), "a rule cannot apply to 'Function'"),
@@ -295,7 +295,7 @@ def test_command_line(s, capsys):
     assert "required attribute 'supplier' is missing" in capsys.readouterr().out
     assert run("set", "attribute", "Subsystem", "supplier", "--required", "no") == 0
 
-    assert run("add", "document-type", "sss", "System/Subsystem Specification", "--attaches-to", "Vehicle", "System",
+    assert run("add", "document-type", "sss", "System/Subsystem Specification", "--attaches-to", "Variant", "System",
                "--answers", "system requirement", "--synonyms", "system spec") == 0
     capsys.readouterr()
     assert run("add", "rule", "--when", "software", "has_interfaces", "--require", "sss", "--why", "Interfaced software has one.") == 1
@@ -307,7 +307,7 @@ def test_command_line(s, capsys):
     assert run("add", "synonym", "sss", "A-spec") == 0
     capsys.readouterr()
     o = onto(s)
-    assert o.document_types["sss"] == {"name": "System/Subsystem Specification", "attaches_to": ["Vehicle", "System"],
+    assert o.document_types["sss"] == {"name": "System/Subsystem Specification", "attaches_to": ["Variant", "System"],
                                        "answers": ["system requirement", "capability"], "synonyms": ["system spec", "A-spec"]}
     assert o.check_self() == [] and "bootloader" in o.requirement_classification()["subjects"]["software"]
 

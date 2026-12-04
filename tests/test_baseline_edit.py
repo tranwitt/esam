@@ -486,10 +486,10 @@ def test_set_on_a_document_changes_its_name_attachment_and_part(path):
         ['  - { id: ICD-BRK-001,  name: "Brake ECU J1939 Interface Control Document", type: icd,  revision: A, attached_to: SUB-BRK-ECU, file: ICD-BRK-001.md }'],
         ['  - { id: ICD-BRK-001,  name: "Brake ECU J1939 ICD, \\"issue 2\\"", type: icd,  revision: A, attached_to: SUB-BRK-ECU, part: "1 of 2", file: ICD-BRK-001.md }'])
     be.set_entry("ICD-BRK-001", path, ONTO, unset=["part"])
-    be.set_entry("SSDD-PWR-001", path, ONTO, parent="V-001")                           # a system document made a vehicle document
+    be.set_entry("SSDD-PWR-001", path, ONTO, parent="VAR-001")                         # a system document made a variant document
     arts = {a["id"]: a for a in yaml.safe_load(path.read_text())["artifacts"]}
-    assert "part" not in arts["ICD-BRK-001"] and arts["SSDD-PWR-001"]["attached_to"] == "V-001"
-    assert ("V-001", "SSDD-PWR-001") in {(e.from_eid, e.to_eid) for e in load_baseline(path).edges if e.type == "HAS_ARTIFACT"}
+    assert "part" not in arts["ICD-BRK-001"] and arts["SSDD-PWR-001"]["attached_to"] == "VAR-001"
+    assert ("VAR-001", "SSDD-PWR-001") in {(e.from_eid, e.to_eid) for e in load_baseline(path).edges if e.type == "HAS_ARTIFACT"}
 
 
 @pytest.mark.parametrize("eid, kw, message", [

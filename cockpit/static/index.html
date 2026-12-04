@@ -369,7 +369,7 @@ footer { color: var(--ink-2); font-size: 12px; }
         <div class="rules" id="rules"></div>
         <h3 class="subhead">System-level documents</h3>
         <p class="sub" id="syslevel-note"></p>
-        <p class="tcap" id="sysneeds-cap">What each system and the vehicle must have</p>
+        <p class="tcap" id="sysneeds-cap">What each system and variant must have</p>
         <div class="scroll"><table id="sysneeds"></table></div>
         <p class="tcap" id="syslevel-cap">The system-level documents in the baseline</p>
         <div class="scroll"><table id="syslevel"></table></div>
@@ -381,7 +381,7 @@ footer { color: var(--ink-2); font-size: 12px; }
       </div>
       <div class="panel">
         <h2>Requirements</h2>
-        <p class="sub">A <b>system requirement</b> is stated in an SSDD and says what a system or the vehicle must do. A
+        <p class="sub">A <b>system requirement</b> is stated in an SSDD and says what a system or the variant must do. A
           <b>software requirement</b> is stated in an SRS, says what the software must do, and is <b>derived from</b> a system
           requirement. A test case covers a requirement through its <em>Verifies:</em> line.</p>
         <div class="summary reqstats" id="reqstats"></div>
@@ -390,7 +390,7 @@ footer { color: var(--ink-2); font-size: 12px; }
         <div class="scroll"><table id="flowtable" class="flow"></table></div>
         <div id="flowloose"></div>
         <h3 class="subhead">Verified by test cases</h3>
-        <p class="sub">Per system, vehicle or subsystem the requirements are allocated to.</p>
+        <p class="sub">Per system, variant or subsystem the requirements are allocated to.</p>
         <div class="scroll"><table id="tracecov"></table></div>
         <details class="untested" id="untested"></details>
       </div>
@@ -669,7 +669,7 @@ function renderDashboard() {
   });
   $("#coverage").replaceChildren(h("thead", {}, head), h("tbody", {}, rows));
   const rules = data.rules || [];
-  $("#rules").replaceChildren(...(rules.length ? [h("span", {}, "Rules (SE-owned, in the ontology): a subsystem, system or vehicle must have every document required by every rule that applies to it."),
+  $("#rules").replaceChildren(...(rules.length ? [h("span", {}, "Rules (SE-owned, in the ontology): a subsystem, system or variant must have every document required by every rule that applies to it."),
     h("ol", {}, rules.map((r) => h("li", {}, ruleScope(r), h("b", {}, (r.when || []).map((c) => c.replace(/_/g, " ")).join(" + ")),
       " → ", h("b", {}, r.require.map((t) => t.toUpperCase()).join(", ")), r.why ? ` · ${r.why}` : "")))] : []));
 
@@ -690,7 +690,7 @@ function renderDashboard() {
 // ── Dashboard: documents attached above the subsystems ──────────────────────
 // Most documents belong to a subsystem and sit in the coverage table. A
 // document type whose ontology entry has `attaches_to` (the SSDD) may belong
-// to the vehicle system or to one system: those are listed here.
+// to a variant or to one system: those are listed here.
 const attachClasses = (t) => ((M.data.ontology?.data?.document_types || {})[t] || {}).attaches_to || ["Subsystem"];
 const className = (c) => (TYPES[c]?.name || c).toLowerCase();
 const ownerOf = (doc) => M.byId.get(M.parent.get(doc.eid));
@@ -699,7 +699,7 @@ const ruleScope = (r) => {
   const who = (r.applies_to || ["Subsystem"]).map((c) => c.toLowerCase()).join(" or ");
   return (r.when || []).length ? `A ${who} when ` : `Every ${who}`;
 };
-// What the rules require of systems and vehicles (subsystems have the coverage table): one row per entry and type.
+// What the rules require of systems and variants (subsystems have the coverage table): one row per entry and type.
 function systemLevelNeeds() {
   const rank = (v) => TYPES[v.label]?.rank ?? 9;
   return Object.entries(M.data.needs || {}).filter(([, n]) => n.class !== "Subsystem")
@@ -721,7 +721,7 @@ function renderSystemLevel() {
     .filter((t) => attachClasses(t).some((c) => c !== "Subsystem"));
   const allowed = types.map((t) => `${t.toUpperCase()} (${attachClasses(t).map(className).join(", ")})`).join("; ");
   const rows = systemLevelDocs();
-  $("#syslevel-note").textContent = "Documents attached to the vehicle system or to one system, not to a subsystem. "
+  $("#syslevel-note").textContent = "Documents attached to a variant or to one system, not to a subsystem. "
     + (allowed ? `The ontology allows this for: ${allowed}.` : "The ontology allows no document type above a subsystem.")
     + (rows.length ? "" : " None in the baseline yet.");
   const needs = systemLevelNeeds();
@@ -811,7 +811,7 @@ function renderFlowDown(tr) {
   const groups = new Map();                                    // SSDD -> its system requirements
   for (const v of sysReqs) { const d = v.props.source_artifact; if (!groups.has(d)) groups.set(d, []); groups.get(d).push(v); }
   const rows = [];
-  // the vehicle's SSDD first, then the systems'
+  // the variant's SSDD first, then the systems'
   const rankOf = (docId) => TYPES[M.byId.get(M.parent.get(docId))?.label]?.rank ?? 9;
   for (const [docId, list] of [...groups].sort((a, b) => rankOf(a[0]) - rankOf(b[0]) || a[0].localeCompare(b[0]))) {
     const doc = M.byId.get(docId), at = doc && M.byId.get(M.parent.get(docId));
@@ -835,7 +835,7 @@ function renderFlowDown(tr) {
   for (const v of loose) { const d = v.props.source_artifact; if (!bySrs.has(d)) bySrs.set(d, []); bySrs.get(d).push(v); }
   const reason = (sub) => {
     // does anything the subsystem is part of have an SSDD that states system requirements?
-    const above = M.path(sub).map((id) => M.byId.get(id)).filter((x) => x && (x.label === "System" || x.label === "Vehicle"));
+    const above = M.path(sub).map((id) => M.byId.get(id)).filter((x) => x && x.label !== "Subsystem");            // its system, its variant, ...
     const stating = above.filter((x) => sysReqs.some((r) => r.props.subsystem === x.eid));
     if (stating.length) return `Not joined to any system requirement of ${stating.map((x) => x.props.name || x.eid).join(" or ")}. Name one on the Traces to: line, or add the system requirement to the SSDD.`;
     const sys = above.find((x) => x.label === "System");
@@ -856,7 +856,7 @@ function renderFlowDown(tr) {
 function renderTrace() {
   const tr = M.data.trace;
   if (!tr) { $("#tracecov").replaceChildren(h("tbody", {}, h("tr", {}, h("td.note", {}, "Not available in this snapshot.")))); $("#untested").hidden = true; return; }
-  // System requirements (from the SSDDs, allocated to a system or the vehicle) and software requirements (from the
+  // System requirements (from the SSDDs, allocated to a system or a variant) and software requirements (from the
   // SRSs, allocated to a subsystem) are counted apart. A snapshot made before the split has only the totals.
   const rows = tr.summary.filter((r) => r.requirements > 0).map((r) => ({ ...r,
     sys: r.system_requirements ?? r.requirements, sysV: r.system_verified ?? r.verified,
@@ -960,7 +960,7 @@ function renderOntology() {
         h("td", {}, tags(t.attaches_to || ["Subsystem"])),
         h("td.cell", {}, required.has(k) ? h("span.tag.on", {}, "yes") : h("span.note", {}, "no")),
         h("td", {}, tags(t.answers)), h("td", {}, tags(t.synonyms)))))));
-  sections.push(ontoPanel("rules", "Rules", "What each subsystem, system and vehicle must have: every document required by every rule that applies to it. A document on what it is part of (a vehicle-level SSDD, for a system) counts.",
+  sections.push(ontoPanel("rules", "Rules", "What each subsystem, system and variant must have: every document required by every rule that applies to it. A document on what it is part of (a variant-level SSDD, for a system) counts.",
     ontoTable(["#", "Applies to", "When it is…", "It must have", "Why"],
       ((d.rules || {}).required_documents || []).map((r, i) => h("tr", {}, h("td", {}, i + 1),
         h("td", {}, (r.applies_to || ["Subsystem"]).join(", ")),
@@ -975,7 +975,7 @@ function renderOntology() {
           return h("tr", {}, h("td", {}, h("b", {}, lv + " requirement")),
             h("td", {}, tags([code.toUpperCase()]), " ", h("span.note", {}, docName(code))),
             h("td.mono", {}, `${marker}-${code.toUpperCase()}-<code>-0NN`),
-            h("td", {}, i === 0 ? "what the document is attached to: a system, or the vehicle" : "the document's subsystem"),
+            h("td", {}, i === 0 ? "what the document is attached to: a system, or the variant" : "the document's subsystem"),
             h("td", {}, i === 0 ? h("span.note", {}, "the top level") : [h("b", {}, "derived from"), ` a ${order[i - 1]} requirement: one DERIVED_FROM link, written on the Traces to: (or Derived from:) line of either`]),
             h("td", {}, tags((rc.subjects || {})[lv] || []))); }))));
   }
@@ -1060,7 +1060,7 @@ function renderCombined() {
   const { y, depthOf: treeDepth, leaves, ROW } = layoutTree();
   const W = 132, H = 36, PAD = 20;
   // Requirements get columns of their own, whatever the depth of the document that states them: every system
-  // requirement in one column and every software requirement in the next. A vehicle-level SSDD sits near the
+  // requirement in one column and every software requirement in the next. A variant-level SSDD sits higher in the
   // root of the tree, and without this its requirements would be far to the left, with their derived-from links
   // running across the whole drawing. Test cases follow in a column after.
   const base = Math.max(...[...M.byId.values()].filter((v) => v.label !== "Requirement" && v.label !== "TestCase").map((v) => treeDepth.get(v.eid)));

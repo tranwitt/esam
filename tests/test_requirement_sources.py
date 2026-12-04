@@ -1,5 +1,5 @@
 """A requirement's link to the document it was derived from (SOURCED_FROM): a software requirement
-written for one subsystem that points back to a section of a system-level or vehicle-level design
+written for one subsystem that points back to a section of a system-level or variant-level design
 description (SSDD) or of an ICD, and a system requirement (stated in an SSDD) that cites an ICD.
 The system requirement a software requirement sits under is a different link (DERIVED_FROM)."""
 
@@ -54,7 +54,7 @@ def test_a_document_on_the_traces_to_line_becomes_a_link_with_its_sections():
 
 @pytest.fixture
 def s(tmp_path):
-    """The sample baseline plus a VEHICLE-level SSDD (attached to V-001) and an SRS for the engine controller."""
+    """The sample baseline plus a VARIANT-level SSDD (attached to VAR-001) and an SRS for the engine controller."""
     docs = tmp_path / "documents"
     shutil.copytree(settings.documents_dir, docs)
     shutil.copy2(settings.baseline_yaml, tmp_path / "baseline.yaml")
@@ -66,7 +66,7 @@ def s(tmp_path):
     return replace(settings, baseline_yaml=tmp_path / "baseline.yaml", documents_dir=docs)
 
 
-def test_a_subsystem_requirement_is_linked_to_the_vehicle_and_the_system_ssdd_in_the_graph(s):
+def test_a_subsystem_requirement_is_linked_to_the_variant_and_the_system_ssdd_in_the_graph(s):
     graph = FakeGraph()
     counts = intake.reload_graph(graph, s)
     assert counts["sourced"] == 4 + 3                          # this SRS's four, and the three in the sample corpus
@@ -76,15 +76,15 @@ def test_a_subsystem_requirement_is_linked_to_the_vehicle_and_the_system_ssdd_in
     assert {("SW-SRS-ENG-012", "SOURCED_FROM", "SSDD-LTV-001"), ("SW-SRS-ENG-012", "SOURCED_FROM", "SSDD-PWR-001"),
             ("SW-SRS-ENG-010", "SOURCED_FROM", "SSDD-PWR-001"), ("SW-SRS-ENG-012", "ALLOCATED_TO", "SUB-ENG-ECM"),
             ("SW-SRS-ENG-010", "DERIVED_FROM", "SYS-SSDD-LTV-041"), ("SYS-SSDD-LTV-041", "SPECIFIED_IN", "SSDD-LTV-001"),
-            ("SYS-SSDD-LTV-041", "ALLOCATED_TO", "V-001"),
-            ("V-001", "HAS_ARTIFACT", "SSDD-LTV-001"), ("SYS-PWR", "HAS_ARTIFACT", "SSDD-PWR-001")} <= edges
+            ("SYS-SSDD-LTV-041", "ALLOCATED_TO", "VAR-001"),
+            ("VAR-001", "HAS_ARTIFACT", "SSDD-LTV-001"), ("SYS-PWR", "HAS_ARTIFACT", "SSDD-PWR-001")} <= edges
     assert not any(t == "SOURCED_FROM" and to == "ICD-ENG-001" for _, t, to in edges)        # not ingested: no vertex to link to
     assert not any(t == "DERIVED_FROM" and to.startswith("SSDD") for _, t, to in edges)         # DERIVED_FROM stays requirement to requirement
 
     # from the requirement: the documents it came from, and what each is attached to
     assert sources_of(snap, "SW-SRS-ENG-012") == [
-        {"document": "SSDD-LTV-001", "name": "SYNTH-LTV Vehicle System/Subsystem Design Description", "type": "ssdd",
-         "attached_to": "V-001", "sections": ["2", "4"]},
+        {"document": "SSDD-LTV-001", "name": "SYNTH-LTV Lead Variant System/Subsystem Design Description", "type": "ssdd",
+         "attached_to": "VAR-001", "sections": ["2", "4"]},
         {"document": "SSDD-PWR-001", "name": "Power Package/Drive Train System Design Description", "type": "ssdd",
          "attached_to": "SYS-PWR", "sections": ["5"]}]
     # from the document: what was derived from it, and the subsystem each landed on
@@ -164,10 +164,10 @@ def test_the_ontology_has_the_relationship_and_the_cockpit_draws_it():
         and '"Requirements that cite it as a source"' in page and 'id="flowtable"' in page
 
 
-# ── the worked example: the engine controller's SRS and the vehicle-level SSDD ──
+# ── the worked example: the engine controller's SRS and the variant-level SSDD ──
 
-def test_the_authoring_example_links_a_requirement_to_the_vehicle_level_ssdd(tmp_path):
-    """The vehicle-level SSDD-LTV-001 states the system requirements (section 7); the reference draft of the
+def test_the_authoring_example_links_a_requirement_to_the_variant_level_ssdd(tmp_path):
+    """The variant-level SSDD-LTV-001 states the system requirements (section 7); the reference draft of the
     engine controller's SRS holds software requirements that trace to them. Once both are in the baseline
     the graph joins the two documents."""
     from esamkit.srs import check_brief, check_srs, load_brief
@@ -191,10 +191,10 @@ def test_the_authoring_example_links_a_requirement_to_the_vehicle_level_ssdd(tmp
     counts = intake.reload_graph(graph, s)
     assert counts["sources_not_in_graph"] == []
     snap = graph.snapshot()
-    # the system requirements are the VEHICLE's: stated in its SSDD, allocated to it
+    # the system requirements are the VARIANT's: stated in its SSDD, allocated to it
     edges = {(e["from_eid"], e["type"], e["to_eid"]) for e in snap["edges"]}
-    assert {("SYS-SSDD-LTV-041", "SPECIFIED_IN", "SSDD-LTV-001"), ("SYS-SSDD-LTV-041", "ALLOCATED_TO", "V-001"),
-            ("V-001", "HAS_ARTIFACT", "SSDD-LTV-001")} <= edges
+    assert {("SYS-SSDD-LTV-041", "SPECIFIED_IN", "SSDD-LTV-001"), ("SYS-SSDD-LTV-041", "ALLOCATED_TO", "VAR-001"),
+            ("VAR-001", "HAS_ARTIFACT", "SSDD-LTV-001")} <= edges
     # each software requirement of the engine controller's SRS hangs under one of them
     assert {(a, to) for a, t, to in edges if t == "DERIVED_FROM" and a.startswith("SW-SRS-ENG")} == {
         ("SW-SRS-ENG-010", "SYS-SSDD-LTV-040"), ("SW-SRS-ENG-021", "SYS-SSDD-LTV-041"),
@@ -212,7 +212,7 @@ def test_a_source_document_from_another_system_is_pointed_out(s):
         "SSDD-PWR-001 is attached to the system SYS-PWR (Power Package/Drive Train), and SUB-DCL is not part of it "
         "(it is under SYS-VETR, Vehicle Electronics)")
     assert outside(data, "SUB-ENG-ECM", "SSDD-PWR-001") is None        # its own system's document
-    assert outside(data, "SUB-ENG-ECM", "SSDD-LTV-001") is None        # the vehicle's document: everything is under the vehicle
+    assert outside(data, "SUB-ENG-ECM", "SSDD-LTV-001") is None        # the variant's document: everything is under the variant
     assert outside(data, "SUB-DCL", "ICD-BRK-001") is None             # another subsystem's ICD: a receiver cites the sender's
     assert outside(data, "SUB-DCL", "ICD-NOPE-001") is None            # not in the baseline: the other checks say so
     assert outside(data, "SUB-NOPE", "SSDD-PWR-001") is None

@@ -23,7 +23,7 @@ sources:                          # what the requirements derive from
   - id: ICD-ENG-001
     # Used from this file while the ICD is not ingested (Pipeline A ingests it).
     file: lessons/06_missing_document/staged/ICD-ENG-001.md
-  # The VEHICLE-level design description (attached to V-001, not to this subsystem). A requirement that
+  # The VARIANT-level design description (attached to VAR-001, not to this subsystem). A requirement that
   # traces to one of its sections ("Traces to: SSDD-LTV-001 §2") is linked to it in the graph once both
   # documents are ingested: requirement --SOURCED_FROM--> SSDD-LTV-001, beside its ALLOCATED_TO this subsystem.
   - id: SSDD-LTV-001

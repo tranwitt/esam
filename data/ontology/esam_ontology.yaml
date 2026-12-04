@@ -27,7 +27,7 @@
 
 metadata:
   name: "ESAM ontology"
-  version: "0.18"
+  version: "0.19"
   owner: "SE team"
   standards:
     - "MIL-STD-881F Appendix G: WBS structure and codes"
@@ -61,7 +61,7 @@ value_sets:
   # Whose requirement it is. Every requirement read from an SRS is one or the
   # other, and its ID says which (`requirement_classification` below).
   requirement_level:
-    system: "System requirement: what the subsystem (or the vehicle) as a whole must do, whatever mix of hardware and software does it"
+    system: "System requirement: what a system (or the variant) as a whole must do, whatever mix of hardware and software does it"
     software: "Software requirement: what the software itself must do"
   verification_method:
     I: "Inspection"
@@ -190,7 +190,7 @@ classes:
       description: { type: text, description: "One sentence. Used to match documents and questions to this function." }
       safety_classification: { type: text, pattern: '^(MIL-STD-882E )?SwCI [1-5]$' }
   DesignArtifact:
-    description: "A controlled document attached to the thing it describes: a subsystem, or for a system-level document (SSDD) the vehicle or one of its systems."
+    description: "A controlled document attached to the thing it describes: a subsystem, or for a system-level document (SSDD) the variant or one of its systems."
     id_pattern: '^(ICD|SRS|SDD|SSDD|STD|STP|STR)-[A-Z0-9]+-00[1-9]$'
     attributes:
       type: { type: enum, values: document_types, required: true }
@@ -245,7 +245,10 @@ relationships:
     to: [Vehicle, VehicleFamily, Variant, System, Subsystem]
     meaning: "child is part of parent (the WBS tree)"
   HAS_ARTIFACT:
-    from: [Vehicle, System, Subsystem]
+    # Documents hang off a variant, a system or a subsystem. The design description above the systems
+    # (the SSDD of the whole variant) is attached to the VARIANT, not to the vehicle: variants of one
+    # vehicle differ in their systems, so each has its own.
+    from: [Variant, System, Subsystem]
     to: [DesignArtifact]
     meaning: "owner is described by document (which owners a document type may have: document_types.<type>.attaches_to)"
   INTERFACES_WITH:
@@ -259,7 +262,7 @@ relationships:
       source_artifact: { type: ref, class: DesignArtifact, description: "The interface document that defines it" }
   VERIFIES:      { from: [TestCase], to: [Requirement], meaning: "test case verifies requirement (from its Verifies: line)" }
   SPECIFIED_IN:  { from: [Requirement, TestCase], to: [DesignArtifact], meaning: "item is stated in document" }
-  ALLOCATED_TO:  { from: [Requirement], to: [Subsystem, System, Vehicle], meaning: "requirement is met by what its document is attached to: a software requirement by the SRS's subsystem, a system requirement by the SSDD's system or vehicle" }
+  ALLOCATED_TO:  { from: [Requirement], to: [Subsystem, System, Variant], meaning: "requirement is met by what its document is attached to: a software requirement by the SRS's subsystem, a system requirement by the SSDD's system or variant" }
   SOURCED_FROM:  { from: [Requirement], to: [DesignArtifact], meaning: "requirement cites that document as its source (a document on its Traces to: line, e.g. 'SSDD-LTV-001 §4'); the link carries the sections cited" }
   DERIVED_FROM:  { from: [Requirement], to: [Requirement], meaning: "a software requirement (SRS) is derived from a system requirement (SSDD) and sits one level below it; stated on the Traces to: (or Derived from:) line of either, stored software requirement -> system requirement" }
 
@@ -267,8 +270,9 @@ relationships:
 # standard:  where the name comes from.
 # attaches_to: the classes a document of this type may be attached to.
 #            Left out = [Subsystem]. The SSDD is the system-level design
-#            (MIL-STD-498 "System/Subsystem"), so it may sit on the whole
-#            vehicle system (V-001), on one system (SYS-…) or on a subsystem.
+#            (MIL-STD-498 "System/Subsystem"), so it may sit on a variant
+#            (VAR-001: the design across its systems), on one system (SYS-…)
+#            or on a subsystem. It does not sit on the vehicle.
 # answers:   words in a question that mean this document type would answer it
 #            (replaces the keyword table in esamkit/coverage.py in step 2).
 document_types:
@@ -285,7 +289,7 @@ document_types:
   ssdd:
     name: "System/Subsystem Design Description"
     standard: "MIL-STD-498 / J-STD-016"
-    attaches_to: [Vehicle, System, Subsystem]
+    attaches_to: [Variant, System, Subsystem]
     answers: [system design, subsystem design, allocation]
     synonyms: ["system design description"]
   icd:
@@ -335,7 +339,7 @@ placement:
 # ── System requirement or software requirement? ──────────────────────────────
 # The DOCUMENT says it (`stated_in`):
 #
-#   a system requirement is made only from an SSDD, the system's or the vehicle's
+#   a system requirement is made only from an SSDD, the system's or the variant's
 #     - **SYS-SSDD-SUSP-040** The Brake Control ECU shall prevent wheel lock-up ...
 #       Verification: T | Traces to: SW-SRS-BRK-010
 #
@@ -344,7 +348,7 @@ placement:
 #       Verification: T | Traces to: SYS-SSDD-SUSP-040
 #
 # A system requirement belongs to what its SSDD is attached to (a system, or the
-# vehicle); a software requirement to its SRS's subsystem. The two are joined by one
+# variant); a software requirement to its SRS's subsystem. The two are joined by one
 # link, software -> system, which either `Traces to:` line may state (see `order`).
 #
 # `id_marker` is the marker an id starts with for each level, in front of the document
@@ -370,7 +374,7 @@ requirement_classification:
   # review, by the check of a drafted SRS (an error) and by the health report.
   order: [system, software]
   # Which type of document states the requirements of each level. The DOCUMENT decides the level:
-  # a system requirement is made only from an SSDD (the system's, or the vehicle's); an SRS holds
+  # a system requirement is made only from an SSDD (the system's, or the variant's); an SRS holds
   # software requirements only. A requirement whose id or wording says the other level is reported
   # ("SYS-… in an SRS: state it in the SSDD").
   stated_in:
@@ -388,16 +392,16 @@ requirement_classification:
     system: [system, subsystem, vehicle, ecu, ecm, unit, module, controller, cluster, hardware, equipment, assembly,
              device, sensor, actuator, display, backbone, network, harness]
 
-# ── What each subsystem, system and vehicle must have ────────────────────────
+# ── What each subsystem, system and variant must have ────────────────────────
 # An entry gets the union of every rule that applies to its class and whose `when` matches.
-#   applies_to:      the classes the rule is about: Subsystem (when left out), System, Vehicle
+#   applies_to:      the classes the rule is about: Subsystem (when left out), System, Variant
 #   when:            conditions that must all hold; empty means every entry of the class
 #     software:        it has an os_class
 #     has_interfaces:  it sends or receives an INTERFACES_WITH link
 #     safety_critical: its safety_critical attribute is true
-#     (for a system or vehicle a condition holds when it holds for a subsystem under it)
-# A document of the required type on what the entry is part of (a vehicle-level SSDD for
-# the vehicle's systems) counts: the entry is "covered by" it rather than missing one.
+#     (for a system or variant a condition holds when it holds for a subsystem under it)
+# A document of the required type on what the entry is part of (a variant-level SSDD for
+# the variant's systems) counts: the entry is "covered by" it rather than missing one.
 rules:
   required_documents:
     - when: [software]
@@ -409,14 +413,14 @@ rules:
     - when: [has_interfaces]
       require: [icd]
       why: "Every interface is defined in a controlled interface document."
-    # A rule is about subsystems unless it says otherwise with `applies_to`. For a system or a vehicle the
+    # A rule is about subsystems unless it says otherwise with `applies_to`. For a system or a variant the
     # conditions read "something under it": `software` = it has a software-bearing subsystem, and so on.
     # A document of the type on the entry itself meets the rule; so does one on what it is part of (the
-    # vehicle's SSDD covers its systems), and the report then says which document covers it.
-    - applies_to: [Vehicle]
+    # variant's SSDD covers its systems), and the report then says which document covers it.
+    - applies_to: [Variant]
       when: []
       require: [ssdd]
-      why: "The vehicle's system-wide design is recorded in a system/subsystem design description."
+      why: "The variant's design across its systems is recorded in a system/subsystem design description."
     - applies_to: [System]
       when: []
       require: [ssdd]

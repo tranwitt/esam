@@ -1,17 +1,18 @@
-# SSDD-LTV-001 — SYNTH-LTV Vehicle System/Subsystem Design Description
+# SSDD-LTV-001 — SYNTH-LTV Lead Variant System/Subsystem Design Description
 
 > SYNTHETIC LEARNING DOCUMENT. Programme SYNTH-LTV is fictional.
 
-| Document | Type | Revision | System |
+| Document | Type | Revision | Variant |
 |---|---|---|---|
-| SSDD-LTV-001 | SSDD | A | V-001 |
+| SSDD-LTV-001 | SSDD | A | VAR-001 |
 
-This is the system-level design of the whole vehicle (MIL-STD-498 SSDD), so it is attached to the
-vehicle system `V-001`, not to one subsystem.
+This is the design across the systems of the lead variant (MIL-STD-498 SSDD), so it is attached to the
+variant `VAR-001`, not to one system or subsystem. Variants of the vehicle differ in their systems, so
+each variant has its own.
 
 ## 1. Scope
 
-This document describes the system-wide design of the SYNTH-LTV Ground Vehicle System (V-001, WBS 1.0):
+This document describes the system-wide design of the SYNTH-LTV Lead Variant (Utility) (VAR-001, WBS 1.1.1):
 the systems it is made of, how software-bearing subsystems are allocated to them, and the design
 decisions that hold across the vehicle. The design of each subsystem's software is in its own SDD.
 
@@ -44,7 +45,7 @@ decisions that hold across the vehicle. The design of each subsystem's software 
 | Carry messages between ECUs | SUB-J1939-BB (FN-BB-TRANSPORT) | Safety-critical |
 | Night-vision-compatible display | SUB-DCL (FN-DCL-NVG) | Not safety-critical |
 
-The brake warning reaches the driver through two subsystems and the backbone. The vehicle-level
+The brake warning reaches the driver through two subsystems and the backbone. The variant-level
 budget from fault detection to a lit telltale is 500 ms: 100 ms for the EBC1 broadcast period, and
 the rest for the cluster.
 
@@ -63,7 +64,7 @@ system will state the difference in its own revision of this document.
 
 ## 7. System requirements
 
-What the vehicle's systems must do, whatever mix of hardware and software does it. System requirements
+What the variant's systems must do, whatever mix of hardware and software does it. System requirements
 are stated here and nowhere else; the software requirements of a subsystem (SRS) sit one level below
 them and name them on a `Traces to:` line.
 

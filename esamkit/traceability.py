@@ -6,13 +6,13 @@ STD are the test cases, each with a `Verifies:` line (SE manual §9). This
 module reads them out, deterministically (no AI), and turns them into:
 
     Requirement ──SPECIFIED_IN──► DesignArtifact (its SRS, or its SSDD)
-    Requirement ──ALLOCATED_TO──► what the document is attached to (the SRS's subsystem; the SSDD's system or vehicle)
+    Requirement ──ALLOCATED_TO──► what the document is attached to (the SRS's subsystem; the SSDD's system or variant)
     Requirement ──DERIVED_FROM─────► Requirement    (software requirement -> the system requirement it sits under)
     Requirement ──SOURCED_FROM──► DesignArtifact (a document on its `Traces to:` line, with the sections cited)
     TestCase    ──SPECIFIED_IN──► DesignArtifact (its STD)
     TestCase    ──VERIFIES──────► Requirement
 
-Every requirement is a SYSTEM requirement (what a system, or the vehicle,
+Every requirement is a SYSTEM requirement (what a system, or the variant,
 must do, whatever mix of hardware and software does it) or a SOFTWARE
 requirement (what the software itself must do). The DOCUMENT decides which
 (the ontology's `requirement_classification.stated_in`):
@@ -39,7 +39,7 @@ requirements have no system requirement above them?".
 A requirement whose `Traces to:` names a DOCUMENT ("SSDD-LTV-001 §4",
 "ICD-BRK-001 §2.1") gets a SOURCED_FROM link to that document, carrying
 the sections it cites. That is how a requirement written for one subsystem
-points back to the system-level or vehicle-level design description (or the
+points back to the system-level or variant-level design description (or the
 ICD) it was derived from, and how "what was derived from this SSDD?" is
 answered from the graph (`derived_from`). The link is made only to a
 document the baseline lists; a document cited but not ingested yet is
@@ -269,7 +269,7 @@ def read_requirements(text: str, artifact_id: str, subsystem: str, rules: dict |
     The document type decides the level (`level`, `level_source` "document"). When the id announces the
     other level, or the `Level:` line or the wording says the other, `level_expected` and
     `level_expected_by` ("id" | "stated" | "wording") record that for the review. `subsystem` is what the
-    document is attached to: the SRS's subsystem, the SSDD's system or vehicle."""
+    document is attached to: the SRS's subsystem, the SSDD's system or variant."""
     out, section, cur = Extracted(), "", None
     rules = rules or classification_rules()
     of_document = level_of_document(doc_type, rules)

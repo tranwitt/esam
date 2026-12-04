@@ -60,8 +60,8 @@ def health_report(graph: GraphStore, onto: Ontology, baseline_data: dict, docume
         if e["type"] == "HAS_ARTIFACT":
             has.setdefault(e["from_eid"], {})[V[e["to_eid"]]["props"].get("artifact_type")] = e["to_eid"]
 
-    # 1. Required documents, from the rules: for every subsystem, and for every system and vehicle a rule names.
-    # A missing document on a safety-critical SUBSYSTEM is the safety-critical gap; one on a system or the vehicle
+    # 1. Required documents, from the rules: for every subsystem, and for every system and variant a rule names.
+    # A missing document on a safety-critical SUBSYSTEM is the safety-critical gap; one on a system or a variant
     # is reported with the rest.
     needs = document_needs(snap, onto)
     f1 = [_f(eid, (f"{name(eid)} has no {t.upper()}" if n["class"] == "Subsystem" else

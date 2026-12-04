@@ -1,4 +1,4 @@
-"""The ontology's required-document rules cover systems and vehicles as well as subsystems.
+"""The ontology's required-document rules cover systems and variants as well as subsystems.
 
 One function, coverage.document_needs, says what each entry must have; the health report, the baseline
 commands, the inbox check and the crew's coverage tool all read it. No database and no model needed:
@@ -76,11 +76,13 @@ def cli(*argv):
 
 # ── the rules ────────────────────────────────────────────────────────────────
 
-def test_the_shipped_rules_name_systems_and_vehicles():
+def test_the_shipped_rules_name_systems_and_variants():
     rules = ONTO.rules["required_documents"]
-    assert [rule_classes(r) for r in rules] == [["Subsystem"]] * 3 + [["Vehicle"], ["System"]]
+    assert [rule_classes(r) for r in rules] == [["Subsystem"]] * 3 + [["Variant"], ["System"]]
     assert ONTO.required_documents({}, False, "System").keys() == {"ssdd"}
-    assert ONTO.required_documents({}, False, "Vehicle").keys() == {"ssdd"}
+    assert ONTO.required_documents({}, False, "Variant").keys() == {"ssdd"}
+    assert ONTO.required_documents({}, False, "Vehicle") == {}                   # the SSDD above the systems is the variant's, not the vehicle's
+    assert ONTO.attach_classes("ssdd") == ["Variant", "System", "Subsystem"]
     assert ONTO.required_documents({}, False, "Subsystem") == {}                 # hardware with no interface: nothing
     assert ONTO.required_documents({}, False, "Function") == {}
     assert ONTO.required_types() == ["srs", "sdd", "icd", "std"]                # the subsystem coverage columns
@@ -103,7 +105,7 @@ def test_a_rule_that_could_never_be_met_fails_the_ontology_check(rule, message):
 def test_the_sample_vehicle(path):
     n = needs(path)
     assert {e: state(x) for e, x in n.items() if x["class"] != "Subsystem"} == {
-        "V-001": {"ssdd": "missing"}, "SYS-SUSP": {"ssdd": "has"}, "SYS-PWR": {"ssdd": "has"}, "SYS-VETR": {"ssdd": "missing"}}
+        "VAR-001": {"ssdd": "missing"}, "SYS-SUSP": {"ssdd": "has"}, "SYS-PWR": {"ssdd": "has"}, "SYS-VETR": {"ssdd": "missing"}}
     assert n["SYS-SUSP"]["required"]["ssdd"]["documents"] == ["SSDD-SUSP-001"]
     assert state(n["SUB-BRK-ECU"]) == {"srs": "has", "sdd": "has", "std": "missing", "icd": "has"}
     assert n["SUB-BRK-ECU"]["safety_critical"] and n["SYS-SUSP"]["safety_critical"] and not n["SYS-PWR"]["safety_critical"]
@@ -112,17 +114,17 @@ def test_the_sample_vehicle(path):
     assert needs_lines("FAM-001", n, ONTO) == []                                # no rule is about a family
 
 
-def test_a_vehicle_level_document_covers_the_systems_under_it(path):
+def test_a_variant_level_document_covers_the_systems_under_it(path):
     text = path.read_text().rstrip("\n") + (
-        '\n  - { id: SSDD-LTV-001, name: "LTV System Design", type: ssdd, revision: A, attached_to: V-001, file: SSDD-LTV-001.md }\n')
+        '\n  - { id: SSDD-LTV-001, name: "LTV System Design", type: ssdd, revision: A, attached_to: VAR-001, file: SSDD-LTV-001.md }\n')
     path.write_text(text)
     n = needs(path)
-    assert state(n["V-001"]) == {"ssdd": "has"}
+    assert state(n["VAR-001"]) == {"ssdd": "has"} and "V-001" not in n
     assert state(n["SYS-VETR"]) == {"ssdd": "covered"}
-    assert n["SYS-VETR"]["required"]["ssdd"]["covered_by"] == [{"document": "SSDD-LTV-001", "on": "V-001"}]
+    assert n["SYS-VETR"]["required"]["ssdd"]["covered_by"] == [{"document": "SSDD-LTV-001", "on": "VAR-001"}]
     assert not n["SYS-VETR"]["required"]["ssdd"]["missing"]
     assert state(n["SYS-SUSP"]) == {"ssdd": "has"}                              # its own comes first
-    assert "covered by SSDD-LTV-001 (on V-001)" in needs_lines("SYS-VETR", n, ONTO)[0]
+    assert "covered by SSDD-LTV-001 (on VAR-001)" in needs_lines("SYS-VETR", n, ONTO)[0]
     assert [f["where"] for f in health(path)[1]["findings"] if not f["where"].startswith("SUB-")] == []
 
 
@@ -159,8 +161,10 @@ def test_a_new_system_and_a_new_vehicle_need_their_documents(path, capsys):
 
     assert run("add", "vehicle", "SYNTH-MTV Ground Vehicle System") == 0
     out = capsys.readouterr().out
-    vehicle = next(e for e, x in needs(path).items() if x["class"] == "Vehicle" and e != "V-001")
+    # a new vehicle comes with a family and a lead variant: the variant is what needs the SSDD
+    vehicle = next(e for e, x in needs(path).items() if x["class"] == "Variant" and e != "VAR-001")
     assert f"Documents the ontology's rules require of {vehicle}:\n  SSDD  MISSING" in out
+    assert "Documents the ontology's rules require of V-002" not in out
 
     assert run("add", "system", "Armament", "--in", "VAR-001", "--dry-run") == 0
     assert "Documents the ontology's rules require" not in capsys.readouterr().out          # nothing was added
@@ -172,16 +176,16 @@ def test_a_new_system_and_a_new_vehicle_need_their_documents(path, capsys):
 
     c = health(path)
     found = {f["where"]: f for f in c[1]["findings"]}
-    assert {"SYS-FC", "SYS-VETR", "V-001", vehicle, new} <= set(found)
+    assert {"SYS-FC", "SYS-VETR", "VAR-001", vehicle, new} <= set(found)
     assert found["SYS-FC"]["message"].startswith("system Fire Control has no SSDD, on itself or on what it is part of")
     assert not found["SYS-FC"]["critical"] and found[new]["critical"]           # the subsystem's gap is the critical one
 
 
-def test_the_health_report_counts_systems_and_the_vehicle(path):
+def test_the_health_report_counts_systems_and_the_variant(path):
     c = health(path)
     assert [(f["where"], f["critical"]) for f in c[1]["findings"]] == [
         ("SUB-BRK-ECU", True), ("SUB-DCL", False), ("SUB-ENG-ECM", False), ("SUB-J1939-BB", True),
-        ("SYS-VETR", False), ("V-001", False)]
+        ("SYS-VETR", False), ("VAR-001", False)]
     roll = {r["eid"]: (r["present"], r["required"], r["percent"]) for r in c[6]["rollup"]}
-    assert roll == {"V-001": (7, 13, 54), "FAM-001": (7, 12, 58), "VAR-001": (7, 12, 58),
+    assert roll == {"V-001": (7, 13, 54), "FAM-001": (7, 13, 54), "VAR-001": (7, 13, 54),
                     "SYS-SUSP": (4, 5, 80), "SYS-VETR": (2, 5, 40), "SYS-PWR": (1, 2, 50)}

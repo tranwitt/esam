@@ -167,7 +167,7 @@ def draft_sections(text: str) -> dict[str, dict]:
 
 def system_requirements_for(graph, owner: str) -> list[dict]:
     """The system requirements a software requirement of `owner` (a subsystem) may sit under: those stated
-    in an SSDD attached to what the subsystem is part of (its system, the vehicle), nearest first, then the
+    in an SSDD attached to what the subsystem is part of (its system, its variant), nearest first, then the
     rest of the graph's. [{"id", "text", "document", "allocated_to", "traced_by": [software requirement ids]}]"""
     snap = graph.snapshot()
     parent = {e["from_eid"]: e["to_eid"] for e in snap["edges"] if e["type"] == "PART_OF"}
@@ -251,7 +251,7 @@ def check_srs(text: str, brief: dict, assessment: dict, graph: GraphStore, lib: 
                    "wording": f"its wording reads as a {p['level_expected']} requirement (\"{shall_subject(p['text'])} shall\")"}[by]
             F.append(_f("warning" if by == "wording" else "error", "requirement level", rid,
                         f"an SRS holds software requirements only, but {why}. A system requirement is made only from the "
-                        f"{ssdd} of the system or the vehicle: take it out of the draft and trace the software requirements "
+                        f"{ssdd} of the system or the variant: take it out of the draft and trace the software requirements "
                         f"to the system requirement the {ssdd} states. If it is a software requirement, "
                         + (f"number it {id_for(rid, 'software', rules)}" if by == "id" else "say what the software shall do"),
                         "ontology requirement_classification"))

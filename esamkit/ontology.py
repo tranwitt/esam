@@ -120,7 +120,7 @@ class Ontology:
 
     def required_types(self) -> list[str]:
         """Every document type some rule can require of a SUBSYSTEM, in document_types order
-        (the columns of the coverage table; what a system or the vehicle needs is listed apart)."""
+        (the columns of the coverage table; what a system or a variant needs is listed apart)."""
         wanted = {t for r in self.rules.get("required_documents", []) if "Subsystem" in rule_classes(r)
                   for t in r.get("require", [])}
         return [t for t in self.document_types if t in wanted]
@@ -497,7 +497,7 @@ def check_baseline(onto: Ontology, data: dict, documents_dir: Path | None = None
                 if spec.get("required"):
                     out.append(Finding("error", aid, f"required attribute {key!r} is missing"))
             elif spec.get("type") == "ref":
-                # attached_to: the classes this document's type allows (a subsystem; for an SSDD also the vehicle or a system)
+                # attached_to: the classes this document's type allows (a subsystem; for an SSDD also the variant or a system)
                 classes = onto.attach_classes(art.get("type")) if key == "attached_to" else [spec["class"]]
                 if seen.get(art[key]) not in classes:
                     out.append(Finding("error", aid, f"{key} = {art[key]!r} is not a {_one_of(classes)} in the baseline"))

@@ -30,7 +30,7 @@ SHOWN = {"is_structure_diagram": True, "systems": [
     {"name": "Power Package/Drive Train", "subsystems": [{"name": "brake controller"}]}],
     "unplaced_subsystems": [{"name": "Radio"}]}
 ADDED = ["SUB-TPM", "SUB-BCM", "SYS-FS", "SUB-FC", "SYS-AA", "SUB-WC"]
-ENTRY = {"id": "SSDD-LTV-002", "name": "Vehicle architecture diagram", "type": "ssdd", "revision": "A", "attached_to": "V-001"}
+ENTRY = {"id": "SSDD-LTV-002", "name": "Vehicle architecture diagram", "type": "ssdd", "revision": "A", "attached_to": "VAR-001"}
 
 
 @pytest.fixture(autouse=True)
@@ -288,7 +288,7 @@ def test_an_ingest_goes_ahead_when_the_additions_cannot_be_written(bench, tmp_pa
 
 def test_a_word_document_with_a_diagram_in_it(bench, tmp_path):
     body = (wf.p("SSDD-LTV-002 — Vehicle architecture", "Title")
-            + wf.table([["Document", "Type", "Revision", "System"], ["SSDD-LTV-002", "SSDD", "A", "V-001"]])
+            + wf.table([["Document", "Type", "Revision", "Variant"], ["SSDD-LTV-002", "SSDD", "A", "VAR-001"]])
             + wf.p("Architecture", "Heading1") + wf.p("", extra=wf.picture("rId1")) + wf.p("Figure 1 — Systems", "Caption"))
     (tmp_path / "arch.docx").write_bytes(wf.make_docx(body, {"image1.png": wf.png()}))
     got = receive(tmp_path / "arch.docx", tmp_path / "incoming", bench, diagram_baseline="propose")
