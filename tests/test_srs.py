@@ -14,10 +14,10 @@ BRIEF = PROJECT_ROOT / "data" / "briefs" / "SRS-ENG-001.yaml"
 DRAFT = (PROJECT_ROOT / "tests" / "fixtures" / "SRS-ENG-001_reference.md").read_text()
 
 
-SYSTEM = {"SYS-SSDD-LTV-040": "The Engine Control Module shall reduce engine torque when the brake ECU requests traction control.",
-          "SYS-SSDD-LTV-041": "The Engine Control Module shall keep controlling the engine, in a defined degraded mode, when it loses the J1939 backbone.",
-          "SYS-SSDD-LTV-042": "The Engine Control Module shall withdraw engine braking while the brake ECU reports anti-lock control active.",
-          "SYS-SSDD-LTV-043": "The Engine Control Module shall exchange data with the other electronic control units only over the J1939 backbone."}
+SYSTEM = {"SYS-SSDD-LTV-040": "The lead variant shall reduce engine torque, through its Engine Control Module, when the brake ECU requests traction control.",
+          "SYS-SSDD-LTV-041": "The lead variant shall keep its engine controlled, in a defined degraded mode, when the Engine Control Module loses the J1939 backbone.",
+          "SYS-SSDD-LTV-042": "The lead variant shall withdraw engine braking while the brake ECU reports anti-lock control active.",
+          "SYS-SSDD-LTV-043": "The lead variant's electronic control units shall exchange data with one another only over the J1939 backbone."}
 
 
 class _Graph:
@@ -181,7 +181,7 @@ def test_every_software_requirement_sits_under_a_system_requirement_of_an_ssdd(c
     assert flow(orphan) == {("error", "SW-SRS-ENG-010")} and not orphan["ok"]
     msg = next(f["message"] for f in orphan["findings"] if f["rule"] == "flow-down")
     assert "sits one level below a system requirement" in msg and "ids of the form SYS-SSDD-…" in msg
-    assert "System requirements stated for what this subsystem is part of: SYS-SSDD-LTV-040 (SSDD-LTV-001: The Engine" in msg
+    assert "System requirements stated for what this subsystem is part of: SYS-SSDD-LTV-040 (SSDD-LTV-001: The lead variant" in msg
     assert [x["id"] for x in orphan["system_requirements"]] == sorted(SYSTEM)
     # a system requirement the graph does not hold cannot be a parent
     r = _lint(ctx, DRAFT.replace(", SYS-SSDD-LTV-040", ", SYS-SSDD-LTV-099"))

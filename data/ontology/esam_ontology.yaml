@@ -27,7 +27,7 @@
 
 metadata:
   name: "ESAM ontology"
-  version: "0.19"
+  version: "0.20"
   owner: "SE team"
   standards:
     - "MIL-STD-881F Appendix G: WBS structure and codes"
@@ -390,7 +390,7 @@ requirement_classification:
   subjects:
     software: [software, firmware, csci, csc, application, program, code, algorithm, task, routine, function block]
     system: [system, subsystem, vehicle, ecu, ecm, unit, module, controller, cluster, hardware, equipment, assembly,
-             device, sensor, actuator, display, backbone, network, harness]
+             device, sensor, actuator, display, backbone, network, harness, variant]
 
 # ── What each subsystem, system and variant must have ────────────────────────
 # An entry gets the union of every rule that applies to its class and whose `when` matches.
