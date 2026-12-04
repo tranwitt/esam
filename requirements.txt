@@ -4,19 +4,16 @@ sentence-transformers>=3,<6
 pyyaml>=6
 numpy
 
-# PostgreSQL + pgvector client (local Docker DB and the pilot's VM-1)
+# PostgreSQL + pgvector client
 psycopg[binary]>=3.1
 pgvector>=0.3
 
-# The embeddings endpoint is called through this SDK, as on main (without it a
-# built-in client sends the same request). The chat model uses the standard
-# library (esamkit/llm.py).
-# Word files (.docx, .doc) are read by built-in readers: nothing to install.
-# Optional system programs, used when present: LibreOffice (soffice) for .doc/.rtf,
-# tesseract for text in picture diagrams.
-# Also used by CrewAI's OpenAI provider (requirements-crew.txt).
+# Embeddings endpoint client (optional: a built-in client is used without it); also used by CrewAI
 openai>=1.40
 
 # SE Cockpit web app (cockpit/)
 fastapi>=0.110
 uvicorn>=0.29
+
+# Nothing to install for Word files (built-in readers). Used when present on the machine:
+# LibreOffice (soffice) for .doc/.rtf, tesseract for text in picture diagrams.

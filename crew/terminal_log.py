@@ -1,17 +1,15 @@
 """
-Run logs, the same mechanism as the aidev RTOS crew (aidev/crew/main.py):
-everything a crew command prints, CrewAI's coloured agent and tool panels
-included, goes to the terminal AND to the run folder:
+Run logs. Everything a crew command prints, CrewAI's coloured panels
+included, goes to the terminal and to the run folder:
 
-    terminal.log     the raw output, ANSI colour codes kept
-    terminal.html    the same, rendered (ansi2html, dark background)
-    error.log        on a failure: the traceback, or the reason a command stopped
+    terminal.log     the raw output, colour codes kept
+    terminal.html    the same, rendered (ansi2html)
+    error.log        on a failure: the traceback, or why the command stopped
 
-A command's run folder is only known part-way through it (the folder is
-named after the run), so capture starts in work/logs/ and the files move
-into the run folder when the command ends. A second command on the same run
-(approve, undo) writes terminal_<command>.log next to the first. A command
-that stops before making a run keeps its log in work/logs/.
+The run folder is only known part-way through a command, so capture starts
+in work/logs/ and the files move when the command ends. A second command on
+the same run (approve, undo) writes terminal_<command>.log. A command that
+stops before making a run keeps its log in work/logs/.
 """
 
 import functools
@@ -62,9 +60,8 @@ def to_html(log_path: Path, html_path: Path, title: str = "ESAM crew run log") -
 
 
 def logged(name: str, run: dict, staging: Path):
-    """Decorator for a crew command: capture its output; when it ends, move
-    the log into the folder of the run it made (`run["folder"]`, set by the
-    command) and render it to HTML."""
+    """Decorator for a crew command: capture its output and, when it ends, move
+    the log into the run's folder (`run["folder"]`) and render it to HTML."""
     def wrap(fn):
         @functools.wraps(fn)
         def inner(*args, **kwargs):

@@ -1,10 +1,9 @@
 """
-Crew tools. Every tool wraps a tested esamkit function: agents never write
-SQL, never open a database connection and never see a secret.
+Crew tools. Each wraps a tested esamkit function: agents never write SQL,
+open a database connection or see a secret.
 
-Each tool records its own usage (duration, success) in the run's usage
-ledger, so a run's cost in tool calls is visible next to its LLM tokens.
-Tools are handed to agents only if step 0 enabled them for this environment
+Each tool records its own use (duration, success) in the run's usage ledger.
+A tool is given to agents only if the environment check enabled it
 (esamkit.environment.capabilities).
 """
 
@@ -72,10 +71,9 @@ class InspectEnvironmentTool(TrackedTool):
 
 # ── Pipeline A and the interactive mode ─────────────────────────────────────
 #
-# Tools share one Workbench per run: the environment's settings and stores
-# (opened once, the embedding model loaded only if a tool needs it) and, for
-# an intake run, the incoming document and the run folder. The agent never
-# passes a file path or a database name; it can't point a tool elsewhere.
+# Tools share one Workbench per run: the settings and stores (opened once)
+# and, for an intake run, the incoming document and the run folder. An agent
+# never passes a file path or a database name.
 
 class Workbench:
     def __init__(self, settings, run_folder=None, state: dict | None = None):
@@ -210,7 +208,7 @@ class CheckCoverageTool(WorkbenchTool):
         snap = wb.graph.snapshot()
         V = {v["eid"]: v for v in snap["vertices"]}
         sub = V.get(subsystem_id)
-        if sub and sub["label"] != "Subsystem":           # a system, a vehicle ...: what its own rules ask for
+        if sub and sub["label"] != "Subsystem":  # a system or variant: what its own rules ask for
             entry = document_needs(snap, wb.onto).get(subsystem_id)
             if entry is None:
                 return f"No rule of the ontology requires documents of a {sub['label']} ({subsystem_id})."
@@ -221,7 +219,7 @@ class CheckCoverageTool(WorkbenchTool):
         if not sub:
             return f"{subsystem_id} is not a subsystem, system or vehicle in the graph."
         linked = any(subsystem_id in (e["from_eid"], e["to_eid"]) for e in snap["edges"] if e["type"] == "INTERFACES_WITH")
-        have: dict[str, list] = {}                # one subsystem may have several documents of a type (parts, or simply two)
+        have: dict[str, list] = {}  # an entry may have several documents of one type
         for e in snap["edges"]:
             if e["type"] == "HAS_ARTIFACT" and e["from_eid"] == subsystem_id:
                 p = V[e["to_eid"]]["props"]
@@ -259,7 +257,7 @@ class VerifiedByTool(WorkbenchTool):
         g = self._wb.graph
         req = next((v for v in g.snapshot()["vertices"] if v["eid"] == requirement_id and v["label"] == "Requirement"), None)
         doc = next((v for v in g.snapshot()["vertices"] if v["eid"] == requirement_id and v["label"] == "DesignArtifact"), None)
-        if doc:            # asked about a document: the requirements derived from it, and where each was allocated
+        if doc:  # a document id: the requirements derived from it
             found = derived_from(g.snapshot(), requirement_id)
             return _dump({"document": requirement_id, "name": doc["props"].get("name"), "type": doc["props"].get("artifact_type"),
                           "requirements_derived_from_it": found,
@@ -271,11 +269,10 @@ class VerifiedByTool(WorkbenchTool):
                       "level_decided_by": req["props"].get("level_source"),
                       "text": req["props"].get("text"), "allocated_to": req["props"].get("subsystem"),
                       "document": req["props"].get("source_artifact"), "verified_by": g.verified_by(requirement_id),
-                      # DERIVED_FROM links, software -> system: the system requirements a software requirement is
-                      # derived from, and the software requirements derived from a system requirement
+                      # DERIVED_FROM links run software -> system
                       "derived_from_system_requirements": sorted(e["to_eid"] for e in edges if e["from_eid"] == requirement_id),
                       "software_requirements_derived_from_it": sorted(e["from_eid"] for e in edges if e["to_eid"] == requirement_id),
-                      # the documents on its Traces to: line, with the sections cited and what each is attached to
+                      # the documents on its Traces to: line
                       "derived_from_documents": sources_of(g.snapshot(), requirement_id)})
 
 
@@ -379,8 +376,7 @@ class IngestDocumentTool(WorkbenchTool):
         proposal = None
         db = wb.state.get("diagram_baseline") or {}
         if db.get("apply") and original is not None:
-            # Made again against the baseline as it is NOW (it may have moved on since the review); the model's
-            # answer for an unchanged baseline comes from the cache.
+            # Made again against the baseline as it is now; an unchanged picture's answer comes from the cache.
             from esamkit.diagram_baseline import for_document
             from esamkit.readers import convert
             proposal = for_document(convert(original, wb.s, diagrams=False).pictures, wb.s, wb.state["entry"]["id"], wb.onto)
@@ -422,11 +418,10 @@ TOOLS = {t.model_fields["name"].default: t for t in (
     HealthReportTool, OntologyCheckTool, ReviewDocumentTool, IngestDocumentTool, VerifyIngestionTool)}
 
 
-# ── Pipeline B: SRS authoring ───────────────────────────────────────────────
+# ── Pipeline B: SRS authoring ───────────────────────────────────────────
 #
 # The brief and the draft live in the run folder; the agent passes text, never
-# paths. Every save is linted at once, so the author sees the findings and
-# fixes them before the reviewer starts.
+# paths. Every save is checked at once, so the author sees the findings first.
 
 def _authoring(wb: Workbench):
     """(brief, assessment, library, ontology) for this run, computed once."""

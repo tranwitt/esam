@@ -16,7 +16,7 @@ def graph(pg_dsn, baseline):
 
 
 def test_load_is_idempotent(graph, baseline):
-    # the earlier script duplicated every edge on each re-run
+    # without the unique constraint every re-run would duplicate the edges
     assert graph.load(baseline) == {"vertices": 22, "edges": 24}
     assert graph.load(baseline) == {"vertices": 22, "edges": 24}
 

@@ -1,17 +1,16 @@
 """
-The ESAM ontology (data/ontology/esam_ontology.yaml) and a checker that holds
-the baseline to it.
+The ontology (data/ontology/esam_ontology.yaml) and the check that holds the
+baseline to it.
 
     python -m esamkit.ontology            # check the baseline; exit 1 on errors
 
-The ontology is the programme's vocabulary: which kinds of things, links,
-values and documents may exist, and what each kind of subsystem must have.
-The checker reads the RAW baseline YAML, not esamkit.baseline's parsed form,
-because the loader silently drops attributes it doesn't know. A misspelt
-`safty_critical: true` would vanish without a trace; here it's reported.
+The ontology is the programme's vocabulary: the kinds of things, links,
+values and documents that may exist, and what each entry must have. The
+check reads the raw baseline YAML, because the loader drops attributes it
+does not know: a misspelt `safty_critical: true` is reported here.
 
-Findings are errors (the baseline breaks a rule of the vocabulary) or
-warnings (allowed, but probably a mistake). Nothing here touches a database.
+A finding is an error (a rule is broken) or a warning (allowed, but probably
+a mistake). Nothing here touches a database.
 """
 
 import re
@@ -81,12 +80,11 @@ class Ontology:
                 for t, d in self.document_types.items()}
 
     def required_documents(self, props: dict, has_interfaces: bool, cls: str = "Subsystem") -> dict[str, list[str]]:
-        """What an entry of class `cls` must have under the rules:
-        {doc_type: [why, ...]}, in document_types order. A rule applies to
-        the classes in its `applies_to` (a subsystem when it names none).
-        `props` are the entry's attributes; for a system or a vehicle,
-        os_class and safety_critical stand for "something under it has
-        software / is safety-critical" (see esamkit/coverage.py)."""
+        """What an entry of class `cls` must have: {doc_type: [why, ...]}, in
+        document_types order. A rule applies to the classes in its `applies_to`
+        (subsystems when it names none). For a system or a variant, os_class and
+        safety_critical in `props` mean "something under it has software / is
+        safety-critical" (see esamkit/coverage.py)."""
         facts = {"software": bool(props.get("os_class")),
                  "safety_critical": props.get("safety_critical") is True,
                  "has_interfaces": has_interfaces}
@@ -98,12 +96,10 @@ class Ontology:
         return {t: out[t] for t in self.document_types if t in out}
 
     def requirement_classification(self) -> dict:
-        """How a requirement is told to be a system or a software requirement:
-        {"order": [levels, highest first], "stated_in": {level: document type},
-        "id_marker": {level: marker}, "unmarked": level, "default": level,
-        "subjects": {level: [words]}}. The document that states it decides
-        (an SSDD: system; an SRS: software); the marker in the id
-        (SYS-SSDD-…, SW-SRS-…) and the wording are the cross-checks."""
+        """How a requirement's level is told: {"order": [levels, highest first],
+        "stated_in": {level: document type}, "id_marker": {level: marker},
+        "unmarked": level, "default": level, "subjects": {level: [words]}}.
+        The document decides; the id marker and the wording are cross-checks."""
         rc = self.data.get("requirement_classification") or {}
         return {"order": [str(x) for x in rc.get("order") or ["system", "software"]],
                 "stated_in": {str(k): str(v).lower() for k, v in (rc.get("stated_in") or {"system": "ssdd", "software": "srs"}).items()},
@@ -275,8 +271,7 @@ _PART = re.compile(r"^([1-9]\d?) of ([1-9]\d?)$")
 
 
 def part_sets(artifacts: list[dict]) -> list[dict]:
-    """Multi-part documents among the baseline's artifacts. Parts of one
-    document share a type and an owner and each carries `part: "n of N"`.
+    """Multi-part documents: parts share a type and an owner and each carries `part: "n of N"`.
     [{type, attached_to, total, totals, present: {n: [ids]}, missing: [n], documents: [ids]}]"""
     groups: dict[tuple, list[tuple[int, int, str]]] = {}
     for art in artifacts or []:
@@ -336,10 +331,9 @@ def _words(name: str) -> list[str]:
 
 
 def names_element(name: str, element: str) -> bool:
-    """Is `name` a name for the standard's element? Yes when it is the
-    element's name, contains it ("Vehicle Electronics (Vetronics)"), or is
-    made of the parts the standard joins with "/" or "and" ("Hull",
-    "Hull/Frame", "Drive Train", "Navigation")."""
+    """Is `name` a name for the standard's element? Yes when it is the element's
+    name, contains it, or is one of the parts the standard joins with "/" or
+    "and" ("Hull" for "Hull/Frame")."""
     have, want = _words(name), _words(element)
     if not have:
         return False
@@ -355,9 +349,8 @@ def names_element(name: str, element: str) -> bool:
 
 
 def standard_element(onto: "Ontology", name: str) -> int | None:
-    """The number the standard gives a variant's element of this name
-    (5 for "Suspension/Steering", 15 for a software release), or None when
-    the table does not name it (then it is an "Other Subsystems" element)."""
+    """The number the standard gives an element of this name (5 for
+    "Suspension/Steering"), or None when the table does not name it."""
     std = onto.wbs_standard
     hits = [n for n, element in std["variant_elements"].items() if names_element(name, element)]
     if len(hits) == 1:
@@ -383,7 +376,7 @@ def wbs_findings(onto: "Ontology", data: dict) -> list[Finding]:
         return int(m[1]) if m else None
 
     def children(node, key, what):
-        """(child, its number) for the children that have a code; reports codes that are not one level down, and repeats."""
+        """(child, its number) for children with a code; reports codes not one level down, and repeats."""
         seen: dict[str, str] = {}
         for child in node.get(key) or []:
             code = child.get("wbs_code")
@@ -497,7 +490,7 @@ def check_baseline(onto: Ontology, data: dict, documents_dir: Path | None = None
                 if spec.get("required"):
                     out.append(Finding("error", aid, f"required attribute {key!r} is missing"))
             elif spec.get("type") == "ref":
-                # attached_to: the classes this document's type allows (a subsystem; for an SSDD also the variant or a system)
+                # attached_to must be of a class the document's type allows
                 classes = onto.attach_classes(art.get("type")) if key == "attached_to" else [spec["class"]]
                 if seen.get(art[key]) not in classes:
                     out.append(Finding("error", aid, f"{key} = {art[key]!r} is not a {_one_of(classes)} in the baseline"))

@@ -2,7 +2,6 @@
 pack, without any agent. Uses the committed brief and a reference draft."""
 
 import pytest
-import yaml
 
 from esamkit.config import PROJECT_ROOT
 from esamkit.ontology import default_ontology

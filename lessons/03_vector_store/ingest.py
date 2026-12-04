@@ -5,9 +5,8 @@ Lesson 03a — Ingest the synthetic documents into a vector store.
     python lessons/03_vector_store/ingest.py            # add / refresh
     python lessons/03_vector_store/ingest.py --reset    # wipe collection first
 
-The database comes from config: the local Docker Postgres by default, or the
-pilot's VM-1 with no code change:
-    ESAM_PG_DSN=postgresql://esam_user:***@<vm-1>:5432/esam_pilot python .../ingest.py
+The database comes from the settings: the local Docker Postgres by default,
+or another one through ESAM_PG_DSN.
 
 The pipeline, one document at a time:
 
@@ -43,10 +42,8 @@ def main() -> None:
         store.reset()
         print("Collection reset.")
 
-    # document file -> {artifact_id, wbs_code, ...}, straight from the
-    # SE-owned baseline. The earlier script GUESSED this link by fuzzy-matching
-    # file names; here the baseline states it (`file:` on each artifact), so
-    # the link is exact and an unlisted document is reported, not stored unlinked.
+    # document file -> {artifact_id, wbs_code, ...}, from the baseline's `file:`
+    # on each artifact. A file the baseline does not list is reported, not stored.
     index = load_baseline(settings.baseline_yaml).artifact_index()
     # Markdown, Word (.docx, .doc) and picture files alike: esamkit/readers.py
     # turns each into markdown before it is chunked.

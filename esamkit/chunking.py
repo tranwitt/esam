@@ -1,24 +1,17 @@
 """
-Chunking — cutting documents into retrieval-sized pieces.
+Chunking: cutting documents into pieces small enough to search.
 
-Why chunk at all?
-  An embedding is ONE vector for a whole input. Embed a 40-page ICD as one
-  vector and every topic in it gets averaged into mush: the vector is "about"
-  everything, so it's close to nothing in particular. Small chunks keep each
-  vector about one thing. Embedding models also have an input limit
-  (BGE: 512 tokens, roughly 2,000 characters) and silently cut off anything
-  longer.
+Why chunk? An embedding is one vector for its whole input. One vector for a
+40-page ICD is about everything, so it is close to nothing in particular.
+Models also cut off long input without saying so (BGE: 512 tokens, roughly
+2,000 characters).
 
-Why overlap?
-  A sentence that straddles a cut would otherwise be split in half and
-  belong properly to neither chunk. Overlapping by a little repeats the
-  boundary text in both.
+Why overlap? A sentence that straddles a cut would belong to neither chunk.
+Repeating a little text on both sides keeps it whole in one of them.
 
-This chunker is deliberately simple but avoids two flaws of the earlier
-character slicer:
-  1. It breaks on paragraph / sentence / word boundaries, never mid-word.
-  2. It keeps the nearest markdown heading with each chunk, so a chunk like
-     "Transmission rate is 100 ms" still says WHICH section it came from.
+This chunker breaks on paragraph, sentence or word boundaries, never
+mid-word, and keeps the nearest heading with each chunk, so "Transmission
+rate is 100 ms" still says which section it came from.
 """
 
 import re
@@ -63,14 +56,11 @@ def _cells(row: str) -> list[str]:
 def _split_table(table: str, size: int, caption: str) -> list[str]:
     """A table longer than `size`, cut between rows only.
 
-    The first piece is the table's head and as many rows as fit. Every later
-    piece starts again with the caption (marked "continued") and the header
-    rows, so a piece holding only "Seat width | Mismatch | 80 | 63 | 72" still
-    says which table, grade and column each number belongs to. Header rows are
-    the markdown header, its separator, and the sub-header rows under it (no
-    digits, first cell empty or repeating the header's), such as
-    "Female | Male | Total" below "Grade 4 | Grade 5". A single row longer
-    than `size` is kept whole rather than cut.
+    Each piece after the first starts again with the caption (marked
+    "continued") and the header rows, so a lone row still says which table and
+    column each number belongs to. Header rows are the markdown header, its
+    separator and any sub-header rows under it. A single row longer than `size`
+    is kept whole.
     """
     lines = table.splitlines()
     head = lines[:2]
@@ -93,10 +83,8 @@ def _split_table(table: str, size: int, caption: str) -> list[str]:
 
 
 def has_own_title(text: str) -> bool:
-    """True when the markdown names its document: its only '#' heading is also
-    its first heading, as in "# SRS-BRK-001 — Brake ECU SRS" followed by '##'
-    sections. A Word file whose sections are Heading 1 has several '#'; one
-    whose title is bold text, not the Title style, has its sections first."""
+    """True when the markdown names its own document: its only '#' heading is
+    also its first, as in "# SRS-BRK-001 — Brake ECU SRS" followed by '##' sections."""
     levels = [len(m.group(1)) for line in text.splitlines() if (m := _HEADING.match(line))]
     return bool(levels) and levels[0] == 1 and levels.count(1) == 1
 
@@ -105,15 +93,10 @@ def chunk_markdown(text: str, size: int = 600, overlap: int = 80, title: str | N
     """Return chunks of at most ~`size` characters, each prefixed with its
     section heading, with ~`overlap` characters repeated between neighbours."""
     # 1. Walk the document, remembering the current heading for each paragraph.
-    #    The label is "document title › section", so a chunk from section
-    #    "2. Task set" still says WHICH document's task set it is. Without the
-    #    title, that chunk's vector knows nothing about "brake ECU".
-    #
-    #    `title` is the document's name from outside the text (the baseline, or
-    #    the file name). It is used only when the text does not name itself
-    #    (see has_own_title): then every '#' is a top-level section, and a label
-    #    reads "title › section › subsection", so a chunk from "Abstract" still
-    #    says WHICH document's abstract it is.
+    #    A chunk's label is "document title › section", so a chunk from
+    #    "2. Task set" still says which document it belongs to.
+    #    `title` is the document's name from outside the text. It is used only
+    #    when the text does not name itself (see has_own_title).
     blocks: list[tuple[str, str, str]] = []  # (heading, paragraph, kind: text | table | table+)
     supplied = title.strip() if title and not has_own_title(text) else ""
     title, heading = supplied, supplied
@@ -152,12 +135,9 @@ def chunk_markdown(text: str, size: int = 600, overlap: int = 80, title: str | N
             blocks += [(heading, piece, "text") for piece in (_split_long(para, size) if len(para) > size else [para])]
         previous = para
 
-    # 2. Pack paragraphs into chunks, starting a new chunk when the section
-    #    changes or the size limit would be exceeded.
-    #    A table continued from the previous piece always starts a chunk of its
-    #    own, and no overlap is carried into or out of table rows: half a row
-    #    ("…| 15 | |") means nothing, and the continuation already repeats its
-    #    caption and header.
+    # 2. Pack paragraphs into chunks. Start a new one when the section changes
+    #    or the size limit would be passed. A continued table piece always
+    #    starts its own chunk, and table rows are never part of an overlap.
     chunks: list[str] = []
     cur_heading, cur_body, cur_kind = None, "", "text"
     for h, para, kind in blocks:

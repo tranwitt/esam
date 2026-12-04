@@ -1,35 +1,29 @@
 """
-Add to the vehicle baseline from the command line, without editing YAML.
+Edit the vehicle baseline from the command line, without editing YAML.
 
-    python -m crew.main baseline edit                      # answer questions instead: menus, a preview, confirm
-    python -m crew.main baseline show                      # the tree: ids, names, WBS codes, documents
-    python -m crew.main baseline check                     # the ontology check of the baseline, WBS standard included
+    python -m crew.main baseline edit                      # answer questions instead of typing options
+    python -m crew.main baseline show [ID]                 # the tree, or one entry
+    python -m crew.main baseline check                     # the ontology check, WBS standard included
     python -m crew.main baseline standard                  # the WBS numbers MIL-STD-881F Appendix G fixes
-    python -m crew.main baseline add system "Fire Control"                 # WBS 1.1.1.9, the standard's number for it
+    python -m crew.main baseline add system "Fire Control"
     python -m crew.main baseline add subsystem "Turret Drive Controller (TDC)" --in SYS-FC --safety-critical yes --os rtos
-    python -m crew.main baseline add function "Turret slew control" --in SUB-TDC --description "Drives the turret to the commanded bearing."
-    python -m crew.main baseline add vehicle "SYNTH-MTV Medium Tactical Vehicle"
-    python -m crew.main baseline add family "Tracked Family" --in V-001
-    python -m crew.main baseline add variant "Ambulance" --in FAM-001
-    python -m crew.main baseline show SUB-DCL              # one entry: its attributes, where it sits, what hangs on it
-    python -m crew.main baseline set SUB-DCL --name "Driver Display" --safety-critical yes --set supplier=Acme
-    python -m crew.main baseline set SUB-DCL --unset os_class
-    python -m crew.main baseline set SUB-DCL --in SYS-PWR                  # move it to another system
-    python -m crew.main baseline set SUB-DCL --id SUB-DISPLAY              # interfaces and attachments follow
-    python -m crew.main baseline set ICD-BRK-001 --name "..." --attached-to SUB-BRK-ECU     # a document
-    python -m crew.main baseline remove SYS-FC             # only an entry with nothing under it or attached to it
-    python -m crew.main baseline undo                      # take the last change back; again for the one before
-    python -m crew.main baseline history                   # the changes that can be undone
-    (each takes --env <profile>; `python -m crew.baseline_admin ...` is the same thing)
+    python -m crew.main baseline add function "Turret slew control" --in SUB-TDC --description "..."
+    python -m crew.main baseline add vehicle | family | variant "Name" [--in ID]
+    python -m crew.main baseline set SUB-DCL --name "Driver Display" --set supplier=Acme --unset os_class
+    python -m crew.main baseline set SUB-DCL --in SYS-PWR                  # move it
+    python -m crew.main baseline set SUB-DCL --id SUB-DISPLAY              # rename its id; what refers to it follows
+    python -m crew.main baseline set ICD-BRK-001 --attached-to SUB-BRK-ECU # a document
+    python -m crew.main baseline remove SYS-FC             # only an entry nothing hangs on
+    python -m crew.main baseline undo | history
 
-  --in ID         the entry it goes in. Left out when there is only one possible.
-  --id ID         instead of the id made from the name.
-  --wbs CODE      a whole WBS code, or just its last number. Left out: the number the standard gives.
-  --dry-run       show what would be written, and write nothing.
-  --reload-graph  rebuild the graph afterwards (otherwise: python -m crew.main graph reload).
+  --in ID         the parent. Not needed when only one is possible.
+  --id ID         use this id instead of one made from the name.
+  --wbs CODE      a whole WBS code or its last number. Default: the standard's number.
+  --dry-run       show what would be written; write nothing.
+  --reload-graph  rebuild the graph afterwards.
+  --env PROFILE   the environment profile.
 
-What happens, the checks made before anything is written, and what a new
-vehicle brings with it: esamkit/baseline_edit.py. No agent, no model.
+The rules and checks are in esamkit/baseline_edit.py. No agent, no model.
 """
 
 import argparse
@@ -209,7 +203,7 @@ def run(args, s: Settings | None = None, graph=None) -> int:
                   + f":\n\n{res['text']}\n")
             for note in res["notes"]:
                 print(f"Note: {note}")
-            if not args.dry_run:                          # what the ontology's rules now ask of what was added
+            if not args.dry_run:  # what the ontology's rules ask of the new entry
                 for eid, lines in be.needs(path, [c["id"] for c in res["created"]], onto).items():
                     print(f"Documents the ontology's rules require of {eid}:\n" + "\n".join(lines))
                     if any("MISSING" in ln for ln in lines):

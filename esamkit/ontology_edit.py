@@ -9,40 +9,31 @@ Change the ontology from the command line, without editing YAML.
     python -m crew.main ontology add word software bootloader
     python -m crew.main ontology set attribute Subsystem os_class --required yes
     python -m crew.main ontology remove value os_class hypervisor
-    (crew/ontology_admin.py is the command line; this module has no CrewAI and no database)
+    python -m crew.main ontology undo
 
-The ontology (data/ontology/esam_ontology.yaml) is the SE team's file and is
-mostly comment. A change is made to its TEXT: the one line or block
-concerned is added, rewritten or taken out; every other line and every
-comment stays, so `git diff` shows exactly the change.
+(crew/ontology_admin.py is the command line. crew/README.md has the full guide.)
+
+The ontology is the SE team's file. A change is made to its text: only the
+line or block concerned changes, every comment stays, and `git diff` shows
+exactly the change. Each change raises `metadata.version` by one step.
 
 What can be changed:
 
     value            a value in a value set (--new-set starts a set)
-    attribute        an attribute of a class: its type, value set, pattern,
-                     limits, whether it is required
-    document-type    a kind of document, with the words that point to it and
-                     what it may be attached to. Its code is added to the
-                     form of a document id (ICD|SRS|...).
+    attribute        an attribute of a class: type, value set, pattern, limits, required or not
+    document-type    a kind of document, the words that point to it, what it attaches to
     rule             a required-documents rule: when ... require ...
-    word             a word that marks the subject of a "shall" as software
-                     or as system (requirement_classification.subjects)
+    word             a word that marks a "shall" as software or system
     answer, synonym  the words in a question that mean a document type
 
-Not from here: classes and relationships (ESAM's code knows the ones there
-are), the WBS table, the id forms. Those are still edited in the file.
+Classes, relationships, the WBS table and the id forms are edited in the file.
 
-Before the file is written the result is checked. It must be valid YAML, the
-change must be where it was meant to be, the ontology's own check must find
-nothing new, and the BASELINE must not gain an error under the changed
-ontology (making an attribute required that entries lack, removing a value
-entries use). Otherwise nothing is written and the reason is given; --force
-writes a change that breaks the baseline, for when the baseline is fixed
-next. The version in `metadata` goes up by one step with each change.
+Before anything is written the result is checked: valid YAML, the change
+where it was meant to be, nothing new from the ontology's own check, and no
+new error in the baseline under the changed ontology. Otherwise nothing is
+written. --force writes a change that breaks the baseline.
 
-`undo` takes the last change back (and the version with it), and again for
-the one before: every change these commands write is remembered
-(esamkit/edit_history.py). `history` lists them.
+`undo` takes back the last change (esamkit/edit_history.py); `history` lists them.
 """
 
 import json
@@ -64,7 +55,7 @@ _RESERVED = {"true", "false", "yes", "no", "on", "off", "null", "y", "n", "~"}
 
 
 def _rule_text(rule: dict) -> str:
-    """A required-documents rule in words: "every system: require ssdd", "a subsystem when software: require srs, sdd"."""
+    """A rule in words: "every system: require ssdd", "a subsystem when software: require srs, sdd"."""
     who = " or ".join(rule_classes(rule)).lower()
     when = ", ".join(rule.get("when") or [])
     return (f"a {who} when {when}" if when else f"every {who}") + f": require {', '.join(rule.get('require', []))}"
@@ -84,7 +75,7 @@ def _scalar(value) -> str:
     text = str(value)
     if re.fullmatch(r"[A-Za-z][A-Za-z0-9_/-]*( [A-Za-z0-9_/-]+)*", text) and text.lower() not in _RESERVED:
         return text
-    if "\\" in text:                                    # a pattern: single quotes keep backslashes as they are
+    if "\\" in text:  # a pattern: single quotes keep backslashes
         return "'" + text.replace("'", "''") + "'"
     return json.dumps(text, ensure_ascii=False)
 
@@ -255,17 +246,16 @@ def _commit(path: Path, before: str, lines: list[str], expect, baseline_yaml: Pa
             tmp.unlink(missing_ok=True)
             raise OntologyEditError(f"NOT written: {path} could not be changed ({e.strerror or e}). Check that the file "
                                     "and its folder can be written by this user") from e
-        if path.read_text() != after:                    # read back: never report a write that is not on disk
+        if path.read_text() != after:  # read back, so a failed write is an error
             raise OntologyEditError(f"NOT written: {path} does not hold the change after writing it")
         result["undo"] = edit_history.record(path, before, after, result["change"]) is not None
     return result
 
 
 class Edit:
-    """One change to an ontology file. Each method returns
-    {"change": one line saying what, "text": the lines written or removed,
-     "notes": [...], "ontology": path, "written": bool, "version": new version or None,
-     "baseline_errors": [...]} or raises OntologyEditError with the file untouched."""
+    """One change to an ontology file. Each method returns {"change", "text",
+    "notes", "ontology", "written", "version", "baseline_errors"} or raises
+    OntologyEditError with the file untouched."""
 
     def __init__(self, ontology_yaml: Path, baseline_yaml: Path | None = None, dry_run: bool = False,
                  force: bool = False, keep_version: bool = False):
@@ -536,8 +526,8 @@ class Edit:
     # ── rules ──
 
     def add_rule(self, when: list[str], require: list[str], why: str, applies_to: list[str] | None = None) -> dict:
-        """A rule is about subsystems unless `applies_to` names other classes (System, Variant);
-        `when` may be empty then: every system, say, must have the documents."""
+        """A rule is about subsystems unless `applies_to` names other classes.
+        `when` may be empty: every entry of the class must have the documents."""
         when, require = list(dict.fromkeys(when or [])), [str(t).lower() for t in dict.fromkeys(require or [])]
         classes = list(dict.fromkeys(applies_to or []))
         why = " ".join(str(why or "").split())
@@ -730,9 +720,9 @@ def show(onto: Ontology, what: str | None = None) -> list[str]:
 
 
 def undo(ontology_yaml: Path, baseline_yaml: Path | None = None, force: bool = False, dry_run: bool = False) -> dict:
-    """Put the ontology back as it was before the last change these commands wrote.
-    Refused (OntologyEditError) when the file was edited since, or when the baseline
-    would fail the earlier ontology (an entry uses what the change added); `force` restores it anyway."""
+    """Put the ontology back as it was before the last change. Refused when the
+    file was edited since, or when the baseline would fail the earlier ontology;
+    `force` restores it anyway."""
     path = Path(ontology_yaml)
 
     def check(text: str) -> list[str]:

@@ -1,21 +1,18 @@
 """
-Coverage — does the document a question NEEDS actually exist?
+Coverage: does the document a question needs exist?
 
-Vector search can't answer that: a document that doesn't exist has no
-vectors, so search just returns the closest thing that DOES exist. Ask "how
-is SW-SRS-BRK-011 tested?" with no test description loaded and the best match
-is the requirement itself, which reads like an answer. A model handed that
-chunk will happily write a plausible test procedure.
+Vector search cannot tell. A missing document has no vectors, so search
+returns the closest thing that does exist. Ask "how is SW-SRS-BRK-011
+tested?" with no test description loaded and the best match is the
+requirement itself; a model given that chunk will write a plausible test.
 
 The graph knows which documents each subsystem has. So before the model sees
-anything, we work out (1) which document TYPE would answer the question and
-(2) which SUBSYSTEM it's about, and ask the graph whether that document
-exists. If not, the prompt says so in plain words (see hybrid.py).
+anything, work out which document type would answer the question and which
+subsystem it is about, and ask the graph. If the document is missing, the
+prompt says so (see hybrid.py).
 
-Step (1) reads the ontology (data/ontology/esam_ontology.yaml): each
-document type lists the words that mean it would answer a question, plus its
-synonyms. Step (2) matches subsystem names and their baseline `aliases`.
-Both are SE-owned data, not code.
+The words that point to a document type come from the ontology; subsystem
+names and aliases come from the baseline. Both are SE-owned data.
 """
 
 import re
@@ -37,9 +34,8 @@ def doc_types_needed(question: str, onto: Ontology | None = None) -> list[str]:
 
 
 def mentioned_subsystems(question: str, subsystems: list[dict]) -> list[str]:
-    """Subsystems named in the question, by full name, by any alias
-    ("ECM", "brake ECU"), or by id without its prefix ("DCL").
-    `subsystems` = [{"eid", "name", "aliases"?}]."""
+    """Subsystems named in the question by name, alias ("brake ECU") or id
+    without its prefix ("DCL"). `subsystems` = [{"eid", "name", "aliases"?}]."""
     q = question.lower()
     found = []
     for s in subsystems:
@@ -51,8 +47,8 @@ def mentioned_subsystems(question: str, subsystems: list[dict]) -> list[str]:
 
 def missing_documents(graph: GraphStore, subsystem_eids: list[str], doc_types: list[str]) -> list[dict]:
     """[{eid, doc_type}] for every (subsystem, type) pair with no such document.
-    A system-level document (an SSDD attached to the subsystem's
-    system or to the vehicle) counts: it covers the subsystems under it."""
+    A document on what the subsystem is part of (an SSDD on its system or
+    variant) counts."""
     missing = []
     for t in doc_types:
         gaps = {r["eid"] for r in graph.artifact_gaps(t)}
@@ -74,8 +70,7 @@ def _held_above(graph: GraphStore, eid: str, doc_type: str) -> bool:
 
 
 # ── What every entry must have under the ontology's rules, and whether it has it ──
-# One place for the health report, the Cockpit, the crew's coverage tool and the baseline commands, so they all
-# say the same thing about a subsystem, a system and a vehicle.
+# The health report, the Cockpit, the crew and the baseline commands all read this.
 
 def snapshot_of_baseline(baseline) -> dict:
     """A loaded baseline (esamkit.baseline.Baseline) in the shape of a graph snapshot."""
@@ -85,7 +80,7 @@ def snapshot_of_baseline(baseline) -> dict:
 
 
 def document_needs(snapshot: dict, onto: Ontology | None = None) -> dict[str, dict]:
-    """For every entry some rule applies to (a subsystem, a system, a vehicle):
+    """For every entry a rule applies to (a subsystem, a system, a variant):
 
         {eid: {"class", "name", "safety_critical", "required": {doc_type: {
             "why": [...],                          the rules that ask for it
@@ -93,9 +88,9 @@ def document_needs(snapshot: dict, onto: Ontology | None = None) -> dict[str, di
             "covered_by": [{"document", "on"}],    documents of the type on what it is part of
             "missing": True when it has neither}}}}
 
-    A system or a vehicle is judged by what is under it: `software` when a
-    subsystem under it has an os_class, `safety_critical` when one is,
-    `has_interfaces` when one has an interface."""
+    A system or a variant is judged by the subsystems under it: `software` when
+    one has an os_class, `safety_critical` when one is, `has_interfaces` when
+    one has an interface."""
     from .ontology import rule_classes
     onto = onto or default_ontology()
     V = {v["eid"]: v for v in snapshot["vertices"]}

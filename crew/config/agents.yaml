@@ -1,5 +1,4 @@
-# ESAM crew agents. Same pattern as the RTOS crew (aidev/config/agents.yaml):
-# role / goal / backstory, with {placeholders} filled from the task inputs.
+# ESAM crew agents: role / goal / backstory, with {placeholders} filled from the task inputs.
 
 environment_engineer:
   role: >

@@ -1,81 +1,38 @@
 """
-Add to the vehicle baseline with simple inputs: a vehicle, a family, a
-variant, a system, a subsystem or a function.
+Edit the vehicle baseline from the command line: add, change, remove, undo.
 
     python -m crew.main baseline show
     python -m crew.main baseline add system "Fire Control" --wbs 9
     python -m crew.main baseline add subsystem "Turret Drive Controller (TDC)" --in SYS-FC --safety-critical yes --os rtos
-    python -m crew.main baseline add function "Turret slew control" --in SUB-TDC --description "Drives the turret to the commanded bearing."
-    python -m crew.main baseline add vehicle "SYNTH-MTV Medium Tactical Vehicle"
-    (crew/baseline_admin.py is the command line; this module has no CrewAI and no database)
+    python -m crew.main baseline add function "Turret slew control" --in SUB-TDC
+    python -m crew.main baseline set SUB-DCL --name "..."
+    python -m crew.main baseline remove SUB-TDC
+    python -m crew.main baseline undo
 
-The baseline (data/baseline/*.yaml) stays the SE's file. An addition is
-written INTO it as text, in the same form an SE would type, at the end of
-the list it belongs to; nothing else in the file moves, and every comment
-stays. So `git diff` shows exactly the new entry.
+(crew/baseline_admin.py is the command line. crew/README.md has the full guide.)
 
-What you give, and what is worked out when you leave it out:
+The baseline stays the SE's file. A change is written into it as text, the
+way an SE would type it, so comments and layout are kept and `git diff`
+shows exactly the change.
 
-    name      always given.
-    parent    --in ID. Left out, it is the only possible parent when there is
-              just one (a single variant for a system, say); otherwise the
-              command lists the choices.
-    id        made from the name in the ontology's form: SYS-FC, SUB-TDC,
-              FN-TDC-TSC, V-002, FAM-002, VAR-002. An acronym in brackets in
-              the name is used as it is.
-    WBS code  by MIL-STD-881F Appendix G (the ontology's `wbs_standard`; see
-              `baseline standard`). --wbs takes a whole code or its last number.
-    the rest  one option per attribute of the ontology (--safety-critical,
-              --alias, --os, --description, --role ...), or --set key=value.
+add     Give a name; the rest is worked out when left out:
+          parent    --in ID, or the only possible one
+          id        from the name, in the ontology's form (SYS-FC, SUB-TDC, V-002)
+          WBS code  by MIL-STD-881F Appendix G; a code that departs from it is refused
+          others    one option per ontology attribute, or --set key=value
+        A subsystem must say whether it is safety-critical. A new vehicle gets
+        its family (1.1) and lead variant (1.1.1) unless --bare.
+set     Change an entry's name, attributes, WBS code, id or parent. What refers
+        to it follows. On a document: its name, what it is attached to, its part.
+remove  Take out an entry that has nothing under it and nothing pointing at it.
+undo    Take back the last change (esamkit/edit_history.py); `history` lists them.
 
-WBS codes follow the standard's table, and a code that departs from it is
-refused:
+Before anything is written the result is checked: valid YAML, the entry
+where it was meant to be, no new ontology error, the baseline loads.
+Otherwise nothing is written. The graph is not touched: run `graph reload`.
 
-    vehicle   always 1.0. Every ground vehicle system has its own WBS.
-    family    1.1 Family of Vehicles, then 1.2 Secondary Vehicle. There is no
-              third: 1.3 onwards are the common elements (Systems
-              Engineering, Program Management ...).
-    variant   1.1.1 is the lead variant; 1.1.2, 1.1.3 ... the others.
-    system    the number the table gives its name: "Fire Control" is
-              1.1.1.9, "Hull" 1.1.1.2, a software release 1.1.1.15. A system
-              the table does not name is an "Other Subsystems" element,
-              1.1.1.16 onwards. A number from 1 to 14 can only carry the
-              standard's name for it.
-
-A subsystem must say whether it is safety-critical: that is never guessed.
-
-A new VEHICLE goes under `vehicles:` beside the first one, with its family
-(1.1) and lead variant (1.1.1) so systems can be added to it straight away
-(--bare: just the vehicle). It is a ground vehicle system of its own, so its
-WBS starts at 1.0 again and its codes repeat the first vehicle's; ids, not
-WBS codes, tell the two apart.
-
-Before the file is changed the result is checked: it must still be valid
-YAML, the new entry must sit where it was meant to, the ontology check must
-find no new error, and the baseline must load. Otherwise nothing is written
-and the reason is given. The graph is NOT changed: `graph reload` afterwards
-(or --reload-graph) brings it in step.
-
-`set` changes one entry that is already there (python -m crew.main baseline
-set SUB-DCL ...): its name, any attribute (--set key=value, --unset key, or
-the same options as `add`), its WBS code (the codes under it follow), its id
-(interfaces and documents' attachments follow) or where it sits (--in moves
-it, with everything under it, to another parent). On a document it changes
-the name, what it is attached to and its part. The same checks are made as
-for `add`. `show ID` prints one entry with all it has.
-
-What is NOT an entry of the baseline cannot be changed here, because the
-graph would only put it back at the next reload: a requirement or a test
-case is read out of its document, so the document is what changes (a new
-revision through `review` / `approve`). Interfaces are still typed in the
-file.
-
-`remove` takes out an entry that has nothing under it and nothing pointing
-at it (no children, no documents, no interfaces).
-
-`undo` takes the last change back, whatever it was (an add or a remove), and
-again for the one before: every change these commands write is remembered
-(esamkit/edit_history.py). `history` lists them.
+Requirements and test cases are not baseline entries (they are read out of
+their documents), so they are changed by a new revision of the document.
 """
 
 import json
@@ -92,7 +49,7 @@ from .ontology import _CHILDREN, Ontology, check_baseline, default_ontology, sta
 
 KINDS = {"vehicle": "Vehicle", "family": "VehicleFamily", "variant": "Variant",
          "system": "System", "subsystem": "Subsystem", "function": "Function"}
-PARENT = {child: (parent, key) for parent, (key, child) in _CHILDREN.items()}     # class -> (parent class, list key)
+PARENT = {child: (parent, key) for parent, (key, child) in _CHILDREN.items()}  # class -> (parent class, list key)
 _NUMBERED = {"Vehicle": "V", "VehicleFamily": "FAM", "Variant": "VAR"}
 _VEHICLES_NOTE = "# Further ground vehicle systems, written like `vehicle:` above. Each has its own WBS, from 1.0."
 _NOT_SETTABLE = {"status", "derived_from"}           # written by the diagram reader, not by hand
@@ -380,9 +337,8 @@ def _errors(onto: Ontology, data: dict) -> set[str]:
 
 
 def _write(path: Path, text: str) -> None:
-    """Replace the file's contents, and read them back: a write that did not
-    reach the disk (a read-only file or folder, a full disk) is an error,
-    never a silent success."""
+    """Replace the file's contents and read them back, so a write that did not
+    reach the disk is an error."""
     tmp = path.with_name(path.name + ".tmp")
     try:
         tmp.write_text(text)
@@ -397,8 +353,8 @@ def _write(path: Path, text: str) -> None:
 
 def _commit(path: Path, before: str, after: str, onto: Ontology, dry_run: bool, expect: list[tuple[str, str | None]],
             gone: str | None = None, change: str = "") -> bool:
-    """Check `after` and write it. `expect` = [(id, parent id)] that must be there; `gone` = an id that must not.
-    Returns whether the change can be undone (it is remembered: esamkit/edit_history.py)."""
+    """Check `after` and write it. `expect`: [(id, parent id)] that must be there;
+    `gone`: an id that must not. Returns whether the change can be undone."""
     try:
         data = yaml.safe_load(after)
     except yaml.YAMLError as e:
@@ -431,10 +387,10 @@ def _commit(path: Path, before: str, after: str, onto: Ontology, dry_run: bool, 
 def add(kind: str, name: str, baseline_yaml: Path, onto: Ontology | None = None, parent: str | None = None,
         id: str | None = None, wbs: str | None = None, attributes: dict | None = None, bare: bool = False,
         family_name: str | None = None, variant_name: str | None = None, dry_run: bool = False) -> dict:
-    """Add one entry (for a vehicle: with its first family and lead variant unless `bare`).
+    """Add one entry (a vehicle comes with its first family and lead variant unless `bare`).
 
-    Returns {"id", "class", "name", "parent", "wbs_code", "attributes", "created": [{id, class, name, wbs_code}],
-             "text": the lines added, "baseline": path, "written": bool, "notes": [..]}.
+    Returns {"id", "class", "name", "parent", "wbs_code", "attributes", "created",
+    "text": the lines added, "baseline", "written", "notes"}.
     Raises BaselineEditError, with the file untouched, when something is missing or wrong."""
     onto = onto or default_ontology()
     if kind not in KINDS:
@@ -539,13 +495,13 @@ def remove(eid: str, baseline_yaml: Path, onto: Ontology | None = None, dry_run:
     siblings = [c for c in by_id.values() if c["parent"] == n["parent"] and c["class"] == n["class"] and c["id"] != eid]
     if n["class"] == "Vehicle":                          # the first vehicle is not in the `vehicles:` list
         siblings = [v for v in data.get("vehicles") or [] if v.get("id") != eid]
-    if not siblings:                                     # an empty `key:` would read as null: say it is an empty list
+    if not siblings:  # an empty `key:` would read as null, so write an empty list
         key = "vehicles" if n["class"] == "Vehicle" else PARENT[n["class"]][1]
         i = start - 1
         while i >= 0 and (not lines[i].strip() or lines[i].lstrip().startswith("#")):
             i -= 1
         if i >= 0 and re.fullmatch(rf"\s*{key}:\s*(#.*)?", lines[i]):
-            if n["class"] == "Vehicle":                  # no further vehicles left: the section this command wrote goes too
+            if n["class"] == "Vehicle":  # no vehicles left: remove the section too
                 first = i
                 if first > 0 and lines[first - 1] == _VEHICLES_NOTE:
                     first -= 1
@@ -583,9 +539,9 @@ def standard(onto: Ontology | None = None) -> list[str]:
 
 
 def undo(baseline_yaml: Path, onto: Ontology | None = None, force: bool = False, dry_run: bool = False) -> dict:
-    """Put the baseline back as it was before the last change `add` or `remove` wrote.
-    Refused (BaselineEditError) when the file was edited since, or when the earlier
-    file would fail the ontology check as the ontology now is; `force` restores it anyway."""
+    """Put the baseline back as it was before the last change. Refused when the file
+    was edited since, or when the earlier file would now fail the ontology check;
+    `force` restores it anyway."""
     onto = onto or default_ontology()
     path = Path(baseline_yaml)
 
@@ -608,7 +564,6 @@ def history(baseline_yaml: Path) -> list[dict]:
 # ── Changing one entry ───────────────────────────────────────────────────────
 
 _CHILD_KEYS = tuple(key for key, _ in _CHILDREN.values())
-_DOC_SETTABLE = ("name", "attached_to", "part")
 
 
 def _own_lines(lines: list[str], start: int, base: int) -> tuple[int, int]:
@@ -645,7 +600,7 @@ def _set_line(lines: list[str], start: int, base: int, key: str, value: str | No
 
 
 def describe(eid: str, baseline_yaml: Path) -> list[str]:
-    """One entry of the baseline as lines of text: what it is, its attributes, where it sits, what hangs on it."""
+    """One entry as lines of text: what it is, its attributes, where it sits, what hangs on it."""
     data = yaml.safe_load(Path(baseline_yaml).read_text())
     by_id = {n["id"]: n for n in nodes(data)}
     arts = {a.get("id"): a for a in data.get("artifacts") or []}
@@ -698,13 +653,12 @@ def set_entry(eid: str, baseline_yaml: Path, onto: Ontology | None = None, name:
               wbs: str | None = None, attributes: dict | None = None, unset: list[str] | None = None,
               new_id: str | None = None, parent: str | None = None, part: str | None = None,
               dry_run: bool = False) -> dict:
-    """Change one entry of the baseline: a vehicle, family, variant, system, subsystem or function
-    (its name, WBS code, attributes, id, or where it sits) or a document (its name, what it is
-    attached to, its part).
+    """Change one entry: a tree entry (name, WBS code, attributes, id, parent) or
+    a document (name, what it is attached to, part).
 
-    Returns {"id" (after the change), "class", "changes": [what changed, one line each], "text": the entry's
-    lines as they now are, "notes", "baseline", "written", "undo"}. Raises BaselineEditError, file untouched,
-    when the change is not possible or the result would not pass the checks `add` makes."""
+    Returns {"id" (after the change), "class", "changes", "text", "notes",
+    "baseline", "written", "undo"}. Raises BaselineEditError, with the file
+    untouched, when the change is not possible or fails the checks `add` makes."""
     onto = onto or default_ontology()
     path = Path(baseline_yaml)
     before = path.read_text()
@@ -750,7 +704,7 @@ def set_entry(eid: str, baseline_yaml: Path, onto: Ontology | None = None, name:
         if len(hits) != 1:
             raise BaselineEditError(f"could not find the line `- {{ id: {eid}, ...}}` under artifacts in the baseline file; "
                                     "change it by hand")
-        line = lines[hits[0]]                             # only the fields concerned are rewritten: the rest keeps its spacing
+        line = lines[hits[0]]  # only the fields concerned are rewritten
         if name:
             line, n = re.subn(r"""(\bname:\s*)("(?:[^"\\]|\\.)*"|'[^']*'|[^,}]*?)(\s*[,}])""",
                               lambda m: m[1] + json.dumps(entry["name"], ensure_ascii=False) + m[3], line, count=1)

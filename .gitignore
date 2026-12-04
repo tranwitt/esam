@@ -2,21 +2,21 @@
 .venv/
 __pycache__/
 *.pyc
+.pytest_cache/
 
 # Secrets
 .env
 
-# Large / generated — never commit.
-# (gitignore has no inline comments, so each note sits on its own line.)
-# Staged embedding model (~440 MB); recreate with lessons/00_setup/stage_model.py
+# Generated or large: never commit
+# Staged embedding model (recreate with lessons/00_setup/stage_model.py)
 models/
 # Scratch output from lessons
 var/
-# Air-gap transfer bundle (wheels, models, docker images)
+# Air-gap transfer bundle
 bundle/
-# Personal study notes (private)
+# Private study notes
 notes/
-# What the baseline and ontology commands remember so a change can be undone (esamkit/edit_history.py)
+# Undo history of the baseline and ontology commands
 .history/
-# Crew work area: inbox, run folders, drafts, usage ledger file
+# Crew work area: inbox, runs, drafts, usage
 work/

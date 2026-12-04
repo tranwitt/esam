@@ -1,29 +1,19 @@
 """
-ESAM SE Cockpit (learning build) — the web front end SEs use.
+The SE Cockpit: the web front end, built on esamkit.
 
-The Phase 0 Execution Guide (Step 12) sketches the pilot Cockpit. This build
-grows it one tab at a time, on top of esamkit instead of its own SQL:
-
-    Dashboard   health report (six checks), graph counts, document coverage
-                per subsystem, requirement coverage, interfaces,
-                the last run of each check (e.g. lesson 06's confidence test)
+    Dashboard   health report, graph counts, document coverage, requirements,
+                interfaces, the last run of each check
     Graph       the baseline as a tree, a tree with interface arcs, a network
-    Ontology    what's in the SE vocabulary file, and whether the baseline passes it
-    Tasks       the crew's task list (esam_tasks), reviews waiting for an SE's
-                decision, recent runs with their logs and reports, and a form
-                to queue work. A worker (python -m crew.main worker) does it.
+    Ontology    the SE vocabulary file, and whether the baseline passes it
+    Tasks       the crew's task list, reviews waiting for an SE's decision,
+                recent runs with their logs, and a form to queue work
+                (done by a worker: python -m crew.main worker)
 
-Still to come (see notes/): the health report (Dashboard), the query tab
-(lesson 05 hybrid), and baseline diff / approve.
-
-Run it:
-
-    uvicorn cockpit.app:app --port 8080        # from the esam/ folder
+    uvicorn cockpit.app:app --port 8080        # from the project root
     open http://127.0.0.1:8080
 
-The page itself (static/index.html) has no CDN or font downloads, so it works
-unchanged on the air-gapped pilot VM. The same page can also be written out
-as one self-contained file with the data baked in; see export_snapshot.py.
+The page (static/index.html) downloads nothing, so it works air-gapped. It
+can also be written out as one file with the data baked in: export_snapshot.py.
 """
 
 import json
@@ -137,7 +127,7 @@ def collect(graph: GraphStore, doc_types: list[str], runs: list[dict] | None = N
         "doc_type_names": {t: d.get("name", t) for t, d in onto.document_types.items()},
         "gaps": {t: [r["eid"] for r in graph.artifact_gaps(t)] for t in doc_types},
         "required": required_by_rules(snapshot),
-        "needs": document_needs(snapshot, onto),          # per entry: has it, covered from above, or missing
+        "needs": document_needs(snapshot, onto),  # per entry: has it, covered from above, or missing
         "trace": {"summary": graph.trace_summary(), "untested": graph.untested_requirements()},
         "rules": onto.rules.get("required_documents", []),
         "ontology": ontology_payload(),
@@ -203,10 +193,9 @@ def cockpit(types: str = Query(",".join(DOC_TYPES), description="comma-separated
     return collect(graph, doc_types, last_runs(runs_dsn), runs_dsn)
 
 
-# ── Tasks tab ───────────────────────────────────────────────────────────────
-# The Cockpit listens on 127.0.0.1 in this build. Before it is reachable by
-# others (the pilot), these endpoints need the pilot's sign-on: an approval
-# records the name the SE types, and nothing here checks who they are.
+# ── Tasks tab ────────────────────────────────────────────────────────────────
+# This build listens on 127.0.0.1 only. Before others can reach it, these
+# endpoints need sign-on: an approval records the name the SE types, unchecked.
 
 def _queue(dsn: str):
     from esamkit.tasks import TaskQueue

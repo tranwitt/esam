@@ -1,25 +1,21 @@
 """
-Pipeline B's deterministic core: an SRS drafted from an SE's brief, checked
-against the standards it claims to follow, and packaged as evidence.
+Pipeline B without the agents: an SRS drafted from an SE's brief, checked,
+and packaged as evidence.
 
-  brief       The SE's authoring brief (YAML): the document to write, the
-              sources it derives from, and the safety assessment: for each
-              safety-significant function (SSF), the severity (MIL-STD-882E
-              Table I) and software control category (Table IV) the SE and the
-              safety engineer assessed. ESAM never assesses safety itself.
-  check_brief The SwCI of each SSF from Table V, its level-of-rigor tasks, and
-              where the brief disagrees with the baseline.
-  check_srs   The draft against DI-IPSC-81433A (outline), the ontology and SE
-              manual §9.4 (requirement form and attributes; software
-              requirements only, ids SW-SRS-…, each sitting under a system
-              requirement an SSDD in the graph states), the brief (every
-              SSF implemented, SwCI as assessed), the sources (every section
-              accounted for), the graph (every interface addressed) and the
-              standards library (every Basis citation real). Findings name the
-              rule they apply. ISO/IEC/IEEE 29148 checks are ESAM heuristics
-              named after its characteristics, not the standard's text.
-  evidence_pack  Compliance matrix, traceability matrix and an index with
-              provenance. It supports a certification; it is not one.
+  brief          The SE's YAML: the document to write, its sources, and the
+                 safety assessment (severity and software control category
+                 per safety-significant function). ESAM never assesses safety.
+  check_brief    The SwCI of each function from MIL-STD-882E Table V, its
+                 level-of-rigor tasks, and where the brief and baseline disagree.
+  check_srs      The draft against: the DI-IPSC-81433A outline; the
+                 requirement form (software requirements only, SW-SRS-… ids,
+                 each under a system requirement an SSDD states); the brief;
+                 the sources (every section accounted for); the graph (every
+                 interface addressed); the standards library (every Basis
+                 citation real). Each finding names its rule. The
+                 ISO/IEC/IEEE 29148 checks are ESAM's own heuristics.
+  evidence_pack  Compliance matrix, traceability matrix and an index. It
+                 supports a certification; it is not one.
 """
 
 import csv
@@ -166,9 +162,9 @@ def draft_sections(text: str) -> dict[str, dict]:
 
 
 def system_requirements_for(graph, owner: str) -> list[dict]:
-    """The system requirements a software requirement of `owner` (a subsystem) may sit under: those stated
-    in an SSDD attached to what the subsystem is part of (its system, its variant), nearest first, then the
-    rest of the graph's. [{"id", "text", "document", "allocated_to", "traced_by": [software requirement ids]}]"""
+    """The system requirements a software requirement of subsystem `owner` may sit
+    under: those of SSDDs on its system or variant first, then the rest.
+    [{"id", "text", "document", "allocated_to", "traced_by": [software requirement ids]}]"""
     snap = graph.snapshot()
     parent = {e["from_eid"]: e["to_eid"] for e in snap["edges"] if e["type"] == "PART_OF"}
     above, cur = [], owner
@@ -215,10 +211,10 @@ def check_srs(text: str, brief: dict, assessment: dict, graph: GraphStore, lib: 
                         "DI-IPSC-81433A 3"))
 
     # Requirements: form and attributes.
-    prefix = doc["id"].rsplit("-", 1)[0] + "-"                      # "SRS-ENG-": what every requirement id of this document carries
+    prefix = doc["id"].rsplit("-", 1)[0] + "-"  # "SRS-ENG-"
     rules = classification_rules()
-    sw_form = f"{rules['id_marker'].get('software', 'SW')}-{prefix}"            # "SW-SRS-ENG-": an SRS holds software requirements only
-    ssdd = stated_in(rules)["system"].upper()                                    # where system requirements are stated: "SSDD"
+    sw_form = f"{rules['id_marker'].get('software', 'SW')}-{prefix}"  # "SW-SRS-ENG-"
+    ssdd = stated_in(rules)["system"].upper()  # "SSDD"
     pattern = onto.classes["Requirement"]["id_pattern"]
     read = {v.eid for v in reqs}
     for m in _BOLD_ITEM.finditer(text):         # looks like a requirement, but ESAM can't read it as one
@@ -238,8 +234,7 @@ def check_srs(text: str, brief: dict, assessment: dict, graph: GraphStore, lib: 
         if not re.match(pattern, rid) or not id_parts(rid)[1].startswith(prefix):      # the SW- marker aside
             F.append(_f("error", "requirement id", rid, f"renumber it {sw_form}010 to {sw_form}099; 001-009 are document "
                         f"numbers: {doc['id']} is this document; the form is {pattern}", "ontology Requirement.id_pattern"))
-        # An SRS holds software requirements only (ontology requirement_classification.stated_in). A requirement
-        # whose id, Level: line or wording says "system" does not belong in the draft: it is stated in the SSDD.
+        # An SRS holds software requirements only: a system requirement belongs in the SSDD.
         marker = id_parts(rid, rules)[0]
         if p.get("level_as_written"):
             F.append(_f("error", "requirement level", rid, f"Level: {p['level_as_written']!r} is not 'system' or 'software'",
@@ -294,7 +289,7 @@ def check_srs(text: str, brief: dict, assessment: dict, graph: GraphStore, lib: 
         if not traces:
             F.append(_f("error", "traceability", rid, "no Traces to attribute", "DI-IPSC-81433A 5a"))
         for t in traces:
-            ok = t in ssf or t in graph_ids or t in src_secs or t in read       # `read`: a requirement of this draft (its parent)
+            ok = t in ssf or t in graph_ids or t in src_secs or t in read  # `read`: a requirement of this draft
             if not ok and (m := _SOURCE_REF.match(t)) and m["doc"] in src_secs:
                 ok = m["sec"] is None or m["sec"] in src_secs[m["doc"]]
             if not ok:
@@ -323,8 +318,7 @@ def check_srs(text: str, brief: dict, assessment: dict, graph: GraphStore, lib: 
             if not r["ok"]:
                 F.append(_f("error", "standards trace", rid, f"Basis {b!r}: {r['reason']}", "standards library"))
 
-    # Flow-down: every software requirement sits under a system requirement, and system requirements come
-    # from an SSDD already in the graph. The ones stated for what this subsystem is part of are offered.
+    # Every software requirement must sit under a system requirement that an SSDD in the graph states.
     in_graph = {v["eid"]: v["props"] for v in graph.snapshot()["vertices"] if v["label"] == "Requirement"}
     available = system_requirements_for(graph, doc["attached_to"])
     offer = ("System requirements stated for what this subsystem is part of: "
@@ -372,7 +366,7 @@ def check_srs(text: str, brief: dict, assessment: dict, graph: GraphStore, lib: 
                               **{k: v.props.get(k) for k in
                                  ("text", "verification", "safety", "timing", "traces_to", "basis")}} for v in reqs],
             "levels": {lv: sum(v.props["level"] == lv for v in reqs) for lv in ("system", "software")},
-            # what each software requirement sits under, and the system requirements the SSDDs offer this subsystem
+            # what each software requirement sits under, and the system requirements on offer
             "parents": {v.eid: [x for x in v.props.get("traces_to") or [] if in_graph.get(x, {}).get("level") == "system"]
                         for v in reqs},
             "system_requirements": available,

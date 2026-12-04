@@ -1,25 +1,21 @@
 """
 Undo for the baseline and ontology commands.
 
-Every change `python -m crew.main baseline ...` or `... ontology ...` writes
-is remembered: the file as it was before, what the command did, and a
-fingerprint of the file as the command left it. The record sits beside the
-file, in `.history/<file name>/` (not under version control; the last 100
-changes are kept).
+Every change those commands write is remembered: the file as it was before,
+what the command did, and a fingerprint of the file as the command left it.
+The records are beside the file in `.history/<file name>/` (not under
+version control; the last 100 are kept).
 
-    python -m crew.main baseline history       # the changes that can be undone, newest first
-    python -m crew.main baseline undo          # take the newest one back; again for the one before
+    python -m crew.main baseline history       # newest first
+    python -m crew.main baseline undo          # take the newest back
     python -m crew.main ontology history
     python -m crew.main ontology undo
 
-`undo` puts the file back exactly as it was before that change, to the
-byte. It does so only when the file is still as the command left it. If
-the file was edited since (by hand, by the diagram reader, by the intake
-pipeline), undoing would throw that edit away, so it is refused and the
-edit is named as the reason; --force restores the earlier file all the
-same. `git` remains the record of everything else.
+`undo` restores the file exactly, but only while it is still as the command
+left it. If it was edited since, undoing would lose that edit, so it is
+refused; --force restores the earlier file anyway.
 
-No model, no database; the graph is not touched (graph reload afterwards).
+No model, no database. The graph is not touched (run `graph reload`).
 """
 
 import hashlib
@@ -75,10 +71,9 @@ def entries(path: Path) -> list[dict]:
 def undo(path: Path, force: bool = False, dry_run: bool = False, check=None) -> dict:
     """Put the file back as it was before the newest remembered change.
 
-    `check(text)` may return a list of problems the restored file would have
-    (it is asked before anything is written; with problems the undo is
-    refused unless `force`). Returns {"change", "when", "written", "edited_since",
-    "problems", "left": how many more can be undone after this one, "file"}."""
+    `check(text)` may return problems the restored file would have; with any,
+    the undo is refused unless `force`. Returns {"change", "when", "written",
+    "edited_since", "problems", "left": how many more can be undone, "file"}."""
     path = Path(path)
     found = entries(path)
     if not found:

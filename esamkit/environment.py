@@ -1,29 +1,18 @@
 """
-Step 0: what does THIS environment offer?
+What does this environment offer?
 
-The same ESAM code runs on a learning laptop, on the IL5 pilot (gateway
-models, VM-1 PostgreSQL, no internet) and later with JanusGraph. A profile
-(config/environments/<name>.yaml) DECLARES what a place should have; the
-probes here CHECK it, and `capabilities()` turns the result into the list of
-tools the crew may use. A tool whose service is down is never handed to an
-agent, so the crew says "the graph is unavailable" instead of failing halfway.
+The same code runs on a laptop, on the IL5 pilot and later with JanusGraph.
+A profile (config/environments/<name>.yaml) says what a place should have,
+the probes here check it, and `capabilities()` turns the result into the
+tools the crew may use. A tool whose service is down is not given to an agent.
 
     python -m esamkit.environment                 # profile from ESAM_ENV (default: local)
     python -m esamkit.environment --env pilot-il5 --no-network
 
-Secrets are named, never stored: a profile gives the NAME of an environment
-variable (or a line in esam/.env) and probes report only "set" / "missing".
-Probes never load the embedding model and never spend chat tokens: an LLM
-endpoint is checked by listing its models (every fallback endpoint too), and
-an embeddings endpoint by embedding two words, which also proves the model
-name and tells the vector size.
-
-Model endpoints in a profile (the rules are in esamkit/llm.py):
-
-    llm.roles.<role>.api         chat (default) | responses | auto
-    llm.roles.<role>.fallbacks   endpoints tried in order when a call fails;
-                                 each states only what differs from the primary
-    embeddings.model / .base_url the embedding model and where it runs
+Secrets are named, never stored: a profile gives a variable's name, and
+probes report only "set" or "missing". Probes spend no chat tokens and never
+load the local embedding model: a model endpoint is checked by listing its
+models, an embeddings endpoint by embedding two words.
 """
 
 import argparse
@@ -100,12 +89,8 @@ def _env(name: str | None) -> str:
 
 
 def _pick(spec: dict, key: str):
-    """A profile value that .env may set: `<key>_env` names a variable which,
-    when set, is used; otherwise the value written under `<key>`.
-
-        model: gpt-5.1
-        model_env: ESAM_REASONING_MODEL      # set it in .env and it replaces gpt-5.1
-    """
+    """A profile value that .env may override: the variable named by `<key>_env`
+    when it is set, else the value written under `<key>`."""
     return _env(spec.get(f"{key}_env")) or spec.get(key) or ""
 
 
@@ -118,9 +103,8 @@ ROLE_ALIASES = {"coding": ("coding", "code")}       # `code` was the role's firs
 
 
 def role_spec(profile: dict, role: str) -> dict | None:
-    """The profile's entry for a role, as written, or None when the role has
-    no model. `coding` and `vision` are optional roles: with no model (none
-    written, and the variable `model_env` names not set) they do not exist."""
+    """The profile's entry for a role, or None when the role has no model
+    (`coding` and `vision` are optional)."""
     roles = (profile.get("llm") or {}).get("roles") or {}
     spec = next((roles[k] for k in ROLE_ALIASES.get(role, (role,)) if roles.get(k)), None)
     if not spec or (role != "reasoning" and not _pick(spec, "model")):
@@ -134,12 +118,10 @@ def _concrete(spec: dict) -> dict:
 
 
 def _fallback_specs(spec: dict) -> tuple[list[dict], list[str]]:
-    """(usable fallbacks as concrete values, why the others are skipped).
-    Fallbacks come from the profile's `fallbacks:` list and from the numbered
-    variables under `fallbacks_env` (ESAM_REASONING_FALLBACK -> _1_BASE_URL,
-    _1_API_KEY, _1_MODEL, _1_API, then _2_ ...). A fallback that names a
-    variable which is not set is not configured: it is skipped, never quietly
-    pointed at the primary endpoint."""
+    """(usable fallbacks, why the others are skipped). Fallbacks come from the
+    profile's `fallbacks:` list and from the numbered variables under
+    `fallbacks_env` (ESAM_REASONING_FALLBACK_1_BASE_URL ...). One that names an
+    unset variable is skipped, never pointed at the primary endpoint."""
     usable, skipped = [], []
     for i, fb in enumerate(spec.get("fallbacks") or [], 1):
         missing = [fb[k] for k in ("base_url_env", "api_key_env") if fb.get(k) and not _env(fb[k]) and not fb.get(k[:-4])]
@@ -154,10 +136,8 @@ def _fallback_specs(spec: dict) -> tuple[list[dict], list[str]]:
 
 
 def role_endpoint(profile: dict, role: str) -> tuple[dict, list[dict], list[str]] | None:
-    """(primary, fallbacks, skipped fallbacks) for a role, as concrete values.
-    Reasoning and coding are separate: neither takes anything from the other.
-    Only the vision role borrows: whatever it leaves unset (URL, key, API,
-    fallbacks) comes from the reasoning role, so it may state just a model."""
+    """(primary, fallbacks, skipped fallbacks) for a role. Reasoning and coding
+    share nothing. Vision takes whatever it leaves unset from reasoning."""
     spec = role_spec(profile, role)
     if not spec:
         return None
@@ -209,24 +189,14 @@ def resolve(profile: dict) -> dict:
 
 
 def embedding_choice(profile: dict, base: Settings = default_settings) -> dict:
-    """Which embedding model this profile uses and where it runs.
-
-        embeddings:
-          backend: auto | local | openai | none   # auto: an endpoint if a URL is set, else local
-          model: BAAI/bge-base-en-v1.5            # (model_id is the older name)
-          model_env: ESAM_EMBED_MODEL             # a variable that overrides `model` when set
-          base_url: https://host/v1               # or base_url_env: ESAM_EMBED_BASE_URL
-          api_key_env: ESAM_EMBED_API_KEY
-          model_dir: models/bge-base-en-v1.5      # local backend; default models/<model name>
-          dimensions: 768                         # endpoint backend, optional
-    """
+    """Which embedding model this profile uses and where it runs
+    (the `embeddings:` section; see config/environments/local.yaml)."""
     emb = profile.get("embeddings") or {}
     url = _pick(emb, "base_url")
     backend = emb.get("backend", base.embed_backend)
-    if backend == "auto":                                     # ESAM_EMBED_BACKEND, else by whether there is a URL
+    if backend == "auto":  # by ESAM_EMBED_BACKEND, else by whether there is a URL
         backend = os.getenv("ESAM_EMBED_BACKEND") or ("openai" if url else "local")
-    # The model: the variable the profile names, when set. An endpoint set up under the older names
-    # (ESAM_OPENAI_*) has its model in ESAM_OPENAI_EMBED_MODEL: that, not the local model the profile writes.
+    # An endpoint set up under the older names has its model in ESAM_OPENAI_EMBED_MODEL.
     old_name = os.getenv("ESAM_OPENAI_EMBED_MODEL", "") if backend == "openai" and emb.get("model_env") else ""
     model = _env(emb.get("model_env")) or old_name or emb.get("model") or emb.get("model_id") or ""
     model_dir = Path(_pick(emb, "model_dir") or (default_model_dir(model) if model else base.embed_model_dir))
@@ -271,7 +241,7 @@ def settings_for(profile: dict, base: Settings = default_settings) -> Settings:
         out = replace(out, chat_base_url=p["base_url"], chat_api_key=p["api_key"] or base.chat_api_key,
                       chat_model=p["model"] or base.chat_model, chat_api=p["api"] or base.chat_api,
                       chat_fallbacks=_fallback_items(reasoning[1]))
-    # The profile decides which optional roles exist: one it does not configure is off, whatever the base says.
+    # A role the profile does not configure is off.
     p, fallbacks = (coding[0], coding[1]) if coding else ({}, [])
     out = replace(out, coding_model=p.get("model", ""), coding_base_url=p.get("base_url", ""),
                   coding_api_key=p.get("api_key", ""), coding_api=p.get("api") or "chat",
@@ -284,13 +254,8 @@ def settings_for(profile: dict, base: Settings = default_settings) -> Settings:
 
 
 def switch(value, default: str = "off") -> str:
-    """A profile on/off setting as "on" or "off".
-
-    YAML reads a bare `off`, `no` or `false` as the boolean False (and `on`,
-    `yes`, `true` as True), so `crewai: off` arrives as False, not "off".
-    Comparing it with the string "off" never matched: telemetry was never
-    turned off. Booleans, quoted strings and a missing value all work here.
-    """
+    """A profile on/off setting as "on" or "off". YAML reads a bare `off` as the
+    boolean False, so booleans, strings and a missing value are all accepted."""
     if value is None:
         return default
     if isinstance(value, bool):
@@ -311,14 +276,10 @@ def decline_first_run_traces() -> bool:
     """Record "no" to CrewAI's first-run trace offer, as typing N would.
 
     On a project's first run CrewAI collects a trace (prompts, tool output,
-    document text) and asks whether to upload it. That check
-    (should_auto_collect_first_time_traces, CrewAI 1.15) reads neither
-    CREWAI_TRACING_ENABLED nor Crew(tracing=False), so the variables above do
-    not stop it: one "y" sends the run to CrewAI. Once a "no" is recorded, it
-    never collects again. CrewAI keeps the answer per project folder
-    (~/.local/share/<folder>/.crewai_user.json); an answer already recorded is
-    left alone. Returns True when this call recorded the "no".
-    """
+    document text) and asks whether to upload it. The telemetry variables do not
+    stop that check (CrewAI 1.15); a recorded "no" does. CrewAI keeps the answer
+    per project folder, and one already recorded is left alone.
+    Returns True when this call recorded the "no"."""
     try:
         from crewai.events.listeners.tracing.utils import is_first_execution, mark_first_execution_done
     except ImportError:
@@ -535,9 +496,8 @@ def _endpoint_state(profile: dict, base_url: str, model: str, key: str, key_name
 
 
 def probe_llm(profile: dict, r: dict, role: str, network: bool) -> Probe:
-    """The role's primary endpoint, then its fallbacks. The role is usable
-    (ok or warning) if any of its endpoints is: 'warning' when calls will
-    start on a fallback because the primary is down or not configured."""
+    """The role's primary endpoint, then its fallbacks. The role is usable if any
+    endpoint is; a warning means calls will start on a fallback."""
     spec = r["roles"].get(role)
     name = f"llm.{role}"
     if spec is None:

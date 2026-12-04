@@ -24,16 +24,15 @@ Change the ontology from the command line, without editing YAML.
     python -m crew.main ontology remove rule 4                 # the number `ontology show rules` gives
     python -m crew.main ontology remove word software bootloader
 
-    python -m crew.main ontology undo                          # take the last change back; again for the one before
-    python -m crew.main ontology history                       # the changes that can be undone
-    (each takes --env <profile>; `python -m crew.ontology_admin ...` is the same thing)
+    python -m crew.main ontology undo | history
+    (each takes --env <profile>)
 
-  --dry-run       show the change, write nothing.
-  --force         write a change even though the baseline then fails the ontology check.
-  --keep-version  leave metadata.version as it is (otherwise it goes up one step).
+    --dry-run       show the change; write nothing.
+    --force         write even if the baseline then fails the ontology check.
+    --keep-version  leave metadata.version as it is (otherwise it goes up one step).
 
-What is checked before anything is written, and what cannot be changed from
-here: esamkit/ontology_edit.py. No agent, no model.
+The checks, and what cannot be changed from here: esamkit/ontology_edit.py.
+No agent, no model.
 """
 
 import argparse

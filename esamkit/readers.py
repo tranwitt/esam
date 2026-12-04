@@ -1,27 +1,25 @@
 """
-Document readers: every supported file becomes markdown text.
+Document readers: every supported file becomes markdown.
 
-ESAM's chunker, header reader and traceability reader all work on markdown
-(SE manual §9). This module is the one place that knows about file formats:
+The rest of ESAM works on markdown. This module is the one place that knows
+about file formats:
 
     .md .markdown .txt      read as they are
-    .docx .docm             Word (Office Open XML): built-in reader (word_docx.py)
-    .doc                    Word 97-2003: LibreOffice when installed, otherwise
-                            the built-in reader (word_doc.py). ESAM_DOC_CONVERTER
-                            = auto | libreoffice | builtin
-    .rtf                    LibreOffice when installed, otherwise text only
+    .docx .docm             built-in reader (word_docx.py)
+    .doc                    LibreOffice when installed, else the built-in reader
+                            (word_doc.py); ESAM_DOC_CONVERTER = auto | libreoffice | builtin
+    .rtf                    LibreOffice when installed, else text only
     .png .jpg .jpeg .gif .webp .bmp .tif .tiff .svg
                             a picture is a document of one figure
 
-and pictures INSIDE a Word or markdown document become figure blocks in the
-text (esamkit/diagrams.py), so a diagram's content can be found by search.
+Pictures inside a Word or markdown document become figure blocks in the text
+(esamkit/diagrams.py), so a diagram's content can be searched.
 
-The file's first bytes decide how it is read, not its name: a .docx saved
-with a .doc extension, or an RTF file named .doc, is read as what it is.
+The file's first bytes decide how it is read, not its name.
 
     from esamkit.readers import convert, read_document
-    result = convert(path)            # text + how it was read + every picture
-    text = read_document(path)        # just the text, pictures not described
+    result = convert(path)            # text, how it was read, every picture
+    text = read_document(path)        # just the text; pictures not described
 
     python -m esamkit.readers path/to/file.doc      # print the markdown and the report
 """
@@ -53,10 +51,10 @@ class Converted:
     text: str                               # markdown
     source_format: str                      # markdown | text | docx | doc | rtf | picture
     converter: str                          # how it was read, in words
-    figures: list[dict] = field(default_factory=list)     # one record per picture (diagrams.figure_block)
+    figures: list[dict] = field(default_factory=list)  # one record per picture
     notes: list[str] = field(default_factory=list)        # what was lost or assumed
     changed: bool = True                    # False: `text` is exactly the file's own text
-    pictures: list = field(default_factory=list, repr=False)      # the Picture objects, in order (not part of report())
+    pictures: list = field(default_factory=list, repr=False)  # the Picture objects, in order
 
     def report(self) -> dict:
         """What the intake review shows the SE about the conversion."""
@@ -152,9 +150,8 @@ def _word(data: bytes, kind: str, s: Settings, figures: _Figures) -> tuple[str, 
 
 
 def _markdown(text: str, base: Path, s: Settings, figures: _Figures) -> str:
-    """Markdown whose pictures (`![alt](file.png)`) are followed by a figure
-    block. Only files inside the document's own folder are read: a document
-    cannot point ESAM at /etc/passwd or at a URL."""
+    """Markdown with a figure block after each picture (`![alt](file.png)`).
+    Only files inside the document's own folder are read."""
     root = base.resolve()
     out, n = [], 0
     for para in re.split(r"(\n\s*\n)", text):
@@ -174,10 +171,9 @@ def _markdown(text: str, base: Path, s: Settings, figures: _Figures) -> str:
 def convert(path: Path, s: Settings = default_settings, diagrams: bool = True, title: str | None = None) -> Converted:
     """Read any supported document as markdown.
 
-    `diagrams=False` keeps each picture's name, caption and alt text but
-    does not look at it (no model call, no OCR): for readers that only need
-    the document's structure. `title` names a picture file that is a
-    document by itself ("ICD-BRK-002 — Brake bus topology")."""
+    `diagrams=False` keeps each picture's name, caption and alt text but does
+    not look at it (no model call, no OCR). `title` names a picture file that
+    is a document by itself."""
     path = Path(path)
     if not path.is_file():
         raise FileNotFoundError(f"no such document: {path}")

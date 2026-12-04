@@ -1,19 +1,18 @@
 """
-The baseline health report: what is changing is the Diff Matrix's job; this
-says what is still MISSING or WRONG. Six checks (SE manual §5.2):
+The baseline health report: what is still missing or wrong. Six checks:
 
-  1 required documents   per subsystem, from the ontology's rules
-  2 interfaces           links whose receiving end has no interface document,
-                         messages with no origin, confirmed links citing no ICD
-  3 awaiting SE review   candidate links
-  4 traceability         requirements no test verifies; tests citing unknown requirements
-  5 integrity  (BLOCKS)  baseline vs ontology, files vs baseline, graph vs
+  1 required documents   from the ontology's rules
+  2 interfaces           a receiving end with no interface document, a message
+                         with no origin, a confirmed link citing no ICD
+  3 awaiting SE review   candidate links and entries
+  4 traceability         requirements no test verifies; tests citing unknown
+                         requirements; software requirements with no system requirement
+  5 integrity (blocks)   baseline vs ontology, files vs baseline, graph vs
                          baseline, searchable chunks vs documents
-  6 roll-up              walks UP the tree: % of required documents per
-                         system, variant, vehicle
+  6 roll-up              % of required documents per system, variant, vehicle
 
-Checks 1-4 and 6 report: gaps are normal mid-programme. Check 5 means the
-load itself is broken, so it blocks approval.
+Checks 1-4 and 6 only report: gaps are normal mid-programme. Check 5 means
+the load itself is broken, so it blocks approval.
 
     python -m esamkit.health       # print the report; exit 1 if anything blocks
 
@@ -60,9 +59,8 @@ def health_report(graph: GraphStore, onto: Ontology, baseline_data: dict, docume
         if e["type"] == "HAS_ARTIFACT":
             has.setdefault(e["from_eid"], {})[V[e["to_eid"]]["props"].get("artifact_type")] = e["to_eid"]
 
-    # 1. Required documents, from the rules: for every subsystem, and for every system and variant a rule names.
-    # A missing document on a safety-critical SUBSYSTEM is the safety-critical gap; one on a system or a variant
-    # is reported with the rest.
+    # 1. Required documents. Only a missing document on a safety-critical
+    # subsystem counts as a safety-critical gap.
     needs = document_needs(snap, onto)
     f1 = [_f(eid, (f"{name(eid)} has no {t.upper()}" if n["class"] == "Subsystem" else
                    f"{n['class'].lower()} {name(eid)} has no {t.upper()}, on itself or on what it is part of")
@@ -100,7 +98,7 @@ def health_report(graph: GraphStore, onto: Ontology, baseline_data: dict, docume
     f4 = [_f(r["eid"], f"{r.get('level') or level_of_id(r['eid']) or 'system'} requirement: no test case verifies it "
                        f"({r['subsystem']}, {r['document']})", sc(r["subsystem"]))
           for r in graph.untested_requirements()]
-    # one level below: a software requirement hangs under the system requirement it derives from
+    # software requirements with no system requirement
     for e in without_parent({r: V[r]["props"] for r in reqs}):
         f4.append(_f(e, "software requirement with no system requirement above it: no system requirement an SSDD states "
                         f"is joined to it ({V[e]['props'].get('subsystem')}, {V[e]['props'].get('source_artifact')})",
@@ -140,8 +138,7 @@ def health_report(graph: GraphStore, onto: Ontology, baseline_data: dict, docume
         f5.append(_f(a, f"{chunks_by_artifact[a]} searchable chunks for a document the baseline doesn't list"))
     warnings = [_f(x.where, x.message) for x in check_baseline(onto, baseline_data, documents_dir) if x.level == "warning"]
 
-    # 6. Roll-up: walk UP from each entry that needs documents and add its required/present to everything above it,
-    # and (for a system or a vehicle, which is itself a row) to itself.
+    # 6. Roll-up: add each entry's required/present counts to itself and to everything above it.
     roll: dict[str, dict] = {}
     for s, n in needs.items():
         req = n["required"]

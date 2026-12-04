@@ -1,56 +1,37 @@
 """
 Traceability: requirements and test cases as vertices of the graph.
 
-The baseline lists DOCUMENTS. Inside an SRS are the requirements; inside an
-STD are the test cases, each with a `Verifies:` line (SE manual §9). This
-module reads them out, deterministically (no AI), and turns them into:
+The baseline lists documents. This module reads the requirements out of each
+SRS and SSDD and the test cases out of each STD (no AI), and adds:
 
-    Requirement ──SPECIFIED_IN──► DesignArtifact (its SRS, or its SSDD)
-    Requirement ──ALLOCATED_TO──► what the document is attached to (the SRS's subsystem; the SSDD's system or variant)
-    Requirement ──DERIVED_FROM─────► Requirement    (software requirement -> the system requirement it sits under)
-    Requirement ──SOURCED_FROM──► DesignArtifact (a document on its `Traces to:` line, with the sections cited)
-    TestCase    ──SPECIFIED_IN──► DesignArtifact (its STD)
+    Requirement ──SPECIFIED_IN──► its document (SRS or SSDD)
+    Requirement ──ALLOCATED_TO──► what that document is attached to
+    Requirement ──DERIVED_FROM──► Requirement   (software -> system)
+    Requirement ──SOURCED_FROM──► a document named on its `Traces to:` line
+    TestCase    ──SPECIFIED_IN──► its STD
     TestCase    ──VERIFIES──────► Requirement
 
-Every requirement is a SYSTEM requirement (what a system, or the variant,
-must do, whatever mix of hardware and software does it) or a SOFTWARE
-requirement (what the software itself must do). The DOCUMENT decides which
-(the ontology's `requirement_classification.stated_in`):
+Levels. The document decides a requirement's level:
 
-    a system requirement is stated in an SSDD   SYS-SSDD-SUSP-040
-    a software requirement is stated in an SRS  SW-SRS-BRK-010   (an unmarked SRS-BRK-011 is accepted)
+    SSDD -> system requirement     SYS-SSDD-SUSP-040
+    SRS  -> software requirement   SW-SRS-BRK-010   (SRS-BRK-011 is accepted)
 
-An SRS holds software requirements only. Each requirement carries `level`
-and `level_source` ("document"). The id and the wording are cross-checks: an
-id that announces the other level (a `SYS-` id in an SRS), a `Level:` on the
-attribute line, or the subject of the "shall" ("the software shall" in an
-SSDD) that disagrees is recorded as `level_expected` and reported by the
-review, so a requirement written in the wrong document is noticed.
+The id, a `Level:` attribute and the wording ("the software shall") are
+cross-checks. When one disagrees with the document it is kept as
+`level_expected`, and the review reports a requirement in the wrong document.
 
-A software requirement is DERIVED FROM a system requirement and sits one level
-below it: the two are joined by one DERIVED_FROM link, software -> system. Either document
-may state it: the software requirement names the system requirement on its
-`Traces to:` line (`Traces to: SYS-SSDD-SUSP-040`), or the system
-requirement names the SRS requirements that implement it on its own
-(`Traces to: SW-SRS-BRK-010, SW-SRS-BRK-011`). That answers "which system
-requirements has no software requirement picked up?" and "which software
-requirements have no system requirement above them?".
+Derivation. A software requirement sits one level below a system requirement.
+The link is written on the `Traces to:` line of either one and always stored
+software -> system.
 
-A requirement whose `Traces to:` names a DOCUMENT ("SSDD-LTV-001 §4",
-"ICD-BRK-001 §2.1") gets a SOURCED_FROM link to that document, carrying
-the sections it cites. That is how a requirement written for one subsystem
-points back to the system-level or variant-level design description (or the
-ICD) it was derived from, and how "what was derived from this SSDD?" is
-answered from the graph (`derived_from`). The link is made only to a
-document the baseline lists; a document cited but not ingested yet is
-reported (`sources_not_in_graph`) and linked at the next graph reload after
-it is.
+Sources. A document on a `Traces to:` line ("SSDD-LTV-001 §4") becomes a
+SOURCED_FROM link with the sections cited. A document that is not in the
+baseline yet is reported (`sources_not_in_graph`) and linked once it is.
 
-Every extracted vertex records `source_artifact` (the document it came
-from), so reloading a document first removes what its previous revision
-contributed: a deleted requirement doesn't linger.
+Reloading. Every vertex records `source_artifact`, so reloading a document
+first removes what its previous revision contributed.
 
-The formats it reads are the ones the manual asks SEs to write:
+What it reads:
 
     in an SSDD:
     - **SYS-SSDD-SUSP-040** The Suspension/Steering system shall prevent wheel lock-up ...
@@ -61,6 +42,7 @@ The formats it reads are the ones the manual asks SEs to write:
       (continuation lines indented)
       Verification: T | Traces to: SYS-SSDD-SUSP-040
 
+    in an STD:
     ## TC-BRK-011 — Pressure release time on incipient wheel lock-up
     Verifies: SW-SRS-BRK-011.
     Method: Test.
@@ -81,13 +63,13 @@ _SECTION = re.compile(r"^#{2,6}\s+(?P<title>.+)$")
 _TC_HEAD = re.compile(r"^#{2,6}\s+(?P<id>TC-[A-Z0-9]+-\d{3})\s*[—–-]\s*(?P<title>.+)$")
 _FIELD = re.compile(r"^(?P<key>Verifies|Method|Steps|Pass criteria):\s*(?P<value>.*)$", re.I)
 _ID = re.compile(rf"\b{ID_FORM}\b")
-# A requirement's id: 010-099 after SRS-<code>- or SSDD-<code>-; 001-009 are documents (the ontology's Requirement.id_pattern).
+# A requirement id ends in 010-099; 001-009 are documents.
 _REQUIREMENT = re.compile(r"^((SYS|SW)-)?(SRS|SSDD)-[A-Z0-9]+-0[1-9]\d$")
-# One entry of a Traces to: line that points at a document, with or without a section: "SSDD-LTV-001 §4", "ICD-BRK-001".
+# A document on a Traces to: line, with an optional section: "SSDD-LTV-001 §4".
 _DOC_REF = re.compile(rf"(?P<doc>{ID_FORM})(?:\s*§\s*(?P<sec>\d+(?:\.\d+)*))?")
-# The attribute line under a requirement (SE manual §9.4):
+# The attribute line under a requirement:
 #   Safety: SwCI 2 | Timing: 20 ms max | Verification: T | Traces to: SSF-ENG-01 | Basis: MIL-STD-882E 4.4.2
-#   `Derived from:` is read as `Traces to:` (a software requirement may say "Derived from: SYS-SSDD-SUSP-040").
+# `Derived from:` means the same as `Traces to:`.
 _ATTR = re.compile(r"^(?P<key>Safety|Timing|Verification|Traces to|Derived from|Basis|Level):\s*(?P<value>.*)$", re.I)
 _LISTS = {"traces_to", "basis", "verification"}
 _SAME_AS = {"derived_from": "traces_to"}
@@ -129,7 +111,7 @@ DEFAULT_CLASSIFICATION = {"order": ["system", "software"], "stated_in": {"system
 
 
 def classification_rules() -> dict:
-    """The ontology's `requirement_classification` (the built-in one if the ontology cannot be read)."""
+    """The ontology's `requirement_classification`, or the built-in one if it cannot be read."""
     try:
         from .ontology import default_ontology
         rules = default_ontology().requirement_classification()
@@ -139,7 +121,7 @@ def classification_rules() -> dict:
 
 
 def level_above(level: str | None, rules: dict | None = None) -> str | None:
-    """The level a requirement of `level` sits one below: "system" for "software", None for the top level."""
+    """The level one above `level`: "system" for "software", None for the top."""
     order = (rules or classification_rules()).get("order") or list(LEVELS)
     return order[order.index(level) - 1] if level in order and order.index(level) > 0 else None
 
@@ -151,19 +133,18 @@ def tier(level: str | None, rules: dict | None = None) -> int | None:
 
 
 def stated_in(rules: dict | None = None) -> dict[str, str]:
-    """{level: the document type that states requirements of it}: {"system": "ssdd", "software": "srs"}."""
+    """{level: document type that states it}: {"system": "ssdd", "software": "srs"}."""
     return (rules or classification_rules()).get("stated_in") or DEFAULT_CLASSIFICATION["stated_in"]
 
 
 def level_of_document(doc_type: str | None, rules: dict | None = None) -> str | None:
-    """The level of the requirements a document of this type states: "ssdd" -> "system", "srs" -> "software"."""
+    """The level a document type states: "ssdd" -> "system", "srs" -> "software"."""
     return next((level for level, t in stated_in(rules).items() if t == str(doc_type or "").lower()), None)
 
 
 def flow_links(requirements: dict[str, dict], rules: dict | None = None) -> list[tuple[str, str]]:
-    """Every (lower, upper) pair among `requirements` {id: props}: a requirement and the requirement of the
-    level above it that it sits under. Stated on either side: the lower one names the upper on its
-    Traces to: line, or the upper one names the lower on its own. Both must be in `requirements`."""
+    """Every (lower, upper) pair among `requirements` {id: props}: a requirement and the one
+    a level above that it sits under. Either of the two may name the other on its Traces to: line."""
     rules = rules or classification_rules()
     level = {i: p.get("level") for i, p in requirements.items()}
     out = {}
@@ -184,9 +165,9 @@ def parents_of(requirement_id: str, requirements: dict[str, dict], rules: dict |
 
 
 def without_parent(requirements: dict[str, dict], others: dict[str, dict] | None = None, rules: dict | None = None) -> list[str]:
-    """The requirements that should sit under one of the level above and are joined to none that exists:
-    in practice, software requirements with no system requirement. `requirements`: {id: props} to judge;
-    `others`: {id: props} of every other requirement that exists (the graph)."""
+    """Requirements that should sit under one of the level above but are joined to none
+    (in practice: software requirements with no system requirement).
+    `others`: every other requirement that exists, {id: props}."""
     rules = rules or classification_rules()
     everything = {**(others or {}), **requirements}
     has = {lower for lower, _ in flow_links(everything, rules)}
@@ -199,7 +180,7 @@ def stated_level(value: str | None) -> str | None:
 
 
 def shall_subject(text: str) -> str:
-    """The words that say WHO shall: the clause just before the first "shall".
+    """Who shall: the words just before the first "shall".
     "On detection of a fault, the software shall revert ..." -> "the software"."""
     m = re.search(r"^(?P<before>.*?)\bshall\b", text, re.I | re.S)
     if not m:
@@ -209,14 +190,13 @@ def shall_subject(text: str) -> str:
 
 
 def _doc_tokens(rules: dict | None = None) -> dict[str, str]:
-    """{the document-type part of a requirement id: its level}: {"SSDD": "system", "SRS": "software"}."""
+    """{document part of a requirement id: level}: {"SSDD": "system", "SRS": "software"}."""
     return {str(t).upper(): level for level, t in stated_in(rules).items()}
 
 
 def id_parts(requirement_id: str, rules: dict | None = None) -> tuple[str | None, str]:
-    """(marker, the id without it): "SYS-SSDD-SUSP-040" -> ("SYS", "SSDD-SUSP-040"); "SW-SRS-BRK-010" ->
-    ("SW", "SRS-BRK-010"); "SRS-BRK-011" -> (None, "SRS-BRK-011"). Only a known marker in front of a
-    document-type part (SRS-, SSDD-) in a four-part id counts."""
+    """(marker, id without it): "SYS-SSDD-SUSP-040" -> ("SYS", "SSDD-SUSP-040");
+    "SRS-BRK-011" -> (None, "SRS-BRK-011")."""
     parts = str(requirement_id).upper().split("-")
     rules = rules or classification_rules()
     if len(parts) == 4 and parts[1] in _doc_tokens(rules) and parts[0] in set(rules["id_marker"].values()):
@@ -225,8 +205,8 @@ def id_parts(requirement_id: str, rules: dict | None = None) -> tuple[str | None
 
 
 def level_of_id(requirement_id: str, rules: dict | None = None) -> str | None:
-    """The level a requirement id announces: a SYS- marker system, a SW- marker software; with no marker,
-    the level of the document type it names (SRS-… software, SSDD-… system). None when it is neither."""
+    """The level an id announces: SYS- system, SW- software; with no marker, the level
+    of the document type it names. None when it is neither."""
     rules = rules or classification_rules()
     marker, plain = id_parts(requirement_id, rules)
     if marker:
@@ -236,20 +216,17 @@ def level_of_id(requirement_id: str, rules: dict | None = None) -> str | None:
 
 
 def id_for(requirement_id: str, level: str, rules: dict | None = None) -> str:
-    """The same id marked for a level: id_for("SRS-BRK-050", "software") -> "SW-SRS-BRK-050",
-    id_for("SSDD-SUSP-040", "system") -> "SYS-SSDD-SUSP-040". The document part is kept."""
+    """The id marked for a level: id_for("SRS-BRK-050", "software") -> "SW-SRS-BRK-050"."""
     rules = rules or classification_rules()
     marker, plain = rules["id_marker"].get(level), id_parts(requirement_id, rules)[1]
     return f"{marker}-{plain}" if marker and plain.split("-")[0] in _doc_tokens(rules) else str(requirement_id)
 
 
 def classify(text: str, attrs: dict | None = None, rules: dict | None = None, requirement_id: str | None = None) -> tuple[str, str]:
-    """(level, how it was decided) for one requirement.
-    With `requirement_id`, an id that announces a level decides: how = "id".
-    Otherwise, and for the cross-check (call it without the id): "stated"
-    (its `Level:`), "wording" (the subject of its shall) or "assumed" (the
-    default). A software word in the subject wins: "the ECU software shall"
-    is a software requirement."""
+    """(level, how it was decided) for one requirement. In order: "id" (when
+    `requirement_id` is given and announces a level), "stated" (its `Level:`),
+    "wording" (the subject of its shall), "assumed" (the default). A software
+    word in the subject wins: "the ECU software shall" is software."""
     rules = rules or classification_rules()
     if requirement_id and (by_id := level_of_id(requirement_id, rules)):
         return by_id, "id"
@@ -265,11 +242,10 @@ def classify(text: str, attrs: dict | None = None, rules: dict | None = None, re
 
 def read_requirements(text: str, artifact_id: str, subsystem: str, rules: dict | None = None,
                       doc_type: str = "srs") -> Extracted:
-    """The requirements stated in an SRS (software requirements) or an SSDD (system requirements).
-    The document type decides the level (`level`, `level_source` "document"). When the id announces the
-    other level, or the `Level:` line or the wording says the other, `level_expected` and
-    `level_expected_by` ("id" | "stated" | "wording") record that for the review. `subsystem` is what the
-    document is attached to: the SRS's subsystem, the SSDD's system or variant."""
+    """The requirements in an SRS (software) or an SSDD (system). The document type
+    sets `level`. If the id, the `Level:` line or the wording says the other level,
+    `level_expected` and `level_expected_by` record it for the review.
+    `subsystem` is what the document is attached to."""
     out, section, cur = Extracted(), "", None
     rules = rules or classification_rules()
     of_document = level_of_document(doc_type, rules)
@@ -279,21 +255,19 @@ def read_requirements(text: str, artifact_id: str, subsystem: str, rules: dict |
             body = " ".join(cur["lines"]).strip()
             level, how = (of_document, "document") if of_document else classify(body, cur["attrs"], rules, cur["id"])
             attrs = {k: v for k, v in cur["attrs"].items() if k != "level"}
-            said, said_by = classify(body, cur["attrs"], rules)             # the cross-checks: the id, the Level: line, the wording
+            said, said_by = classify(body, cur["attrs"], rules)  # the cross-checks
             if cur["attrs"].get("level") and said_by != "stated":
-                attrs["level_as_written"] = cur["attrs"]["level"]       # e.g. "Level: hardware": reported by the review
+                attrs["level_as_written"] = cur["attrs"]["level"]  # e.g. "Level: hardware"
             by_id = level_of_id(cur["id"], rules)
             if how == "document" and id_parts(cur["id"], rules)[0] and by_id != level:
-                attrs.update(level_expected=by_id, level_expected_by="id")      # a SYS- id in an SRS, a SW- id in an SSDD
+                attrs.update(level_expected=by_id, level_expected_by="id")  # a SYS- id in an SRS, or a SW- id in an SSDD
             elif how in ("id", "document") and said_by in ("stated", "wording") and said != level:
                 attrs.update(level_expected=said, level_expected_by=said_by)
             out.vertices.append(Vertex("Requirement", {
                 "id": cur["id"], "name": _short(body), "text": body, "level": level, "level_source": how,
                 "tier": tier(level, rules), "section": cur["section"], "source_artifact": artifact_id, "subsystem": subsystem, **attrs}))
             out.edges += [Edge(cur["id"], artifact_id, "SPECIFIED_IN"), Edge(cur["id"], subsystem, "ALLOCATED_TO")]
-            # Requirement ids on its Traces to: line. A software requirement names the system requirement it sits
-            # under; a system requirement names the SRS requirements that implement it. Either way the link is
-            # stored software -> system, and kept only if the other requirement exists (load_traceability).
+            # Requirement ids on the Traces to: line. Stored software -> system, whichever side wrote it.
             named = [p for p in dict.fromkeys(p for ref in cur["attrs"].get("traces_to", []) for p in _ID.findall(ref))
                      if p != cur["id"]]
             if level_above(level, rules):
@@ -301,7 +275,7 @@ def read_requirements(text: str, artifact_id: str, subsystem: str, rules: dict |
             else:
                 out.edges += [Edge(p, cur["id"], "DERIVED_FROM") for p in named
                               if _REQUIREMENT.match(p) and level_above(level_of_id(p, rules), rules) == level]
-            # A parent that is written as a document, with the sections cited; kept only if that document is in the baseline.
+            # Documents on the Traces to: line, with the sections cited.
             cited: dict[str, list[str]] = {}
             for ref in cur["attrs"].get("traces_to", []):
                 if (m := _DOC_REF.fullmatch(ref.strip())) and m["doc"] != artifact_id and not _REQUIREMENT.match(m["doc"]):
@@ -350,7 +324,7 @@ def read_test_cases(text: str, artifact_id: str) -> Extracted:
         elif _SECTION.match(line):
             close(); cur = None
         elif line.lstrip().startswith(">"):
-            continue                                      # a quoted note or a figure block: not part of a field
+            continue  # a quoted note or a figure block
         elif cur and (m := _FIELD.match(line.strip())):
             key = m["key"].lower()
             cur["fields"][key] = m["value"].strip()
@@ -361,8 +335,8 @@ def read_test_cases(text: str, artifact_id: str) -> Extracted:
 
 
 def extract(baseline: Baseline, documents_dir: Path, only: set[str] | None = None) -> Extracted:
-    """Software requirements from every SRS, system requirements from every SSDD, and
-    test cases from every STD the baseline lists (or only the artifact ids in `only`)."""
+    """Requirements and test cases from every SRS, SSDD and STD in the baseline
+    (or only the artifact ids in `only`)."""
     out, rules = Extracted(), classification_rules()
     for rel, facts in baseline.artifact_index().items():
         if only is not None and facts["artifact_id"] not in only:
@@ -383,8 +357,8 @@ def extract(baseline: Baseline, documents_dir: Path, only: set[str] | None = Non
 
 
 def kept_links(edges: list[Edge], known: set[str], requirement_ids: set[str], document_ids: set[str]) -> list[Edge]:
-    """The links read out of the documents that go into the graph, each once: both ends
-    exist, a DERIVED_FROM joins two requirements and a SOURCED_FROM ends at a document."""
+    """The links that go into the graph, each once: both ends exist, a DERIVED_FROM
+    joins two requirements and a SOURCED_FROM ends at a document."""
     kept = [e for e in edges if e.to_eid in known and e.from_eid in known
             and (e.type != "DERIVED_FROM" or (e.to_eid in requirement_ids and e.from_eid in requirement_ids))
             and (e.type != "SOURCED_FROM" or e.to_eid in document_ids)]
@@ -394,14 +368,12 @@ def kept_links(edges: list[Edge], known: set[str], requirement_ids: set[str], do
 
 def load_traceability(graph: GraphStore, baseline: Baseline, documents_dir: Path,
                       only: set[str] | None = None) -> dict:
-    """Replace what the given documents contribute to the graph. Edges to a
-    requirement that doesn't exist (a test that cites a typo) are not stored:
-    the TestCase keeps the reference in `verifies`, and `unresolved` reports it.
-    Returns counts plus the unresolved references."""
+    """Replace what the given documents contribute to the graph. A link to a
+    requirement that does not exist (a typo in a test) is not stored; it is
+    returned in `unresolved`. Returns counts and the unresolved references."""
     ex = extract(baseline, documents_dir, only)
     if only is not None:
-        # A link between requirements of two documents (software requirement -> the system requirement of an
-        # SSDD) may be written in the document that is NOT being reloaded: read those again too.
+        # A link to one of these requirements may be written in a document that is not being reloaded: read those too.
         mine = {v.eid for v in ex.vertices}
         have = {(e.from_eid, e.type, e.to_eid) for e in ex.edges}
         ex.edges += [e for e in extract(baseline, documents_dir).edges if e.type in ("DERIVED_FROM", "VERIFIES")
@@ -413,8 +385,6 @@ def load_traceability(graph: GraphStore, baseline: Baseline, documents_dir: Path
              | graph.existing_ids("Requirement") | graph.existing_ids("DesignArtifact"))
     requirement_ids = {v.eid for v in ex.vertices if v.label == "Requirement"} | graph.existing_ids("Requirement")
     document_ids = {v.eid for v in baseline.vertices if v.label == "DesignArtifact"} | graph.existing_ids("DesignArtifact")
-    # DERIVED_FROM only between requirements, SOURCED_FROM only to a document: a parent that is a safety function or a
-    # typo is not a link, and a document that is not in the baseline has no vertex to link to.
     edges = kept_links(ex.edges, known, requirement_ids, document_ids)
     doc_form = _document_form()
     not_in_graph = [{"requirement": e.from_eid, "cites": e.to_eid} for e in ex.edges
@@ -425,7 +395,7 @@ def load_traceability(graph: GraphStore, baseline: Baseline, documents_dir: Path
     by_level = lambda level: sum(v.label == "Requirement" and v.props.get("level") == level for v in ex.vertices)  # noqa: E731
     return {"requirements": sum(v.label == "Requirement" for v in ex.vertices),
             "system_requirements": by_level("system"), "software_requirements": by_level("software"),
-            "traces": sum(e.type == "DERIVED_FROM" for e in edges),         # software requirement -> the system requirement it is derived from
+            "traces": sum(e.type == "DERIVED_FROM" for e in edges),  # same number as `derived`; older name
             "derived": sum(e.type == "DERIVED_FROM" for e in edges),
             "sourced": sum(e.type == "SOURCED_FROM" for e in edges), "sources_not_in_graph": not_in_graph,
             "test_cases": sum(v.label == "TestCase" for v in ex.vertices),
@@ -454,7 +424,7 @@ def sources_of(snapshot: dict, requirement_id: str) -> list[dict]:
 
 
 def derived_from(snapshot: dict, document_id: str) -> list[dict]:
-    """The requirements derived from a document, with where each landed:
+    """The requirements derived from a document:
     [{"requirement", "level", "text", "sections", "allocated_to", "specified_in"}], by requirement id."""
     V = {v["eid"]: v for v in snapshot["vertices"]}
     out = []

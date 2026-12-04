@@ -1,31 +1,19 @@
 """
 Document intake: from "a document arrived" to "it is in the baseline and verified".
 
-Pipeline A in the crew (crew/README.md) calls these functions through its
-tools; each step is deterministic, so the agents interpret results but never
-decide them:
+Pipeline A of the crew calls these steps through its tools. Every step is
+deterministic: the agents explain the results, they do not decide them.
 
-  A1 read_header + ontology_check   what the document says it is, and whether
-                                    the ontology allows it (new findings only)
-  A2 review_document                what it contains: requirements or test
-                                    cases, the requirements they cite, chunks
-     ── STOP: an SE approves or rejects ──
-  A3 ingest                         copy into data/documents/, add the
-                                    baseline line, embed, reload the graph;
-                                    writes a manifest so `undo` can reverse it
-  A4 verify_ingestion + health_diff chunks stored, graph has it, search finds
-                                    it, integrity passes, what the health
-                                    report gained and lost
+  receive                            convert a Word file or picture to markdown, once
+  A1 read_header + ontology_check    what the document says it is; does the ontology allow it
+  A2 review_document                 what it contains, compared with the graph
+     ── an SE approves or rejects ──
+  A3 ingest                          copy it in, add the baseline line, embed, reload the graph
+  A4 verify_ingestion + health_diff  is it stored and findable; what the health report gained or lost
 
-Adding the baseline line edits the SE's YAML as text (one line appended to
-`artifacts:`), so its comments and layout survive; `undo` removes that exact
-line.
-
-A document may arrive as markdown, as a Word file (.docx, .doc), or as a
-picture. `receive` (before A1) converts it to markdown once
-(esamkit/readers.py), describing its diagrams; the pipeline reviews, and the
-SE approves, that markdown. On ingest the markdown goes to data/documents/
-and the file as delivered is kept next to it in data/documents/originals/.
+The baseline line is appended to the YAML as text, so the file's comments and
+layout survive, and `undo` removes exactly that line. The file as delivered is
+kept in data/documents/originals/.
 """
 
 import json
@@ -53,7 +41,7 @@ _SECTION = re.compile(r"^#{2,3}\s+(?P<title>.+?)\s*$")
 
 
 _OWNER_COLUMNS = ("subsystem", "system", "variant", "vehicle", "attached to", "attached_to")
-_REQ_ID = re.compile(r"^((SYS|SW)-)?(SRS|SSDD)-[A-Z0-9]+-0[1-9]\d$")      # a requirement id (ontology: classes.Requirement.id_pattern)
+_REQ_ID = re.compile(r"^((SYS|SW)-)?(SRS|SSDD)-[A-Z0-9]+-0[1-9]\d$")  # a requirement id
 ORIGINALS = "originals"
 
 
@@ -74,29 +62,24 @@ def apply_baseline_proposal(proposal: dict, baseline_yaml: Path) -> dict:
 
 def revert_baseline_additions(record: dict | None, baseline_yaml: Path) -> dict:
     from .diagram_baseline import revert
-    return revert(record, baseline_yaml)       # data/documents/originals/: Word and picture files as they were delivered
+    return revert(record, baseline_yaml)  # originals/: Word and picture files as delivered
 
 
 # ── Before A1: whatever arrived becomes markdown ─────────────────────────────
 
 def receive(path: Path, incoming: Path, s: Settings = default_settings, overrides: dict | None = None,
             diagram_baseline: str | None = None) -> dict:
-    """Read an arriving file and put the markdown the pipeline will review in
-    `incoming/<ID>.md`. A file that was not plain markdown is also kept as it
-    came, in `incoming/original/`. `overrides` are fields the SE supplies
-    (id, name, type, revision, attached_to) for what the document does not
-    state: a picture states nothing, so it needs at least id.
+    """Read an arriving file and put its markdown in `incoming/<ID>.md`. A file
+    that was not markdown is also kept as it came, in `incoming/original/`.
+    `overrides` are fields the SE supplies (id, name, type, revision,
+    attached_to) for what the document does not state; a picture needs at least id.
 
-    With `diagram_baseline` (or ESAM_DIAGRAM_BASELINE) at "propose" or
-    "apply", the document's pictures are also analysed for the systems and
-    subsystems they show, and what the baseline lacks is returned as
-    "baseline_proposal" (esamkit/diagram_baseline.py) and saved as
-    `incoming/baseline_proposal.json`. Nothing is changed here: "apply" takes
-    effect when the document is ingested.
+    With `diagram_baseline` "propose" or "apply", the systems and subsystems the
+    pictures show that the baseline lacks are returned as "baseline_proposal" and
+    saved as `incoming/baseline_proposal.json`. Nothing is changed here.
 
-    Returns {"entry", "document", "original", "conversion",
-    "diagram_baseline", "baseline_proposal"}; entry has no "id" when the
-    document does not say what it is."""
+    Returns {"entry", "document", "original", "conversion", "diagram_baseline",
+    "baseline_proposal"}; entry has no "id" when the document does not say what it is."""
     overrides = overrides or {}
     title = None
     if path.suffix.lower() in PICTURES and overrides.get("id"):
@@ -144,13 +127,11 @@ def conversion_attention(conversion: dict | None) -> list[str]:
 # ── A1 ───────────────────────────────────────────────────────────────────────
 
 def read_header(text: str) -> dict:
-    """The baseline entry the document describes itself as: its title line
-    `# <ID> — <name>` and the `| Document | Type | Revision | Subsystem |` table.
-    The last column is what the document is attached to; for a system-level
-    document (an SSDD on VAR-001 or SYS-…) it may be headed System, Variant or
-    Attached to instead. A document that is one part of several adds a Part
-    column: `2 of 3`.
-    Fields it doesn't state are left out (the ontology check reports them)."""
+    """The baseline entry a document describes itself as, from its title line
+    `# <ID> — <name>` and its `| Document | Type | Revision | Subsystem |` table.
+    The last column is what it is attached to, and may be headed System, Variant
+    or Attached to. A Part column (`2 of 3`) marks one part of several.
+    Fields the document does not state are left out."""
     entry: dict = {}
     lines = text.splitlines()
     for line in lines:
@@ -170,19 +151,15 @@ def read_header(text: str) -> dict:
                                   else re.sub(r"\s*(?:of|/)\s*", " of ", value.strip().lower()) if key == "part" else value)
             break
     if entry.get("id"):
-        entry.setdefault("type", entry["id"].split("-")[0].lower())   # the ontology ties type to the id prefix
+        entry.setdefault("type", entry["id"].split("-")[0].lower())  # the id prefix gives the type
         entry["file"] = f"{entry['id']}.md"
     return entry
 
 
-def baseline_artifacts(baseline_yaml: Path) -> list[dict]:
-    return yaml.safe_load(baseline_yaml.read_text()).get("artifacts") or []
-
-
 def ontology_check(onto: Ontology, baseline_yaml: Path, entry: dict) -> dict:
-    """Would the baseline still pass the ontology with this entry added? Only
-    the findings the new entry introduces are reported. A document already in
-    the baseline is a new revision (allowed if the revision letter moves on)."""
+    """Would the baseline still pass the ontology with this entry added? Reports
+    only the findings the entry introduces. A document already in the baseline
+    is a new revision."""
     data = yaml.safe_load(baseline_yaml.read_text())
     arts = data.get("artifacts") or []
     current = next((a for a in arts if a.get("id") == entry.get("id")), None)
@@ -199,7 +176,7 @@ def ontology_check(onto: Ontology, baseline_yaml: Path, entry: dict) -> dict:
     owner_class, owner = find_node(data, entry.get("attached_to")) or (None, None)
     subsystem = owner if owner_class == "Subsystem" else None
     required = {}
-    if owner is not None:                                 # a subsystem, a system or a variant: what its rules ask for
+    if owner is not None:  # what its rules ask for
         try:
             from .baseline import load_baseline
             from .coverage import document_needs, snapshot_of_baseline
@@ -208,7 +185,7 @@ def ontology_check(onto: Ontology, baseline_yaml: Path, entry: dict) -> dict:
         except Exception:
             required = {}
     dtype = onto.document_types.get(entry.get("type", ""), {})
-    # Other documents of this type on the same owner: this one is in addition to them, not a replacement.
+    # Other documents of this type on the same owner: this one is added to them.
     same = lambda a: (str(a.get("type", "")).lower() == str(entry.get("type", "")).lower()        # noqa: E731
                       and a.get("attached_to") == entry.get("attached_to"))
     siblings = [{"id": a.get("id"), "name": a.get("name"), "revision": a.get("revision"), "part": a.get("part")}
@@ -218,8 +195,7 @@ def ontology_check(onto: Ontology, baseline_yaml: Path, entry: dict) -> dict:
             "ok": not any(f["level"] == "error" for f in findings),
             "replaces_revision": current.get("revision") if current else None,
             "document_type": {"code": entry.get("type"), "name": dtype.get("name"), "standard": dtype.get("standard")},
-            # what the document is attached to. Kept under "subsystem" for its readers; "class" says what it is
-            # (Subsystem, or Variant / System for a system-level document such as an SSDD).
+            # What the document is attached to. The key is "subsystem" whatever its class.
             "subsystem": {"id": entry.get("attached_to"), "name": (owner or {}).get("name"), "class": owner_class,
                           "safety_critical": bool((subsystem or {}).get("safety_critical"))},
             "may_attach_to": onto.attach_classes(entry.get("type")),
@@ -234,9 +210,8 @@ def ontology_check(onto: Ontology, baseline_yaml: Path, entry: dict) -> dict:
 # ── A2 ───────────────────────────────────────────────────────────────────────
 
 def review_document(text: str, entry: dict, graph: GraphStore, s: Settings = default_settings) -> dict:
-    """What the document contains, read deterministically, plus the graph
-    context a reviewer needs: for an STD, the text of every requirement each
-    test case cites, so pass criteria can be compared with the 'shall'."""
+    """What the document contains, plus the graph context a reviewer needs: for
+    an STD, the text of every requirement each test case cites."""
     aid, dtype = entry.get("id", "?"), entry.get("type", "")
     snap = graph.snapshot()
     reqs = {v["eid"]: v["props"] for v in snap["vertices"] if v["label"] == "Requirement"}
@@ -270,38 +245,37 @@ def review_document(text: str, entry: dict, graph: GraphStore, s: Settings = def
         out["still_untested"] = [r["eid"] for r in graph.untested_requirements()
                                  if r["subsystem"] == entry.get("attached_to") and r["eid"] not in covered]
     elif level_of_document(dtype):
-        # The DOCUMENT decides the level: an SRS states software requirements only, an SSDD system requirements
-        # (requirement_classification.stated_in). The id, the `Level:` line and the wording are cross-checks.
+        # The document type gives the level; the id, the `Level:` line and the wording are cross-checks.
         rules = classification_rules()
         markers = rules["id_marker"]
         level = level_of_document(dtype, rules)
         other = next(lv for lv in LEVELS if lv != level)
-        home = stated_in(rules)                                                         # {level: document type}
+        home = stated_in(rules)  # {level: document type}
         found = read_requirements(text, aid, entry.get("attached_to", ""), rules, dtype).vertices
         documents = {v["eid"] for v in snap["vertices"] if v["label"] == "DesignArtifact"}
         base_data = yaml.safe_load(s.baseline_yaml.read_text())
-        elsewhere = {r: p for r, p in reqs.items() if p.get("source_artifact") != aid}     # the graph, less this document
+        elsewhere = {r: p for r, p in reqs.items() if p.get("source_artifact") != aid}  # the graph, less this document
         here = {v.eid: v.props for v in found}
         everything = {**elsewhere, **here}
-        links = flow_links(everything, rules)                                           # (software, system), stated on either side
+        links = flow_links(everything, rules)  # (software, system) pairs
         code = aid.split("-")[1] if aid.count("-") >= 2 else "<code>"
-        form = f"{markers.get(level, '')}-{home[level].upper()}-{code}-0NN"             # SW-SRS-BRK-0NN | SYS-SSDD-SUSP-0NN
+        form = f"{markers.get(level, '')}-{home[level].upper()}-{code}-0NN"  # SW-SRS-BRK-0NN | SYS-SSDD-SUSP-0NN
         out["requirements"] = []
         for v in found:
             p = v.props
             named = [{"id": r, "exists": r in everything, "level": (everything.get(r) or {}).get("level"),
                       "text": (everything.get(r) or {}).get("text", "")}
                      for ref in p.get("traces_to", []) for r in _ID.findall(ref) if _REQ_ID.match(r)]
-            # the documents it is derived from ("ICD-BRK-001 §3.1"): each becomes a SOURCED_FROM link if the document is listed
+            # Documents it cites ("ICD-BRK-001 §3.1").
             sources = [{"document": m["doc"], "section": m["sec"], "in_baseline": m["doc"] in documents}
                        for ref in p.get("traces_to", []) if (m := _DOC_REF.fullmatch(ref.strip()))
                        and m["doc"] != aid and not _REQ_ID.match(m["doc"])]
             row = {"id": v.eid, "level": p["level"], "level_source": p["level_source"], "tier": p.get("tier"),
                    "text": p["text"], "section": p["section"], "traces_to": named, "derived_from": sources}
             if level_above(level, rules):
-                row["parents"] = [upper for lower, upper in links if lower == v.eid]     # the system requirements it sits under
+                row["parents"] = [upper for lower, upper in links if lower == v.eid]  # the system requirements above it
             else:
-                row["traced_by"] = [lower for lower, upper in links if upper == v.eid]   # the SRS requirements under it
+                row["traced_by"] = [lower for lower, upper in links if upper == v.eid]  # the software requirements under it
             out["requirements"].append(row)
             out["issues"] += [f"{v.eid}: traces to {x['document']}" + (f" §{x['section']}" if x["section"] else "")
                               + f", but {x['document']} is not a document in the baseline: ingest it first, or the "
@@ -334,7 +308,6 @@ def review_document(text: str, entry: dict, graph: GraphStore, s: Settings = def
                 elif x["level"] == level:
                     out["issues"].append(f"{v.eid}: traces to {x['id']}, another {level} requirement. A trace joins a software "
                                          "requirement (SRS) and the system requirement (SSDD) it sits under")
-        # one level below: a software requirement is joined to a system requirement, stated here or in the SSDD
         out["without_parent"] = without_parent(here, elsewhere, rules)
         out["issues"] += [f"{rid}: a software requirement sits one level below a system requirement, but none that exists is "
                           f"joined to it. Name the system requirement on its Traces to: line (Traces to: "
@@ -362,9 +335,8 @@ def review_document(text: str, entry: dict, graph: GraphStore, s: Settings = def
     return out
 
 
-# What every type of document is checked for, and what an ICD, SDD, SSDD, STP and STR are checked for on top
-# (an SRS and an STD have their own reading above). Everything here is a comparison of the document's text with
-# what the baseline and the graph already hold: nothing is asked of a model.
+# Checks for every document type, and the extra ones for an ICD, SDD, SSDD, STP and STR.
+# Each compares the document's text with the baseline and the graph; no model is asked.
 _TREE_ID = re.compile(r"\b(?:V|FAM|VAR)-\d{3}\b|\b(?:SYS|SUB|FN)-[A-Z0-9]+(?:-[A-Z0-9]+)*\b")
 _NUMBERED = re.compile(r"^#{1,4}\s+(\d+(?:\.\d+)*)\.?\s+\S", re.M)
 _RESULT = re.compile(r"\b(pass(?:ed)?|fail(?:ed)?|blocked|not\s+run|not\s+executed|deferred)\b", re.I)
@@ -392,7 +364,7 @@ def _review_against_graph(text: str, entry: dict, snap: dict, graph: GraphStore,
         issues.append("the document has almost no text under its title and header table")
     named = set(_ID.findall(body))
     tree = {x for x in _TREE_ID.findall(_ID.sub(" ", body)) if not x.startswith(("SYS-SRS", "SW-SRS", "SYS-SSDD", "SW-SSDD"))}
-    try:                                                  # the baseline file is the authority; the graph may be behind it
+    try:  # the baseline file is the authority; the graph may be behind
         from .baseline_edit import nodes
         base = yaml.safe_load(s.baseline_yaml.read_text())
         in_baseline = {n["id"] for n in nodes(base)}
@@ -410,13 +382,13 @@ def _review_against_graph(text: str, entry: dict, snap: dict, graph: GraphStore,
         for x in mentions["documents"]:
             if V.get(x, {}).get("label") != "DesignArtifact" and x not in listed:
                 issues.append(f"refers to {x}, which is not a document in the baseline")
-        own = {r["id"] for r in out.get("requirements") or []} | {       # the ones this document states, or was told are missing
+        own = {r["id"] for r in out.get("requirements") or []} | {  # the ones this document states or already reports
             p["id"] for r in out.get("requirements") or [] for p in r.get("traces_to") or []}
         for x in mentions["requirements"]:
             if V.get(x, {}).get("label") != "Requirement" and x not in own:
                 issues.append(f"cites {x}, which is not a requirement in the graph")
 
-    # ── every type: requirements already derived from this document cite its sections; are they still there? ──
+    # Every type: do the sections that existing requirements cite still exist?
     have = set(_NUMBERED.findall(text))
     cited_by = []
     for e in E:
@@ -444,7 +416,7 @@ def _review_against_graph(text: str, entry: dict, snap: dict, graph: GraphStore,
         return sorted(k for k, v in V.items() if v["label"] == "Requirement" and v["props"].get("subsystem") == owner)
 
     if dtype in ("icd", "sdd", "ssdd", "stp") and owner not in V and owner not in in_baseline:
-        return                # nothing to set it against: the ontology check says what is wrong with the owner
+        return  # nothing to compare with; the ontology check reports the owner
 
     if dtype == "icd":
         # The interfaces the baseline gives the owner: does the document define what they carry?
@@ -557,13 +529,10 @@ def _remove_line(baseline_yaml: Path, line: str) -> bool:
 def source_outside(baseline_data: dict, subsystem_id: str | None, document_id: str) -> str | None:
     """Why a document is an unexpected source for a subsystem's requirements, or None.
 
-    A system-level or variant-level document (an SSDD attached to a system
-    or a variant) describes what is under it. Citing
-    one that the subsystem is NOT under (the power package's SSDD for a
-    display in vehicle electronics) is usually a slip, so it is pointed
-    out. A document attached to ANOTHER SUBSYSTEM is not: a receiver
-    rightly cites the sender's ICD. Documents not in the baseline are for
-    the other checks."""
+    An SSDD attached to a system or a variant describes what is under it. Citing
+    one the subsystem is not under is usually a slip, so it is pointed out. A
+    document attached to another subsystem is fine (a receiver cites the
+    sender's ICD)."""
     from .baseline_edit import nodes
     art = next((a for a in baseline_data.get("artifacts") or [] if a.get("id") == document_id), None)
     tree = {n["id"]: n for n in nodes(baseline_data)}
@@ -596,14 +565,12 @@ def _original_files(s: Settings, doc_id: str) -> list[Path]:
 def ingest(source: Path, entry: dict, emb: Embedder, store: VectorStore, graph: GraphStore,
            backup_dir: Path, s: Settings = default_settings, original: Path | None = None,
            baseline_proposal: dict | None = None) -> dict:
-    """Put the document into the baseline and both stores. Returns the
-    manifest `undo` needs. A new revision replaces the old file and line
-    (both kept in `backup_dir`). `source` is the markdown; `original` is the
-    Word or picture file it was converted from, if any, kept as
-    data/documents/originals/<ID>.<ext>. `baseline_proposal` (from
-    `receive`, diagram baseline mode "apply") adds the systems and
-    subsystems its diagrams show to the baseline, as candidates; if they
-    cannot be added the document is still ingested and the manifest says why."""
+    """Put the document into the baseline and both stores. Returns the manifest
+    `undo` needs. A new revision replaces the old file and line (both kept in
+    `backup_dir`). `source` is the markdown; `original` is the Word or picture
+    file it came from, if any. `baseline_proposal` adds what its diagrams show
+    to the baseline as candidates; if that fails the document is still ingested
+    and the manifest says why."""
     target = s.documents_dir / entry["file"]
     manifest: dict = {"entry": entry, "file": str(target), "line": baseline_line(entry),
                       "previous_file": None, "previous_line": None, "original": None, "previous_originals": [],
@@ -697,7 +664,7 @@ def verify_ingestion(entry: dict, review: dict, manifest: dict, emb: Embedder, s
 
     stored = chunk_counts(s.pg_dsn, s.collection).get(aid, 0)
     check("chunks stored", stored == manifest["chunks"] == review["chunks"], review["chunks"], stored)
-    owners = [r["eid"] for r in graph.ancestors(aid) if r["depth"] == 1]     # the first hop up: what it is attached to
+    owners = [r["eid"] for r in graph.ancestors(aid) if r["depth"] == 1]  # what it is attached to
     check("document attached in the graph", entry["attached_to"] in owners, entry["attached_to"], owners or "not in graph")
     snap = graph.snapshot()
     derived = {v["eid"] for v in snap["vertices"] if v["props"].get("source_artifact") == aid}

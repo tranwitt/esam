@@ -1,28 +1,24 @@
 """
-Reload or reset the graph, without the lessons folder and without an agent.
+Reload or reset the graph. No agent, no model, CrewAI not needed.
 
-    python -m crew.main graph status              # what is in the graph, and is it in step with the baseline?
+    python -m crew.main graph status              # what is in the graph; is it in step with the baseline?
     python -m crew.main graph reload              # empty it, then load the baseline and the documents' traceability
     python -m crew.main graph reset --yes         # empty it and leave it empty
-    (each takes --env <profile>; `python -m crew.graph_admin ...` is the same thing)
+    (each takes --env <profile>)
 
-The graph is DERIVED: the structure comes from the SE baseline
-(data/baseline/*.yaml) and the requirements and test cases from the SRS and
-STD documents it lists. Nothing an SE wrote lives only in the graph, so it
-can always be rebuilt, and `reload` is the fix whenever the graph and the
-baseline disagree (health check 5: "reload the graph"): after editing the
-baseline by hand, after a `git checkout`, after restoring a database.
+The graph is derived: its structure comes from the baseline, its
+requirements and test cases from the documents the baseline lists. So it can
+always be rebuilt, and `reload` is the fix whenever the graph and the
+baseline disagree.
 
-`reload` reads and checks everything BEFORE it touches the database: the
-baseline must load, pass the ontology check (--force to load it anyway) and
-its documents must be readable. Only then is the graph emptied and loaded,
-so a typo in the baseline cannot leave an empty graph behind.
+`reload` reads and checks everything before it touches the database: the
+baseline must load and pass the ontology check (--force loads it anyway) and
+the documents must be readable. A typo cannot leave an empty graph behind.
 
-`reset` only empties the graph. The Cockpit, `ask` and the pipelines have
-nothing to work with until the next `reload`, so it asks for --yes.
+`reset` leaves nothing for the Cockpit, `ask` or the pipelines to work with,
+so it asks for --yes.
 
-Neither touches the baseline, the documents or the search store (the
-embedded chunks). No model is called and CrewAI is not needed.
+Neither touches the baseline, the documents or the search store.
 """
 
 import argparse
@@ -61,7 +57,7 @@ def expected(s: Settings = default_settings) -> tuple[Baseline, set[str], set[tu
     ids = {v.eid for v in base.vertices} | {v.eid for v in ex.vertices}
     requirements = {v.eid for v in ex.vertices if v.label == "Requirement"}
     documents = {v.eid for v in base.vertices if v.label == "DesignArtifact"}
-    derived = kept_links(list(ex.edges), ids, requirements, documents)       # the loader's own rule for what is kept
+    derived = kept_links(list(ex.edges), ids, requirements, documents)  # the loader's own rule for what is kept
     edges = {(e.from_eid, e.type, e.to_eid) for e in list(base.edges) + derived if e.to_eid in ids}
     return base, ids, edges
 
@@ -81,7 +77,7 @@ def status(graph: GraphStore, s: Settings = default_settings) -> dict:
     out = {"graph": now, "baseline": str(s.baseline_yaml), "problem": None}
     try:
         _, ids, edges = expected(s)
-    except Exception as e:                                     # a baseline that doesn't load: say so, don't crash
+    except Exception as e:  # the baseline does not load: report it
         out.update(in_step=False, problem=f"the baseline can't be read: {e}")
         return out
     out.update(missing=sorted(ids - have_ids), extra=sorted(have_ids - ids),
@@ -99,8 +95,8 @@ def reset(graph: GraphStore) -> dict:
 
 def reload(graph: GraphStore, s: Settings = default_settings, force: bool = False) -> dict:
     """Empty the graph and load it again from the baseline and its documents.
-    Everything is read and checked first; on a problem GraphAdminError is
-    raised and the graph is as it was."""
+    Everything is checked first; on a problem GraphAdminError is raised and the
+    graph is as it was."""
     try:
         base, _, _ = expected(s)                               # the baseline loads; every document is readable
     except Exception as e:
