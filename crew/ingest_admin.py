@@ -1,35 +1,28 @@
 """
-Reload or reset the search store (the embedded chunks of the documents),
-without the lessons folder and without an agent.
+Reload or reset the search store (the embedded chunks of the documents).
+No agent, no chat model, CrewAI not needed; the embedding model is called.
 
-    python -m crew.main ingest status                 # what is stored, and is it in step with the baseline?
-    python -m crew.main ingest reload                 # read, chunk, embed and store every document the baseline lists
-    python -m crew.main ingest reload --only SRS-BRK-001 ICD-BRK-001      # just these documents
-    python -m crew.main ingest reload --fresh         # empty the store first (needed after changing the embedding model)
-    python -m crew.main ingest reload --with-graph    # ... and rebuild the graph afterwards (graph reload)
+    python -m crew.main ingest status                 # what is stored; is it in step with the baseline?
+    python -m crew.main ingest reload                 # read, chunk, embed and store every listed document
+    python -m crew.main ingest reload --only SRS-BRK-001 ICD-BRK-001
+    python -m crew.main ingest reload --fresh         # empty the store first (after changing the embedding model)
+    python -m crew.main ingest reload --with-graph    # and rebuild the graph afterwards
     python -m crew.main ingest reset --yes            # empty the store and leave it empty
-    (each takes --env <profile>; `python -m crew.ingest_admin ...` is the same thing)
+    (each takes --env <profile>)
 
-The search store is DERIVED, like the graph: every chunk comes from a
-document the SE baseline lists (data/baseline/*.yaml, `artifacts:`), so it
-can always be rebuilt. Reload it after editing a document by hand, after a
-`git checkout` or a restored database, after changing the chunk size, and
-(with --fresh) after changing the embedding model.
+The search store is derived, like the graph: every chunk comes from a
+document the baseline lists. Reload it after editing a document by hand,
+after a `git checkout` or a restored database, after changing the chunk
+size, and (with --fresh) after changing the embedding model.
 
-`reload` reads and chunks every document BEFORE it touches the store, and
-asks the embedding model for one vector to see that it answers. Only then
-are documents replaced, one at a time: a document's old chunks go and its new
-ones arrive together, so the store stays searchable throughout, and a model
-endpoint that fails half-way leaves every document either old or new, never
-half. A full reload also removes chunks of documents the baseline no longer
-lists. A listed document whose file is missing stops the reload (--force
-skips it instead).
+`reload` reads and chunks every document before it touches the store, and
+asks the embedding model for one vector to see that it answers. Documents
+are then replaced one at a time, so the store stays searchable and a failure
+half-way leaves each document either old or new. A full reload also removes
+chunks of documents the baseline no longer lists. A listed document whose
+file is missing stops the reload (--force skips it).
 
-`reset` only empties the store. Questions and the pipelines find no text
-until the next reload, so it asks for --yes.
-
-Neither touches the baseline, the documents or the graph (except
---with-graph). The embedding model is called; no chat model and no CrewAI.
+`reset` leaves nothing to search, so it asks for --yes.
 """
 
 import argparse
@@ -54,8 +47,8 @@ class IngestAdminError(RuntimeError):
 def plan(s: Settings = default_settings, only: list[str] | None = None, force: bool = False) -> dict:
     """Read and chunk what a reload would store, touching nothing.
 
-    {"documents": [{"id", "file", "wbs_code", "chunks": [Chunk]}], "listed": {file names the baseline lists},
-     "skipped": [listed, file missing (only with force)], "unlisted": [files in the folder the baseline does not list]}"""
+    {"documents": [{"id", "file", "wbs_code", "chunks"}], "listed": {file names},
+     "skipped": [listed but missing (only with force)], "unlisted": [files the baseline does not list]}"""
     try:
         index = load_baseline(s.baseline_yaml).artifact_index()
     except Exception as e:
@@ -115,7 +108,7 @@ def reload(store: VectorStore, emb: Embedder, s: Settings = default_settings, on
                                "the search store was not changed")
     p = planned or plan(s, only, force)
     try:
-        emb.embed_documents(["ESAM reload check"])               # does the model answer? asked before anything is removed
+        emb.embed_documents(["ESAM reload check"])  # does the model answer? asked before anything is removed
     except Exception as e:
         raise IngestAdminError(f"the embedding model does not answer ({e}); the search store was not changed") from e
     before = store.count()
@@ -135,7 +128,7 @@ def reload(store: VectorStore, emb: Embedder, s: Settings = default_settings, on
         store.upsert(d["chunks"], vectors)
         done.append({"id": d["id"], "file": d["file"], "wbs_code": d["wbs_code"], "chunks": len(d["chunks"]), "replaced": replaced})
         say(f"  ✓ {d['id']:<16} {len(d['chunks']):>4} chunks  (replaced {replaced})")
-    if not only and not fresh:                                    # a full reload: what the baseline no longer lists goes
+    if not only and not fresh:  # a full reload: remove what the baseline no longer lists
         try:
             for source, n in sorted(store.sources().items()):
                 if source not in p["listed"]:
@@ -183,7 +176,7 @@ def _drop(s: Settings) -> int:
 def run(args, store: VectorStore | None = None, emb: Embedder | None = None, s: Settings | None = None,
         stored=None, graph=None) -> int:
     """`args` has action, only, fresh, with_graph, force, yes and env. Returns the exit code.
-    `store`, `emb`, `stored` ({document id: chunks}) and `graph` are for tests; normally the profile decides."""
+    `store`, `emb`, `stored` and `graph` are for tests; normally the profile decides."""
     if s is None:
         from esamkit.environment import load_profile, settings_for
         s = settings_for(load_profile(getattr(args, "env", None)))

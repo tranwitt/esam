@@ -1,50 +1,27 @@
 """
 Endpoint embedder: any server that speaks the OpenAI embeddings protocol
-(POST <base_url>/embeddings), the way main does: through the OpenAI Python
-SDK when it is installed, otherwise a built-in client that sends the same
-request (ESAM_EMBED_CLIENT=auto | sdk | http). That covers self-hosted servers (vLLM, Hugging
-Face TEI, Ollama, LiteLLM), an API gateway, and OpenAI itself.
+(POST <base_url>/embeddings): vLLM, Hugging Face TEI, Ollama, LiteLLM, an
+API gateway, OpenAI. It is called through the OpenAI Python SDK when that is
+installed, otherwise by a built-in client that sends the same request
+(ESAM_EMBED_CLIENT=auto | sdk | http).
 
-You choose two things, the MODEL and the URL:
+Set the model and the URL (examples are in .env.example):
 
     ESAM_EMBED_MODEL=<the model name the endpoint serves>
-    # requests go to <this>/embeddings (…/v1/embeddings is also accepted)
     ESAM_EMBED_BASE_URL=https://<host>/v1
-    # if the endpoint wants one
-    ESAM_EMBED_API_KEY=...
+    ESAM_EMBED_API_KEY=...            (only if the endpoint wants one)
 
-Setting the URL is enough to switch from the local model to the endpoint
-(ESAM_EMBED_BACKEND=openai is implied). In a profile the same three are
-`embeddings.model`, `embeddings.base_url` (or `base_url_env`) and
-`embeddings.api_key_env`; see config/environments/local.yaml. Check what is
-in effect, and that the endpoint answers, with:
+Setting the URL is enough to switch from the local model. In a profile the
+same three are under `embeddings:`. Check with:  python -m esamkit.environment
 
-    python -m esamkit.environment
+Prefixes. Queries and stored text may need different prefixes (see base.py).
+Servers do not add them, so this client does, by model family (BGE, E5).
+Override with ESAM_EMBED_QUERY_PREFIX / ESAM_EMBED_DOC_PREFIX; "none" sends
+the text unchanged.
 
-Examples:
-
-    # Ollama on this machine
-    ESAM_EMBED_BASE_URL=http://127.0.0.1:11434/v1
-    ESAM_EMBED_MODEL=nomic-embed-text
-
-    # A TEI or vLLM server hosting the same BGE model as the local backend
-    ESAM_EMBED_BASE_URL=http://embeddings.internal:8080/v1
-    ESAM_EMBED_MODEL=BAAI/bge-base-en-v1.5
-
-    # OpenAI, with shorter vectors
-    ESAM_EMBED_BASE_URL=https://api.openai.com/v1
-    ESAM_EMBED_MODEL=text-embedding-3-small
-    ESAM_EMBED_DIMENSIONS=768
-
-Queries and stored text may need different prefixes (see base.py). Servers
-do not add them, so this client does, by model family: BGE gets its query
-instruction, E5 gets "query: " / "passage: ", anything else is sent as it
-is. Override with ESAM_EMBED_QUERY_PREFIX / ESAM_EMBED_DOC_PREFIX ("none" =
-send the text unchanged).
-
-REMEMBER: switching embedders means re-embedding EVERYTHING. The vector store
-will refuse to mix vectors from a different model: this embedder's identity
-is "openai-compat:<model>" (plus "@<dimensions>" when you shorten vectors).
+Switching embedders means re-embedding everything: the vector store refuses
+to mix models. This embedder's identity is "openai-compat:<model>", plus
+"@<dimensions>" when vectors are shortened.
 """
 
 import time
@@ -55,17 +32,15 @@ from .prefixes import doc_prefix, query_prefix
 
 
 def base_of(url: str) -> str:
-    """The endpoint's base URL: the URL as given, without a trailing slash and
-    without a trailing /embeddings (the request path, which is added back).
+    """The base URL without a trailing slash or a trailing /embeddings:
     https://host/v1 and https://host/v1/embeddings are the same endpoint."""
     url = url.strip().rstrip("/")
     return url[:-len("/embeddings")] if url.endswith("/embeddings") else url
 
 
 def describe_key(key: str) -> str:
-    """Enough to tell which key was sent and whether it is damaged, without
-    showing it: its length, its last 4 characters (long keys only), and
-    anything in it that a key never contains."""
+    """Describe a key without showing it: its length, its last 4 characters
+    (long keys only), and anything in it that a key never contains."""
     odd = [what for what, found in (("spaces", any(c.isspace() for c in key)), ("quotes", any(c in "\"'" for c in key)),
                                     ("a '#'", "#" in key), ("the word Bearer", key.lower().startswith("bearer")),
                                     ("non-ASCII characters", not key.isascii())) if found]
@@ -91,8 +66,7 @@ class OpenAICompatEmbedder(Embedder):
                 "endpoint (https://<host>/v1) and the name of the embedding model it serves. "
                 "In a profile: embeddings.base_url (or base_url_env) and embeddings.model."
             )
-        # As on main: `base_url` is the endpoint's base (https://<host>/v1) and the request goes to
-        # <base>/embeddings. A URL that already ends in /embeddings is the same address: both work.
+        # Requests go to <base_url>/embeddings; a URL that already ends in /embeddings is accepted too.
         self.base_url = base_of(base_url)
         self._url = self.base_url + "/embeddings"
         self._key, self._model, self._timeout = api_key, model, timeout
@@ -107,9 +81,8 @@ class OpenAICompatEmbedder(Embedder):
         self.dim = len(self._embed(["dimension probe"])[0])
 
     def _choose_client(self, wanted: str) -> str:
-        """"sdk" = the OpenAI Python SDK, exactly as main calls it. "http" =
-        the built-in client (no package needed). "auto" = the SDK when it is
-        installed, otherwise the built-in client."""
+        """"sdk" = the OpenAI Python SDK, "http" = the built-in client,
+        "auto" = the SDK when it is installed."""
         wanted = (wanted or "auto").strip().lower()
         if wanted not in ("auto", "sdk", "http"):
             raise ValueError(f"ESAM_EMBED_CLIENT={wanted!r}: use auto, sdk or http")
@@ -122,7 +95,7 @@ class OpenAICompatEmbedder(Embedder):
                     raise ImportError("ESAM_EMBED_CLIENT=sdk needs the openai package (pip install openai), "
                                       "or use ESAM_EMBED_CLIENT=http") from None
                 return "http"
-            # The same two lines as main: the SDK adds /embeddings to base_url, sends
+            # The SDK adds /embeddings to base_url, sends
             # "Authorization: Bearer <key>" ("unused" when there is no key) and retries twice.
             self._sdk = OpenAI(base_url=self.base_url, api_key=self._key or "unused", timeout=self._timeout)
             return "sdk"
@@ -147,9 +120,8 @@ class OpenAICompatEmbedder(Embedder):
         except EndpointError:
             raise
         except Exception as e:
-            # The SDK raises its own errors (NotFoundError, RateLimitError, APIConnectionError, and a
-            # ValueError for an empty answer). Callers handle EndpointError, as on the built-in client;
-            # the SDK has already retried the passing kind itself.
+            # Turn the SDK's own errors into EndpointError, which callers handle.
+            # The SDK has already retried the ones that may pass.
             status = getattr(e, "status_code", None)
             if status in (401, 403):
                 raise EndpointError(self._url, status, f"{e} {self._refused()}") from None
@@ -170,9 +142,8 @@ class OpenAICompatEmbedder(Embedder):
             "No API key was set; set ESAM_EMBED_API_KEY") + "]")
 
     def _post(self, payload: dict) -> dict:
-        """One request, tried again (twice, briefly) when the failure is the
-        passing kind: no connection, a timeout, 408/409/429 or a 5xx. A
-        rejected key or an unknown model fails at once, saying what to check."""
+        """One request, retried twice when the failure may pass (no connection, a
+        timeout, 408/409/429, 5xx). A rejected key or an unknown model fails at once."""
         for attempt in range(RETRIES + 1):
             try:
                 return post_json(self._url, payload, self._key, self._timeout)

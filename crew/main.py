@@ -1,54 +1,42 @@
 #!/usr/bin/env python3
 """
-ESAM crew runner.
+ESAM crew runner. (Full guide: crew/README.md.)
 
-    python -m crew.main env [--env pilot-il5]     # step 0: environment check + Environment Engineer's report
+    python -m crew.main env [--env pilot-il5]           # check the environment
 
-    # Pipeline A: a document → verified ingestion, with an SE approval in the middle.
-    # The document may be markdown, Word (.docx, .doc) or a picture of a diagram.
-    python -m crew.main review path/to/STD-BRK-001.md   # A1 ontology check, A2 review → STOP
-    python -m crew.main review path/to/ICD-BRK-002.docx
+    # Pipeline A: a document (markdown, Word or a picture) -> reviewed -> approved -> ingested
+    python -m crew.main review path/to/STD-BRK-001.md   # ontology check and review, then stop
     python -m crew.main review topology.png --set id=ICD-BRK-003 --set name="Brake bus topology" \
                                             --set revision=A --set attached_to=SUB-BRK-ECU
-    python -m crew.main inbox                           # the same for every file in work/inbox/
+    python -m crew.main inbox                           # review every file in work/inbox/
     python -m crew.main runs                            # runs and their state
-    python -m crew.main approve <run> [--note ...]      # the SE's decision → A3 ingest, A4 verify
+    python -m crew.main approve <run> [--note ...]      # ingest and verify
     python -m crew.main reject <run> --note "why"
     python -m crew.main undo <run>                      # reverse an ingest
 
-    # Pipeline B: an SRS from an SE's brief → candidate draft + evidence pack in work/drafts/
+    # Pipeline B: an SRS drafted from an SE's brief, into work/drafts/
     python -m crew.main author data/briefs/SRS-ENG-001.yaml
 
-    # The task list (PostgreSQL) and its worker
-    python -m crew.main tasks add review work/inbox/STD-BRK-001.md
-    python -m crew.main tasks add approve <run> --note "checked"     # the SE's own decision
-    python -m crew.main tasks add author data/briefs/SRS-ENG-001.yaml
-    python -m crew.main tasks add ask "Which brake requirements have no test?"
+    # A question answered by the agents
+    python -m crew.main ask "Which brake requirements have no test?"
+
+    # The task list and its worker
+    python -m crew.main tasks add review|approve|author|ask ...
     python -m crew.main tasks list | show <id> | cancel <id> | requeue <id>
     python -m crew.main worker [--once]
 
-    # The graph (derived from the baseline and its documents): rebuild or empty it. No agent, no model.
+    # Admin commands: no agent, no model
     python -m crew.main graph status | reload | reset --yes
-    # The vehicle baseline: add a vehicle, family, variant, system, subsystem or function with simple inputs. No agent.
-    python -m crew.main baseline edit | show [ID] | check | standard | add <kind> "Name" [--in ID] ... | set ID ... | remove ID | undo | history
-    # The ontology: values, attributes, document types, required-document rules, classification words. No agent.
+    python -m crew.main baseline edit | show [ID] | check | standard | add <kind> "Name" ... | set ID ... | remove ID | undo | history
     python -m crew.main ontology edit | show | check | add <kind> ... | set attribute ... | remove <kind> ... | undo | history
-    # The search store (the embedded chunks of the documents): re-ingest every document, or empty it. No agent.
     python -m crew.main ingest status | reload [--only ID ...] [--fresh] [--with-graph] | reset --yes
 
-    # Picture diagrams can also populate the vehicle baseline: the systems and subsystems a diagram shows
-    python -m crew.main review architecture.png --set id=SSDD-LTV-002 ... --diagram-baseline propose   # list them
-    python -m crew.main review architecture.png --set id=SSDD-LTV-002 ... --diagram-baseline apply     # add on approval
-
-    # Interactive: a question answered by the three agents
-    python -m crew.main ask "Which brake requirements have no test?"
-
-(Details: crew/README.md.)
+    # Read a diagram's systems and subsystems into the baseline
+    python -m crew.main review architecture.png --set id=SSDD-LTV-002 ... --diagram-baseline propose|apply
 
 Every run gets a folder work/runs/<timestamp>_<name>/ with the environment
-report (JSON), the agents' output (markdown) and a usage summary, and every
-LLM call and tool call is written to the usage ledger (database, or
-work/usage/usage.jsonl when there is none).
+report, the agents' output and a usage summary. Every model call and tool
+call goes to the usage ledger (the database, or work/usage/usage.jsonl).
 """
 
 import argparse
@@ -248,8 +236,7 @@ def review_one(path: Path, args) -> int:
         for line in conversion_attention(got["conversion"])[1:]:
             print(f"  {line}")
     if got["diagram_baseline"] != "off":
-        # The systems and subsystems the document's diagrams show (esamkit/diagram_baseline.py). "apply" adds
-        # them to the baseline when the SE approves the run; "propose" only reports them.
+        # What the document's diagrams show. "apply" adds it when the SE approves; "propose" only reports.
         from esamkit.diagram_baseline import summary as proposal_summary
         lines = proposal_summary(got["baseline_proposal"]) or ["The document has no pictures to analyse."]
         state["diagram_baseline"] = {"mode": got["diagram_baseline"], "apply": got["diagram_baseline"] == "apply",
@@ -389,12 +376,12 @@ def cmd_undo(args) -> int:
 
 
 def cmd_graph(args) -> int:
-    """Reload or reset the graph (crew/graph_admin.py). Not a pipeline: no agent, no model, no run folder."""
+    """Reload or reset the graph (crew/graph_admin.py). No agent, no model."""
     return graph_admin.run(args)
 
 
 def cmd_baseline(args) -> int:
-    """Show, check or add to the vehicle baseline (crew/baseline_admin.py). Not a pipeline: no agent, no model."""
+    """Show, check or edit the vehicle baseline (crew/baseline_admin.py). No agent, no model."""
     return baseline_admin.run(args)
 
 
@@ -404,7 +391,7 @@ def cmd_ontology(args) -> int:
 
 
 def cmd_ingest(args) -> int:
-    """Reload or reset the search store (crew/ingest_admin.py). Not a pipeline: no agent, no chat model, no run folder."""
+    """Reload or reset the search store (crew/ingest_admin.py). No agent, no chat model."""
     return ingest_admin.run(args)
 
 

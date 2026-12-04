@@ -1,14 +1,11 @@
-# Local PostgreSQL 16 + pgvector — mirrors ESAM pilot VM-1, nothing installed on the host.
+# Local PostgreSQL 16 + pgvector, the same database the pilot's VM-1 runs.
 #
-#   docker compose up -d        # start (data persists in the esam-pgdata volume)
-#   docker compose down         # stop, keep data
-#   docker compose down -v      # stop AND delete all data (clean slate)
+#   docker compose up -d        start (data is kept in the esam-pgdata volume)
+#   docker compose down         stop, keep the data
+#   docker compose down -v      stop and delete the data
 #
-# Port 5433 on the host (not 5432) so it can never clash with a host-installed
-# Postgres. Bound to 127.0.0.1 only: not reachable from the network.
-#
-# Credentials are for a local learning database only. Change them in .env if
-# you like; the defaults match ESAM_PG_DSN in esamkit/config.py.
+# Listens on 127.0.0.1:5433 only: no clash with a Postgres on 5432, not reachable from the network.
+# The credentials are for local use; change them in .env (they must match ESAM_PG_DSN).
 name: esam
 
 services:
@@ -31,4 +28,4 @@ services:
 
 volumes:
   esam-pgdata:
-    name: esam-pgdata   # fixed name: `docker volume ls` shows exactly this
+    name: esam-pgdata

@@ -1,62 +1,54 @@
-# ENVIRONMENT PROFILE: ESAM pilot, AWS GovCloud IL5 (template; fill the URLs).
-# From ESAM_Pilot_Implementation_v1.0.md: chat models through the API Gateway,
-# no embeddings endpoint, no internet egress, PostgreSQL 16 + pgvector on VM-1.
+# Profile: ESAM pilot, AWS GovCloud IL5 (template: set the URLs in .env).
+# Chat models through the API Gateway, no internet, PostgreSQL 16 + pgvector on VM-1.
+# A key ending in _env names a variable in .env; see local.yaml for how profiles work.
 name: pilot-il5
 description: "IL5 pilot: API Gateway (GPT-5.1, Nemotron-4 15B), VM-1 PostgreSQL 16 + pgvector, air-gapped"
 network:
   internet: false
 
-# Every `<key>_env` names a variable in esam/.env (or the environment). When
-# that variable is set it is used; otherwise the value written under `<key>`.
-# So .env is the one place to change a URL, a model or a key, and the
-# variable names here are exactly the ones in .env.example.
 llm:
-  # One endpoint per role. Reasoning and coding are SEPARATE: each has its own
-  # URL, key, model, API and fallbacks. If both go through the same gateway,
-  # give both variables the same URL. (Older setups: ESAM_GATEWAY_URL / _KEY
-  # are still read for whichever of the two is not set.)
+  # One endpoint per role, each with its own URL, key, model, API and fallbacks.
+  # If both roles use one gateway, give both variables the same URL.
   roles:
     reasoning:
       model: gpt-5.1
       model_env: ESAM_REASONING_MODEL
       base_url_env: ESAM_REASONING_BASE_URL    # e.g. https://<gateway>/v1
       api_key_env: ESAM_REASONING_API_KEY
-      api: chat                                # chat | responses | auto (chat, then the Responses API)
+      api: chat                                # chat | responses | auto
       api_env: ESAM_REASONING_API
-      fallbacks_env: ESAM_REASONING_FALLBACK   # ESAM_REASONING_FALLBACK_1_BASE_URL, _API_KEY, _MODEL, _API; _2_ ...
-    coding:                                    # the only model approved for code generation
+      fallbacks_env: ESAM_REASONING_FALLBACK   # ESAM_REASONING_FALLBACK_1_..., see .env.example
+    coding:                                    # the only model approved for writing code
       model: nemotron-4-15b
       model_env: ESAM_CODING_MODEL
-      base_url_env: ESAM_CODING_BASE_URL       # its own endpoint
+      base_url_env: ESAM_CODING_BASE_URL
       api_key_env: ESAM_CODING_API_KEY
       api: chat
       api_env: ESAM_CODING_API
       fallbacks_env: ESAM_CODING_FALLBACK
-    vision:                                    # off until ESAM_VISION_MODEL is set (and documents.diagrams allows it);
-      model_env: ESAM_VISION_MODEL             # set it only if the model accepts pictures
+    vision:                                    # off until ESAM_VISION_MODEL is set and diagrams allow it
+      model_env: ESAM_VISION_MODEL
       base_url_env: ESAM_VISION_BASE_URL       # unset = reasoning's endpoint, key and API
       api_key_env: ESAM_VISION_API_KEY
       api_env: ESAM_VISION_API
       fallbacks_env: ESAM_VISION_FALLBACK
   pricing: null
 
-# The embedding model: WHICH model, and WHERE it runs (see local.yaml).
-# No ESAM_EMBED_BASE_URL = pre-staged model weights on this machine (see the
-# approval note in SESSION_HANDOFF). If the gateway gets an embeddings route,
-# set ESAM_EMBED_BASE_URL (and ESAM_EMBED_MODEL to the model it serves) in .env.
+# The embedding model. With no ESAM_EMBED_BASE_URL it runs here from pre-staged
+# files. If the gateway gets an embeddings route, set the URL and model in .env.
 embeddings:
   backend: auto                          # auto (endpoint if a URL is set, else local) | local | openai | none
   model: BAAI/bge-base-en-v1.5
   model_env: ESAM_EMBED_MODEL
   base_url_env: ESAM_EMBED_BASE_URL
   api_key_env: ESAM_EMBED_API_KEY
-  model_dir_env: ESAM_EMBED_MODEL_DIR    # local backend; default models/<last part of the model name>
+  model_dir_env: ESAM_EMBED_MODEL_DIR    # local only; default models/<last part of the model name>
 
 documents:
-  diagrams: local                        # local = no picture is sent to a model (SVG text, OCR only).
-  diagrams_env: ESAM_DIAGRAMS            # auto in .env AND ESAM_VISION_MODEL set = the vision role describes them
-  diagram_baseline: off                # off | propose | apply: read the systems and subsystems a picture
-  diagram_baseline_env: ESAM_DIAGRAM_BASELINE   # diagram shows into the vehicle baseline (as candidates for an SE)
+  diagrams: local                        # local = no picture is sent to a model
+  diagrams_env: ESAM_DIAGRAMS            # auto, with ESAM_VISION_MODEL set, lets the vision role describe them
+  diagram_baseline: off                  # off | propose | apply: read a diagram's systems into the baseline
+  diagram_baseline_env: ESAM_DIAGRAM_BASELINE
 
 database:
   backend: postgres

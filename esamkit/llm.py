@@ -1,40 +1,30 @@
 """
 Model endpoints: which API to call, and where to go next when a call fails.
 
-A model is reached through a ROUTE: an endpoint URL, a model name, a key and
+A model is reached through a route: an endpoint URL, a model name, a key and
 the API spoken there:
 
     chat        POST <base_url>/chat/completions    (the default)
-    responses   POST <base_url>/responses           (OpenAI's Responses API)
+    responses   POST <base_url>/responses
     auto        chat first, then responses on the same endpoint
 
-A role (the crew's reasoning model, the vision model that reads diagrams, the
-chat model of lesson 05) has a PRIMARY route and any number of FALLBACK
-routes, tried in order when a call fails. A fallback states only what differs
-from the primary: `api: responses` alone means "same endpoint, same model,
-same key, the other API"; a `base_url` alone means "the same model somewhere
-else".
+A role has a primary route and any number of fallback routes, tried in order.
+A fallback states only what differs from the primary: `api: responses` alone
+means the same endpoint with the other API.
 
-Where routes come from:
-  * a profile (config/environments/<name>.yaml, llm.roles.<role>.api and
-    .fallbacks), resolved by esamkit.environment.role_routes();
-  * or the environment (ESAM_REASONING_API, ESAM_REASONING_FALLBACK_1_BASE_URL, ...),
-    read by esamkit.config and turned into routes by chat_routes() below.
+Routes come from a profile (esamkit.environment.role_routes()) or from the
+environment (chat_routes() below).
 
-What counts as "failed" (should_failover): no answer at all (connection
-refused, timeout, TLS), an endpoint that does not serve this API or model
-(404, 405), an overloaded or broken one (408, 429, 5xx), a rejected key (401,
-403: the next route may have another), and a 400 that says the API or model
-is not supported. A request the next endpoint would refuse too (context too
-long, content filtered, a malformed request) is NOT failed over: it is raised
-as it is.
+A call is failed over (should_failover) when there was no answer, the
+endpoint does not serve this API or model (404, 405), it is overloaded or
+broken (408, 429, 5xx), the key was rejected (401, 403), or a 400 says the
+API or model is not supported. A request the next endpoint would refuse too
+(context too long, content filtered) is raised as it is.
 
-A route that failed is skipped for a while (the cooldown, 5 minutes by
-default), so a run does not pay for the dead endpoint on every call; when
-every route is cooling down they are all tried again in order.
+A failed route is skipped for a while (the cooldown, 5 minutes by default).
+When every route is cooling down, all are tried again in order.
 
-Everything here is the standard library: no SDK is needed to call a model.
-The crew's adapter over the same policy is crew/llm.py.
+Standard library only. The crew's adapter over the same policy is crew/llm.py.
 """
 
 import base64
@@ -78,10 +68,9 @@ class Route:
 
 def build_routes(primary: dict, fallbacks: list[dict] | tuple = ()) -> list[Route]:
     """Routes in the order they are tried. `primary` and each fallback are
-    {base_url, model, api_key, api}; a fallback inherits whatever it leaves
-    out. `api: auto` becomes two routes (chat, then responses). A route with
-    no URL or no model is not configured and is left out; duplicates are
-    dropped."""
+    {base_url, model, api_key, api}; a fallback inherits what it leaves out.
+    `api: auto` becomes two routes. A route with no URL or no model is left
+    out, and duplicates are dropped."""
     out: list[Route] = []
     seen: set[tuple] = set()
 
@@ -110,9 +99,8 @@ def chat_routes(s: Settings = default_settings) -> list[Route]:
 
 
 def coding_routes(s: Settings = default_settings) -> list[Route]:
-    """The model approved for writing code: its own endpoint, key, API and
-    fallbacks (ESAM_CODING_*, or the profile's coding role). Nothing is taken
-    from the reasoning model; not configured means an empty list."""
+    """The coding model's routes (ESAM_CODING_*, or the profile's coding role).
+    Nothing is taken from reasoning; not configured means an empty list."""
     if not s.coding_model:
         return []
     return build_routes({"base_url": s.coding_base_url, "model": s.coding_model, "api_key": s.coding_api_key,
@@ -188,9 +176,8 @@ class Failover:
     """Try routes in order; remember which one is down and which one served.
 
     `run(attempt)` calls attempt(route) and returns its result. An error that
-    should_failover() accepts moves on to the next route; any other error is
-    raised unchanged. When every route fails, the first route's error is
-    raised, so a caller sees the error it would have seen without this class.
+    should_failover() accepts moves on to the next route; any other is raised
+    unchanged. When every route fails, the first route's error is raised.
     """
 
     def __init__(self, routes: list[Route], cooldown: float = 300.0, clock=time.monotonic, log=None):
@@ -217,10 +204,9 @@ class Failover:
         self._down_until.pop(route.name, None)
 
     def _give_up(self, errors: list[tuple[Route, BaseException]]):
-        """Every route failed: raise the PRIMARY route's own error, so the
-        caller sees what it would have seen without fallbacks (callers such as
-        CrewAI decide by the error's type whether to retry), with the other
-        routes' failures attached as `failover_errors` and as notes."""
+        """Every route failed: raise the primary route's own error (callers such as
+        CrewAI decide by its type whether to retry), with the others attached as
+        `failover_errors` and as notes."""
         first = errors[0][1]
         first.failover_errors = [(r.name, f"{type(e).__name__}: {str(e)[:300]}") for r, e in errors]
         if len(errors) > 1 and hasattr(first, "add_note"):

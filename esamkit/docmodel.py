@@ -1,25 +1,21 @@
 """
 What a Word document is reduced to before it becomes markdown.
 
-The .docx reader (word_docx.py) and the .doc reader (word_doc.py) both
-produce a list of blocks: paragraphs (with their role: title, heading, list
-item, caption, plain text), tables and pictures. `to_markdown` writes them
-in the markdown conventions the rest of ESAM reads (SE manual §9):
+Both Word readers produce a list of blocks: paragraphs (title, heading, list
+item, caption or plain text), tables and pictures. `to_markdown` writes them
+in the form the rest of ESAM reads:
 
-    # <ID> — <name>                          the document title
+    # <ID> — <name>                              the document title
     | Document | Type | Revision | Subsystem |   the header table
-    ## 1. Section                             numbered sections
+    ## 1. Section                                numbered sections
     - **SW-SRS-BRK-011** The software shall ...  one requirement per list item
-    ## TC-BRK-011 — title  /  Verifies: ...   test cases
-
-so a Word document written the way the manual asks goes through the same
-deterministic checks as a markdown one.
+    ## TC-BRK-011 — title  /  Verifies: ...      test cases
 """
 
 import re
 from dataclasses import dataclass, field
 
-DOC_ID = r"[A-Z]+(?:-[A-Z0-9]+)+?-\d{3}"      # SRS-BRK-001, TC-BRK-011, and four-part requirement ids: SYS-SSDD-SUSP-040
+DOC_ID = r"[A-Z]+(?:-[A-Z0-9]+)+?-\d{3}"  # SRS-BRK-001, TC-BRK-011, SYS-SSDD-SUSP-040
 _TITLE = re.compile(rf"^{DOC_ID}\s*[—–-]\s*\S")
 # A paragraph that opens with a bold id is a requirement line, bulleted or not.
 _LEADING_ID = re.compile(rf"^\*\*(?P<id>{DOC_ID})[:.]?\*\*[\s:.]*(?P<rest>\S.*)$", re.S)
@@ -35,15 +31,14 @@ class Picture:
     mime: str = ""
     alt: str = ""                   # the author's alt text
     caption: str = ""               # the caption paragraph next to it
-    labels: list[str] = field(default_factory=list)   # text inside Word shapes / SmartArt / charts
-    cell: tuple[int, int] | None = None               # (row, column) when the picture sits in a table cell
-    box: tuple[int, int, int, int] | None = None      # where a drawn shape sits: left, top, right, bottom
+    labels: list[str] = field(default_factory=list)  # text inside shapes, SmartArt, charts
+    cell: tuple[int, int] | None = None  # (row, column) when in a table cell
+    box: tuple[int, int, int, int] | None = None  # a drawn shape's left, top, right, bottom
 
 
 def reading_order(items: list) -> list:
-    """The values of [(box, value)] top row first and left to right within a
-    row, a box being (left, top, right, bottom); values without a box keep
-    their order, after the rest."""
+    """The values of [(box, value)] in reading order: top row first, left to
+    right. Values without a box come last, in their own order."""
     boxed = sorted((x for x in items if x[0]), key=lambda x: (x[0][1], x[0][0]))
     rows: list[list] = []
     for box, value in boxed:
@@ -84,7 +79,7 @@ class Para:
     runs: list[tuple[str, bool]] = field(default_factory=list)   # (text, bold)
     kind: str = "text"              # title | heading | list | caption | text
     level: int = 0                  # heading level 1..9; list depth 0..
-    number: str = ""                # automatic number as Word shows it: "1.2", "a)"; "" for a bullet
+    number: str = ""  # automatic number as Word shows it: "1.2", "a)"
     pictures: list[Picture] = field(default_factory=list)
 
     @property
@@ -232,9 +227,8 @@ def _tidy_headings(blocks: list) -> list:
 
 
 def settle(blocks: list) -> list:
-    """Decide what the reader could not know paragraph by paragraph: which
-    paragraph is the document title, how heading levels map to markdown, and
-    which caption belongs to which picture."""
+    """Decide what needs the whole document: which paragraph is the title, how
+    heading levels map to markdown, which caption belongs to which picture."""
     blocks = _tidy_headings(blocks)
     paras = [b for b in blocks if isinstance(b, Para) and b.text]
     has_title = any(p.kind == "title" for p in paras)

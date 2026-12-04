@@ -1,4 +1,4 @@
-# Development / test only (not needed on the pilot)
+# Tests only; not needed on the pilot
 -r requirements.txt
 pytest>=8
 # FastAPI TestClient (tests/test_cockpit.py)

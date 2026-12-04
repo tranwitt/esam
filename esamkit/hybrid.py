@@ -1,23 +1,18 @@
 """
 Hybrid retrieval: vectors find the way in, the graph finds the reach and
-what's MISSING, and the chat model writes it up.
+what is missing, and the chat model writes it up.
 
-Lesson 05 introduced the steps; lesson 06 added step 3b. The pipeline lives
-here (not in a lesson script) so lessons, the Cockpit and agents all run the
-same code.
+The lessons, the Cockpit and the agents all run this one pipeline:
 
   1. VECTOR    embed the question, find the best-matching chunks
-  2. LINK      chunk.artifact_id -> graph: which SUBSYSTEM is this about?
-  3. GRAPH     impact walk from that subsystem along INTERFACES_WITH
-               (restricted to a J1939 message if the question names one)
-  3b. COVERAGE which document TYPE would answer this, for which subsystem,
-               and does the graph say it exists? (coverage.py) For a
-               verification question about a named requirement, also: which
-               test case VERIFIES it? (traceability.py)
-  4. VECTOR    for each relevant document, the chunk most relevant to the
-               question (a vector search FILTERED by artifact)
-  5. LLM       answer from that evidence only, citing artifact ids, and
-               saying plainly when a needed document doesn't exist
+  2. LINK      chunk -> document -> which subsystem is this about?
+  3. GRAPH     impact walk from that subsystem along its interfaces
+               (only one J1939 message if the question names it)
+  3b. COVERAGE which document type would answer this, and does it exist?
+               For a named requirement: which test case verifies it?
+  4. VECTOR    the most relevant chunk of each relevant document
+  5. LLM       answer from that evidence only, citing ids, and saying
+               plainly when a needed document does not exist
 """
 
 from .baseline import Baseline
@@ -44,8 +39,7 @@ DOC_TYPE_NAMES = {"std": "test description (STD)", "icd": "interface control doc
                   "ssdd": "system/subsystem design description (SSDD)"}
 
 
-# A requirement ID as the ontology defines it (classes.Requirement.id_pattern).
-_REQ_ID = re.compile(r"\b(?:(?:SYS|SW)-)?(?:SRS|SSDD)-[A-Z0-9]+-0[1-9]\d\b")      # SYS-SSDD-… system, SW-SRS-… / SRS-… software
+_REQ_ID = re.compile(r"\b(?:(?:SYS|SW)-)?(?:SRS|SSDD)-[A-Z0-9]+-0[1-9]\d\b")  # a requirement id
 
 
 def message_in_question(question: str, messages: set[str]) -> str | None:
@@ -127,11 +121,10 @@ def retrieve(question: str, emb: Embedder, store: VectorStore, graph: GraphStore
                           "Run lessons/04_graph/load_graph.py.")
     log.append(f"2. LINK    {top.chunk.artifact_id} belongs to {sub['eid']} ({sub['name']})")
 
-    # 3. GRAPH: who is reachable, and from WHERE?
-    #    Vector search finds the document that best matches the wording, but
-    #    that may be a CONSUMER of the message. Impact flows downstream from
-    #    the PRODUCER, so if the question names a message, ask the graph where
-    #    that message originates and walk from there.
+    # 3. GRAPH: who is reachable, and from where?
+    #    The best-matching document may belong to a consumer of the message.
+    #    Impact flows from the producer, so when the question names a message,
+    #    start the walk where the graph says it originates.
     messages = {e.props["message"] for e in baseline.edges
                 if e.type == "INTERFACES_WITH" and e.props.get("message")}
     msg = message_in_question(question, messages)

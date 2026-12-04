@@ -1,42 +1,20 @@
 """
 The crew's model, with fallback endpoints and the Responses API.
 
-A role in the environment profile has a primary endpoint and, optionally,
-fallbacks (config/environments/<name>.yaml; the rules are in esamkit/llm.py):
+A role in the profile has a primary endpoint and optional fallbacks
+(config/environments/<name>.yaml; the rules are in esamkit/llm.py).
 
-    llm:
-      roles:
-        reasoning:
-          model: gpt-5.1
-          model_env: ESAM_REASONING_MODEL            # a variable in .env that, when set, replaces the line above
-          base_url_env: ESAM_REASONING_BASE_URL
-          api_key_env: ESAM_REASONING_API_KEY
-          api: chat                                  # chat | responses | auto
-          api_env: ESAM_REASONING_API
-          fallbacks_env: ESAM_REASONING_FALLBACK     # ESAM_REASONING_FALLBACK_1_API=responses, _2_BASE_URL=... in .env
-        coding:                                      # a separate endpoint: nothing is shared with reasoning
-          model: nemotron-4-15b
-          base_url_env: ESAM_CODING_BASE_URL
-          api_key_env: ESAM_CODING_API_KEY
-          fallbacks_env: ESAM_CODING_FALLBACK
-
-A profile may also list fallbacks itself (`fallbacks: [{api: responses},
-{base_url_env: MY_SECOND_URL, api_key_env: MY_SECOND_KEY}]`); both are used.
-
-With ONE route the crew gets a plain CrewAI `LLM`, exactly as before
-(`api: responses` just selects CrewAI's Responses API support). With more
-than one it gets a `FailoverLLM`: a thin CrewAI BaseLLM that holds one
-ordinary `LLM` per route and hands every call to the first route that is up.
-When a call fails in a way another endpoint could fix (esamkit.llm.
-should_failover: unreachable, 404/405, 408/429, 5xx, a rejected key, "this
-API or model is not supported here"), the same call is made on the next
-route; the failed route is skipped for the cooldown and then tried again.
-An error that would repeat anywhere (context too long, content filtered) is
-raised as it is, so CrewAI's own handling of it still works.
+With one route the crew gets a plain CrewAI `LLM`. With more it gets a
+`FailoverLLM`: a thin CrewAI BaseLLM that holds one `LLM` per route and
+gives each call to the first route that is up. When a call fails in a way
+another endpoint could fix (esamkit.llm.should_failover), the same call goes
+to the next route, and the failed route is skipped for the cooldown. An
+error that would repeat anywhere (context too long, content filtered) is
+raised as it is, so CrewAI's own handling still works.
 
 The agents notice nothing: tool calling, stop words and token counts are
-those of the route that answered. Which routes served a run, and what failed,
-is written to the run's usage ledger and printed at the end of the run.
+those of the route that answered. Which routes served a run, and what
+failed, is written to the usage ledger and printed at the end of the run.
 """
 
 from typing import Any

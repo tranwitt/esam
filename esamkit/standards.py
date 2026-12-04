@@ -1,31 +1,26 @@
 """
-The standards library: real clause text ESAM can cite, look up and check.
+The standards library: clause text ESAM can cite, look up and check.
 
-    data/standards/library.yaml       catalogue: each standard's source, date,
-                                       distribution, SHA-256 of the source PDF,
-                                       and the tables encoded as data
-    data/standards/<ID>.md            the clause text, one '## <clause> <title>'
-                                       heading per clause
+    data/standards/library.yaml   the catalogue: each standard's source, date,
+                                  distribution, SHA-256 of its PDF, and its tables as data
+    data/standards/<ID>.md        the clause text, one '## <clause> <title>' per clause
 
-Only public US Government documents are held as text. A copyrighted
-standard (ISO/IEC/IEEE 29148) is listed by name with the terms ESAM uses
-from it, never its text.
+Only public US Government documents are held as text. A copyrighted standard
+(ISO/IEC/IEEE 29148) is listed by name with the terms ESAM uses, never its text.
 
-A citation is '<standard> <clause>', e.g. 'MIL-STD-882E 4.4.2',
-'MIL-STD-882E B.2.2.5a' (item a of B.2.2.5), 'MIL-STD-882E Table V',
-'DI-IPSC-81433A 3.7'. `resolve` says whether a citation exists; it never
+A citation is '<standard> <clause>': 'MIL-STD-882E 4.4.2', 'MIL-STD-882E
+Table V', 'DI-IPSC-81433A 3.7'. `resolve` says whether one exists and never
 guesses a near miss.
 
     python -m esamkit.standards                       # the catalogue
     python -m esamkit.standards show "MIL-STD-882E 4.4.2"
     python -m esamkit.standards search "safety critical"
     python -m esamkit.standards extract-882e docs/MIL-STD-882E.pdf   # rebuild the .md from the PDF
-    python -m esamkit.standards extract-did docs/DI-IPSC-81435.pdf   # the same for a MIL-STD-498 DID (1994 form)
+    python -m esamkit.standards extract-did docs/DI-IPSC-81435.pdf   # the same for a MIL-STD-498 DID
 
-The DIDs say what each document type must contain: SRS (DI-IPSC-81433A), SDD (-81435),
-SSDD (-81432), IRS and IDD (-81434, -81436: what the programme calls an ICD), STP (-81438),
-STD (-81439), STR (-81440). `for_document_type` names them; `outline_check` compares a
-document's headings with the paragraphs its DID gives it (the inbox review reports that).
+The DIDs say what each document type must contain. `for_document_type` names
+the DID for a type, and `outline_check` compares a document's headings with
+the paragraphs its DID asks for.
 """
 
 import argparse
@@ -41,7 +36,7 @@ import yaml
 from .config import PROJECT_ROOT
 
 LIBRARY_DIR = PROJECT_ROOT / "data" / "standards"
-_CID = r"(?:[A-Z]\.)?\d+(?:\.(?:\d+|x|y))*"       # 3.7, B.2.2.5, I.10.1, 4.x.y.1 (x, y: "one per test, per case")
+_CID = r"(?:[A-Z]\.)?\d+(?:\.(?:\d+|x|y))*"  # 3.7, B.2.2.5, I.10.1, 4.x.y.1
 _HEADING = re.compile(rf"^## (?P<cid>{_CID}) (?P<title>.+)$")
 _CITE = re.compile(rf"^(?P<std>[A-Z][A-Z0-9/-]*[A-Z0-9])\s+(?:(?P<table>Table\s+[A-Z0-9-]+)|(?P<cid>{_CID})(?P<item>[a-z])?)$")
 
@@ -192,11 +187,9 @@ def _dedent(text: str) -> str:
 
 # ── Building a MIL-STD-498 DID's .md from its public PDF ─────────────────────
 
-# The 1994 DIDs are DD Form 1664 sheets: page 1 is the form (blocks 3, 7 and the start of 10.1),
-# the following pages finish 10.1, give 10.2, and then the paragraphs the document must have.
-# Held as: I.3 (description/purpose), I.7 (application/interrelationship), I.10.1 (general
-# instructions), I.10.2 (content requirements), then the document's own paragraphs under the
-# numbers the DID gives them (1, 1.1, ..., 3.x, 4.x.y.1, ...).
+# A 1994 DID is a DD Form 1664. It is held as I.3 (purpose), I.7 (application),
+# I.10.1 (general instructions), I.10.2 (content requirements), then the
+# document's own paragraphs under the numbers the DID gives them.
 _DID_HEADING = re.compile(r"^(?P<cid>\d+(?:\.(?:\d+|x|y))*)\.?\s+(?P<title>[A-Z(].*?[a-z)])\.(?:\s+(?P<rest>.*))?$")
 _DID_PAGE_HEAD = re.compile(r"^.*\(PDF version\)\s+DI-[A-Z]+-\d+\s*$")
 
@@ -232,7 +225,7 @@ def did_facts(pdf: Path) -> dict:
 
 
 def extract_did(pdf: Path) -> str:
-    """The clause text of one MIL-STD-498 DID (DD Form 1664, 1994), one '## <clause> <title>' per paragraph."""
+    """The clause text of one MIL-STD-498 DID, one '## <clause> <title>' per paragraph."""
     pages = subprocess.run(["pdftotext", "-layout", str(pdf), "-"], check=True, capture_output=True, text=True).stdout.split("\f")
     first = pages[0].splitlines()
     general = _between(first, "10.1 General instructions.", "11. DISTRIBUTION STATEMENT")
@@ -290,10 +283,9 @@ def _stems(title: str) -> set[str]:
 
 
 def outline_check(headings: list[str], std: str, lib: "Library | None" = None) -> dict:
-    """The top-level paragraphs `std` (a DID) gives a document, and which of the document's headings
-    is named like each. A comparison of words ESAM defines itself, not a rule of the DID: a document in
-    developer format may cover a paragraph under another name, so nothing here is an error.
-    {"standard", "sections": [{"clause", "title", "heading" (or None)}], "not_found": ["<std> <clause> <title>"]}"""
+    """The top-level paragraphs a DID asks for, and which of the document's headings
+    matches each. A comparison of words, not a rule of the DID, so nothing here is an error.
+    {"standard", "sections": [{"clause", "title", "heading" (or None)}], "not_found": [...]}"""
     lib = lib or default_library()
     have = [(h, _stems(h)) for h in headings]
     sections = []

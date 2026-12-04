@@ -9,24 +9,18 @@ into a figure block:
     > **Picture 2** (`image2.png`). Caption: Figure 3 — CAN topology.
     > Diagram description (gpt-5.1): A block diagram with four ECUs on one bus ...
 
-Where the words come from, in order of preference (ESAM_DIAGRAMS, or
-`documents.diagrams` in a profile):
+Where the words come from (ESAM_DIAGRAMS, or `documents.diagrams` in a profile):
 
-  auto   a vision model describes the picture, if one is configured
-         (ESAM_VISION_MODEL, or the profile's llm.roles.vision). Without
-         one, the local sources below are used.
-  local  nothing leaves the machine: the text labels in an SVG, OCR of a
-         raster picture when the `tesseract` program is installed, and the
-         text typed inside Word shapes, SmartArt and charts.
-  off    only the picture's name, caption and alt text.
+  auto   a vision model describes the picture, if one is configured;
+         otherwise the local sources below
+  local  nothing leaves the machine: SVG text labels, OCR when `tesseract`
+         is installed, and text typed inside Word shapes, SmartArt and charts
+  off    only the picture's name, caption and alt text
 
-The author's caption and alt text are always kept. A description is the
-model's reading of the picture, so the block says which model wrote it and
-the intake review lists every picture for the SE to check.
+The author's caption and alt text are always kept. A description says which
+model wrote it, and the intake review lists every picture for the SE to check.
 
-Descriptions are cached by picture content and model (work/cache/diagrams/),
-so the same diagram is described once: re-reading a document costs nothing
-and gives the same text again.
+Descriptions are cached by picture content and model (work/cache/diagrams/).
 """
 
 import hashlib
@@ -60,7 +54,7 @@ PROMPT = (
     "Answer in plain sentences in one paragraph: no headings, no lists, no markdown.")
 SVG_PROMPT = PROMPT + "\n\nThe picture is given as SVG source:\n\n"
 
-RASTER = {"image/png", "image/jpeg", "image/gif", "image/webp"}       # what vision endpoints accept as they are
+RASTER = {"image/png", "image/jpeg", "image/gif", "image/webp"}  # accepted by vision endpoints as they are
 MAX_SIDE, MAX_BYTES, MAX_SVG_CHARS = 2048, 15 * 1024 * 1024, 120_000
 _SNIFF = ((b"\x89PNG\r\n\x1a\n", "image/png"), (b"\xff\xd8\xff", "image/jpeg"), (b"GIF8", "image/gif"),
           (b"BM", "image/bmp"), (b"II*\x00", "image/tiff"), (b"MM\x00*", "image/tiff"))
@@ -146,9 +140,8 @@ def _for_vision(data: bytes, mime: str, s: Settings) -> tuple[bytes, str] | None
 
 
 def _one_line(text: str) -> str:
-    """Text as one plain paragraph: inside a document it may not start a
-    heading, a list item or a table. Identifiers (wheel_speed, SUB-BRK-ECU)
-    are left exactly as they are."""
+    """Text as one plain paragraph, so it cannot start a heading, list item or
+    table inside a document. Identifiers are left as they are."""
     lines = [re.sub(r"^\s*(?:[#>]+|[-*+]|\d+[.)])\s+", "", ln) for ln in text.splitlines()]
     text = " ".join(lines).replace("**", "").replace("`", "").replace("|", "/")
     return " ".join(text.split())
@@ -160,9 +153,8 @@ def _cache_file(data: bytes, model: str, s: Settings) -> Path:
 
 
 def describe(data: bytes, mime: str, s: Settings = default_settings) -> dict:
-    """Ask the vision model. Returns {description, model, cached} or
-    {error}. Never raises: a picture that cannot be described is still
-    ingested with whatever else is known about it."""
+    """Ask the vision model. Returns {description, model, cached} or {error}.
+    Never raises: the picture is ingested with whatever else is known."""
     routes = llm.vision_routes(s)
     if not routes:
         return {"error": "no vision model is configured"}

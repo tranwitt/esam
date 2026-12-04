@@ -1,4 +1,4 @@
-"""Run logs (crew/terminal_log.py): the aidev mechanism, terminal.log with ANSI
+"""Run logs (crew/terminal_log.py): terminal.log with ANSI
 codes + terminal.html + error.log, moved into the run folder a command makes."""
 
 import pytest

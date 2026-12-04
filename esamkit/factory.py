@@ -1,27 +1,17 @@
 """
-Factory — the ONLY place that knows which concrete backend is in use.
-
-Lesson scripts (and later, CrewAI tools) do:
+Factory: the one place that knows which backend is in use.
 
     from esamkit.factory import get_embedder, get_vector_store
     emb = get_embedder()
     store = get_vector_store(emb)
 
-and never import psycopg or sentence_transformers themselves. Moving from
-the local Docker database to the pilot's VM-1 is just:
+Callers never import psycopg or sentence_transformers. Changing database or
+embedding model is a change of environment variables (ESAM_PG_DSN,
+ESAM_EMBED_MODEL, ESAM_EMBED_BASE_URL), not of code.
 
-    ESAM_PG_DSN=postgresql://esam_user:***@<vm-1>:5432/esam_pilot
-
-The embedding model is chosen the same way, by MODEL and URL:
-
-    # which model
-    ESAM_EMBED_MODEL=<model>
-    # where it runs; unset = locally, from disk
-    ESAM_EMBED_BASE_URL=https://<host>/v1
-
-Adding another vector database later = one new class implementing
-VectorStore (vectorstores/base.py) + one more branch below. Backend modules
-are imported lazily inside each branch, so you only install what you use.
+A new vector database is one class implementing VectorStore plus one branch
+below. Backends are imported inside their branch, so only what is used needs
+installing.
 """
 
 from .config import Settings, settings as default_settings
@@ -46,11 +36,8 @@ def get_embedder(s: Settings = default_settings) -> Embedder:
 def embed_api_key(s: Settings = default_settings) -> tuple[str, str]:
     """(the key sent to the embeddings endpoint, where it came from).
 
-    ESAM_EMBED_API_KEY (older name: ESAM_OPENAI_API_KEY) when it is set.
-    When it is not, and the embeddings endpoint is the SAME host as the
-    reasoning model's (one gateway serving both), the reasoning key: that
-    host is already given it on every chat call. A different host is never
-    sent another endpoint's key."""
+    ESAM_EMBED_API_KEY when set. Otherwise the reasoning key, but only when the
+    embeddings endpoint is on the same host as the reasoning model."""
     from urllib.parse import urlparse
 
     from .config import env_source

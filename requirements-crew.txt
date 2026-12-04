@@ -1,14 +1,10 @@
-# The ESAM crew (crew/). Separate from requirements.txt so the air-gap bundle
-# can include or leave out CrewAI and its dependencies (~0.7 GB extra).
+# The crew (crew/). Kept apart from requirements.txt so an air-gap bundle can
+# leave CrewAI out (about 0.7 GB with its dependencies).
 #
-# Why 1.15.x and not the RTOS crew's 1.10.1: CrewAI 1.10.1 pins click~=8.1.7
-# and opentelemetry-api~=1.34, which can't coexist with this project's
-# transformers (needs huggingface-hub>=1.31, which needs click>=8.4.2) and
-# FastAPI (needs opentelemetry-api>=1.44). 1.15.x relaxes both pins.
-# CrewAI also pulls in chromadb and lancedb; ESAM uses neither (its vectors
-# are in PostgreSQL + pgvector, and crew memory is off).
+# CrewAI must be 1.15.x: 1.10.1 pins click and opentelemetry-api to versions
+# that clash with this project's transformers and FastAPI.
 -r requirements.txt
 crewai==1.15.28
 huggingface-hub>=1.31,<3
-# Run logs: terminal.log -> terminal.html, as in the aidev RTOS crew (crew/terminal_log.py).
+# Run logs as HTML (crew/terminal_log.py)
 ansi2html==1.9.2

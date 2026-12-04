@@ -1,21 +1,19 @@
 """
-Change the vehicle baseline or the ontology by answering questions, instead of typing options.
+Change the vehicle baseline or the ontology by answering questions.
 
     python -m crew.main baseline edit
     python -m crew.main ontology edit
 
-A menu, then one question at a time: pick from numbered lists (the choices come from the
-baseline and the ontology, so only what is allowed is offered), see exactly the lines that
-would be written, and confirm. Nothing is written before you say yes, and "Undo" takes the
-last change back.
+A menu, then one question at a time. Choices come from the baseline and the
+ontology, so only what is allowed is offered. You see the exact lines that
+would be written and confirm; nothing is written before you say yes.
 
-Every change goes through the same commands as `baseline add | set | remove | undo` and
-`ontology add | set | remove | undo` (crew/baseline_admin.py, crew/ontology_admin.py): the
-same checks, the same file, the same undo history. After each change the equivalent command
-is printed, so a session can be repeated or scripted.
+Every change runs the same command as `baseline add | set | remove | undo`
+or `ontology add | set | remove | undo`: same checks, same file, same undo
+history. The equivalent command is printed after each change.
 
-At any question: Enter skips an optional answer, x leaves the action and goes back to the
-menu, Ctrl-D (or q at the menu) ends the session. No agent, no model, no extra packages.
+Keys: Enter skips an optional answer, x goes back to the menu, Ctrl-D (or q
+at the menu) ends the session. No agent, no model, no extra packages.
 """
 
 import argparse

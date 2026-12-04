@@ -208,7 +208,7 @@ def test_every_line_of_the_example_file_can_be_uncommented():
 
 
 def test_an_endpoint_set_up_with_the_older_names_works_under_a_profile(monkeypatch, endpoint):
-    # main's names: ESAM_EMBED_BACKEND=openai + ESAM_OPENAI_*; ESAM_EMBED_MODEL_ID stays the local model's id
+    # the older names: ESAM_EMBED_BACKEND=openai + ESAM_OPENAI_*; ESAM_EMBED_MODEL_ID stays the local model's id
     serve_embeddings(endpoint, dim=4)
     for v in ("ESAM_EMBED_MODEL", "ESAM_EMBED_BASE_URL", "ESAM_EMBED_API_KEY"):
         monkeypatch.delenv(v, raising=False)
@@ -288,7 +288,7 @@ def test_the_request_goes_to_base_url_plus_embeddings_as_on_main(endpoint):
     assert base_of("https://gw.example/embeddings-api/v1") == "https://gw.example/embeddings-api/v1"
 
 
-# ── the OpenAI SDK, as main calls it ─────────────────────────────────────────
+# ── the OpenAI SDK ───────────────────────────────────────────────────────────
 
 class FakeSDK:
     """Stands in for the `openai` package: records how it is called and

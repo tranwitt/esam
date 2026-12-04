@@ -1,23 +1,22 @@
 """
 The task list: crew work queued in PostgreSQL and done by a worker.
 
-An SE (or the Cockpit, later) adds a task; a worker claims the oldest,
+An SE (or the Cockpit) adds a task; a worker claims the oldest,
 highest-priority one, runs it, and records the outcome and the run it made.
-Several workers can run at once: a claim locks the row (FOR UPDATE SKIP
-LOCKED), so no two take the same task.
+Several workers can run at once: a claim locks the row, so no two take the
+same task.
 
     kind      what the worker does                      payload
     review    Pipeline A up to the SE's approval         {"file": path, "set": ["revision=A", ...]}
     approve   the SE's approval → ingest + verify        {"run": run id, "note": text}
     author    Pipeline B: SRS draft + evidence pack      {"brief": path}
     ask       a question to the three agents             {"question": text}
-    env       step 0: the Environment Engineer           {}
+    env       the environment check                      {}
 
 Statuses: queued → running → done | failed; queued → cancelled. A task that
-ends waiting for a person (a review awaiting approval) is `done`: its
+ends waiting for a person (a review awaiting approval) is `done`, and its
 `outcome` says what the person must do next. The worker never approves
-anything: an `approve` task is the SE's own decision, recorded with who
-queued it.
+anything: an `approve` task is the SE's own decision.
 
     python -m crew.main tasks add review work/inbox/STD-BRK-001.md
     python -m crew.main tasks list
@@ -130,9 +129,9 @@ Handler = Callable[[dict], dict]
 
 
 def process_one(queue: TaskQueue, handlers: dict[str, Handler], worker: str | None = None) -> dict | None:
-    """Claim one task, run its handler, record the outcome. Returns the
-    finished task, or None if the queue is empty. A handler that raises (or
-    calls sys.exit) fails the task with the reason; the worker carries on."""
+    """Claim one task, run its handler, record the outcome. Returns the finished
+    task, or None if the queue is empty. A handler that raises (or calls
+    sys.exit) fails the task with the reason; the worker carries on."""
     task = queue.claim(worker or worker_name(), tuple(handlers))
     if task is None:
         return None

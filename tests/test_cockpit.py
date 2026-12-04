@@ -173,6 +173,6 @@ def test_page_has_the_tasks_tab():
 
 
 def test_page_lists_system_level_documents():
-    # an SSDD attached to the vehicle system or a system is not a row of the per-subsystem table
+    # an SSDD attached to a variant or a system is not a row of the per-subsystem table
     page = render_page()
     assert 'id="syslevel"' in page and "renderSystemLevel" in page and '"Attaches to"' in page

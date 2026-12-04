@@ -7,9 +7,8 @@ was trained, not decoration.
   BGE v1.5 : instruction on the QUERY only, nothing on passages.
   E5       : "query: " on queries AND "passage: " on passages.
 
-Mixing them up (e.g. E5-style prefixes on a BGE model, as the earlier
-embeddings.py did) still "works" (you get results) but quietly lowers
-retrieval quality. Lesson 02 measures the difference.
+Mixing them up (E5-style prefixes on a BGE model) still gives results but
+quietly lowers retrieval quality. Lesson 02 measures the difference.
 
 The local embedder and the endpoint embedder share this table, so the same
 model gives the same vectors wherever it runs.

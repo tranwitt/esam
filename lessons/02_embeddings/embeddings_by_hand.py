@@ -1,19 +1,19 @@
 #!/usr/bin/env python3
 """
-Lesson 02 — What an embedding actually is, worked by hand.
+Lesson 02: what an embedding is, worked by hand.
 
     python lessons/02_embeddings/embeddings_by_hand.py
 
 Five steps, each printed as it runs:
 
   STEP 1  Turn one sentence into a vector and look at the raw numbers.
-  STEP 2  Compute cosine similarity BY HAND (a for-loop), then with numpy.
+  STEP 2  Compute cosine similarity by hand (a for-loop), then with numpy.
   STEP 3  A similarity table: do meanings cluster the way an engineer expects?
   STEP 4  Meaning vs. shared words: "lock" in brakes vs. "lock" on a door.
-  STEP 5  Query vs. passage prefixes: right, none, and wrong (E5-style, as in
-          the earlier embeddings.py) — and what it does to search ranking.
+  STEP 5  Query and passage prefixes: right, none and wrong, and what each
+          does to search ranking.
 
-No vector database yet. That's lesson 03. Here we only need the embedder.
+No vector database yet (that is lesson 03): only the embedder.
 """
 
 import math
@@ -36,12 +36,12 @@ def banner(title: str) -> None:
 #   a · b  = sum of a[i] * b[i]       ("dot product": how much they agree)
 #   |a|    = sqrt(sum of a[i]^2)      (length of the arrow)
 #
-# Result is between -1 and 1:
-#    1.0  -> arrows point the same way (same meaning)
+# The result is between -1 and 1:
+#    1.0  -> same direction (same meaning)
 #    0.0  -> at right angles (unrelated)
-#   -1.0  -> opposite (rare in practice for text models; most scores land
-#            between about 0.3 and 1.0 — so judge scores RELATIVE to each
-#            other, never against an absolute threshold)
+#   -1.0  -> opposite (rare for text models)
+# Most scores land between about 0.3 and 1.0, so compare scores with each
+# other, never with a fixed threshold.
 # ─────────────────────────────────────────────────────────────────────────────
 def cosine_by_hand(a: list[float], b: list[float]) -> float:
     dot = 0.0
@@ -159,7 +159,7 @@ This is why production systems often combine both kinds of search ("hybrid")."""
         "correct (BGE instruction on query)": (emb.embed_query(question), emb.embed_documents(passages)),
         # No instruction at all.
         "no prefixes": (emb.embed_raw([question])[0], emb.embed_raw(passages)),
-        # What the earlier embeddings.py did: E5 conventions on a BGE model.
+        # The wrong way: E5 conventions on a BGE model.
         "wrong (E5 'query:'/'passage:')": (emb.embed_raw(["query: " + question])[0],
                                            emb.embed_raw(["passage: " + p for p in passages])),
     }

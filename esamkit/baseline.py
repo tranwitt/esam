@@ -1,21 +1,18 @@
 """
-The SE-owned YAML baseline -> plain Python vertices and edges.
+The SE-owned YAML baseline as plain Python vertices and edges.
 
-Both halves of the system read the baseline:
-  * vector ingestion uses it to tag each chunk with artifact_id + wbs_code
-  * the graph loader turns it into vertices and edges
+Vector ingestion reads it to tag each chunk with its document and WBS code;
+the graph loader turns it into vertices and edges. The parsing is here,
+once, with no database code.
 
-So the parsing lives here, once, with no database code. That also makes it
-testable without any server running (see tests/test_baseline.py).
-
-Edge direction conventions (same as ESAM_Pilot_Implementation_v1.0.md):
+Edge directions:
 
     child     ──PART_OF──────────►  parent          (Subsystem -> System)
     owner     ──HAS_ARTIFACT─────►  DesignArtifact  (Subsystem -> ICD; Variant or System -> SSDD)
     producer  ──INTERFACES_WITH──►  consumer        (Brake ECU -> backbone)
 
-Direction matters. "Walk DOWN the WBS" means following PART_OF edges
-backwards; "walk UP" means following them forwards. Lesson 04 does both.
+Walking down the tree follows PART_OF edges backwards; walking up follows
+them forwards.
 """
 
 from dataclasses import dataclass, field
@@ -69,7 +66,7 @@ class Baseline:
                 "artifact_type": art["type"],
                 "title": art["name"],
                 "revision": art.get("revision", ""),
-                "subsystem_id": owner,                      # the owner: a subsystem, or a variant / a system for an SSDD
+                "subsystem_id": owner,  # what the document is attached to, whatever its class
                 "owner_class": self.vertex(owner).label,
                 **({"part": str(art["part"])} if art.get("part") else {}),
                 "wbs_code": self.vertex(system).props.get("wbs_code", ""),
@@ -77,9 +74,8 @@ class Baseline:
         return index
 
 
-# The keys of an entry that are its place in the tree, not attributes of it. Every other
-# key is an attribute and is copied onto the vertex, so an attribute added to the ontology
-# (python -m crew.main ontology add attribute ...) reaches the graph without a change here.
+# Keys that place an entry in the tree. Every other key is an attribute and is copied
+# onto the vertex, so a new ontology attribute reaches the graph with no change here.
 _STRUCTURE = ("id", "name", "families", "variants", "systems", "subsystems", "functions")
 
 
@@ -105,9 +101,8 @@ def _systems(var: dict, add) -> None:
 
 
 def vehicle_roots(data: dict) -> list[dict]:
-    """The vehicles of a baseline: the one under `vehicle:` and, when the
-    programme has more, those listed under `vehicles:` (each written the
-    same way). `python -m crew.main baseline add vehicle` adds to that list."""
+    """The vehicles of a baseline: the one under `vehicle:` and any listed
+    under `vehicles:`."""
     first = data.get("vehicle")
     return ([first] if first else []) + list(data.get("vehicles") or [])
 
@@ -146,7 +141,7 @@ def load_baseline(path: Path) -> Baseline:
         vertices.append(Vertex("DesignArtifact", {
             "id": art["id"], "name": art["name"], "artifact_type": art["type"],
             "revision": art.get("revision", ""), "file": art["file"],
-            **({"part": str(art["part"])} if art.get("part") else {})}))      # "2 of 3": one part of a multi-part document
+            **({"part": str(art["part"])} if art.get("part") else {})}))  # "2 of 3"
         edges.append(Edge(art["attached_to"], art["id"], "HAS_ARTIFACT",
                           {"artifact_type": art["type"]}))
 
