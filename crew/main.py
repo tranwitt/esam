@@ -23,6 +23,7 @@ ESAM crew runner. (Full guide: crew/README.md.)
     # The task list and its worker
     python -m crew.main tasks add review|approve|author|ask ...
     python -m crew.main tasks list | show <id> | cancel <id> | requeue <id>
+    python -m crew.main tasks clear [--status failed] [--older-than DAYS] --yes   # remove finished tasks
     python -m crew.main worker [--once]
 
     # Admin commands: no agent, no model
@@ -331,12 +332,26 @@ def cmd_approve(args) -> int:
     out = kickoff(crew, "ingest", wb, folder, ledger,
                   {"document": f"{entry['id']} ({entry.get('name', '')})", "run_id": run_id,
                    "request": f"ingest and verify {entry['id']}", "environment": profile["name"]})
-    (folder / "verification_report.md").write_text(out)
     if state["state"] == "awaiting_approval":           # the ingest tool refused
         state["state"] = "ingest_refused"
+    lines = _verification_lines(state)
+    (folder / "verification_report.md").write_text("```\n" + "\n".join(lines) + "\n```\n\n" + out)
     wb.save()
-    print(f"\n{out}\n\nRun {run_id}: {state['state']}. Report: {folder / 'verification_report.md'}")
+    print(f"\n{out}\n\n" + "\n".join(lines) + f"\n\nRun {run_id}: {state['state'].replace('_', ' ')}. "
+          f"Report: {folder / 'verification_report.md'}")
     return 0 if state["state"] == "verified" else 1
+
+
+def _verification_lines(state: dict) -> list[str]:
+    """The two results of an approved run, computed by the tools (not the agents' words):
+    was the document ingested, and does the baseline's health check pass with it in."""
+    if (state.get("verification") or {}).get("summary"):
+        return state["verification"]["summary"]
+    if state["state"] == "ingest_refused":
+        return ["Ingestion:           REFUSED    nothing was ingested (see the report)",
+                "Health verification: NOT RUN    there is nothing to verify"]
+    return ["Ingestion:           NOT VERIFIED  the verification step did not run (see the report)",
+            "Health verification: NOT RUN"]
 
 
 def new_run_ledger(state: dict, profile: dict) -> UsageLedger:
@@ -479,7 +494,11 @@ def _outcome(rc: int) -> dict:
     s, line = state.get("state", ""), f"exit {rc}"
     if s == "awaiting_approval":
         line = f"awaiting SE approval (recommendation: {state.get('recommendation')}): crew.main approve {run_id}"
-    elif s in ("verified", "verification_failed", "ingest_refused", "rejected", "undone"):
+    elif s in ("verified", "ingested_health_blocked", "ingestion_failed"):
+        line = {"verified": "ingested; health verification passed",
+                "ingested_health_blocked": f"ingested; health verification BLOCKED: crew.main undo {run_id} reverses the ingest",
+                "ingestion_failed": f"ingestion FAILED: crew.main undo {run_id}"}[s]
+    elif s in ("verification_failed", "ingest_refused", "rejected", "undone"):
         line = s.replace("_", " ")
     elif s == "candidate":
         lint = state.get("final_lint", {})
@@ -490,7 +509,9 @@ def _outcome(rc: int) -> dict:
     elif folder and (folder / "environment_report.md").exists():
         line = "GREEN LIGHT" if rc == 0 else "NOT READY"
     return {"ok": rc == 0, "run_id": run_id, "outcome": line,
-            "result": {k: state.get(k) for k in ("state", "recommendation", "verdict", "final_lint", "evidence_pack") if k in state}}
+            "result": {**{k: state.get(k) for k in ("state", "recommendation", "verdict", "final_lint", "evidence_pack") if k in state},
+                       **({"ingestion": state["verification"]["ingestion"]["ok"], "health": state["verification"]["health"]["ok"]}
+                          if "ingestion" in (state.get("verification") or {}) else {})}}
 
 
 def _handlers() -> dict:
@@ -543,6 +564,14 @@ def cmd_tasks(args) -> int:
             what = r["payload"].get("file") or r["payload"].get("brief") or r["payload"].get("run") or r["payload"].get("question", "")
             print(f"  {r['id']:>4}  {r['status']:<9} {r['kind']:<8} {str(what)[:46]:<46} {r['outcome'][:70]}")
         return 0
+    if args.action == "clear":
+        from esamkit.tasks import clear_history
+        try:
+            text, rc = clear_history(q, args.status, args.older_than, args.yes)
+        except ValueError as e:
+            sys.exit(f"tasks clear: {e}")
+        print(text)
+        return rc
     task = q.get(int(args.rest[0])) if args.rest and args.rest[0].isdigit() else None
     if task is None:
         sys.exit(f"no task {' '.join(args.rest)}")
@@ -617,13 +646,15 @@ def main() -> None:
                            help="add the systems and subsystems the run read from the diagrams to the baseline")
             p.add_argument("--no-apply-baseline", dest="apply_baseline", action="store_false",
                            help="ingest the document but leave the vehicle baseline's structure alone")
-    tk = add("tasks", cmd_tasks, "the task list: add, list, show, cancel, requeue")
-    tk.add_argument("action", choices=["add", "list", "show", "cancel", "requeue"])
+    tk = add("tasks", cmd_tasks, "the task list: add, list, show, cancel, requeue, clear (remove the history)")
+    tk.add_argument("action", choices=["add", "list", "show", "cancel", "requeue", "clear"])
     tk.add_argument("rest", nargs="*", help="add: <kind> <file | brief | run id | question>;  show/cancel/requeue: <task id>")
     tk.add_argument("--by", default=getpass.getuser(), help="who adds it (an approve task records this person)")
     tk.add_argument("--note", default="")
     tk.add_argument("--priority", type=int, default=0)
-    tk.add_argument("--status", default=None, help="list: only this status")
+    tk.add_argument("--status", default=None, help="list: only this status;  clear: only done, failed or cancelled")
+    tk.add_argument("--older-than", type=float, default=None, metavar="DAYS", help="clear: only tasks finished more than DAYS ago")
+    tk.add_argument("--yes", action="store_true", help="clear: remove them (without it, only the count is shown)")
     tk.add_argument("--set", action="append", metavar="KEY=VALUE")
     tk.add_argument("--against-recommendation", action="store_true")
     w = add("worker", cmd_worker, "process the task list")

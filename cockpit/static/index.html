@@ -303,7 +303,8 @@ footer { color: var(--ink-2); font-size: 12px; }
 .st.queued { color: var(--accent); border-color: var(--accent); }
 .st.running { color: var(--signal); background: var(--signal-bg); border-color: transparent; }
 .st.done, .st.verified, .st.candidate { color: var(--ok); background: var(--ok-bg); border-color: transparent; }
-.st.failed, .st.verification_failed, .st.ingest_refused { color: var(--crit); background: var(--crit-bg); border-color: transparent; }
+.st.failed, .st.verification_failed, .st.ingestion_failed, .st.ingest_refused { color: var(--crit); background: var(--crit-bg); border-color: transparent; }
+.st.ingested_health_blocked { color: var(--signal); background: var(--signal-bg); border-color: transparent; }
 .st.awaiting_approval { color: var(--sheet); background: var(--signal); border-color: transparent; }
 .st.cancelled, .st.rejected, .st.undone { text-decoration: line-through; }
 .decide { border: 1px solid var(--signal); background: var(--signal-bg); border-radius: 8px; padding: 12px 14px; display: grid; gap: 8px; }
@@ -447,6 +448,7 @@ footer { color: var(--ink-2); font-size: 12px; }
             <h2>Task list</h2>
             <p class="sub">Work queued for the crew, newest first. A worker takes the highest-priority, oldest queued task.</p>
             <div class="scroll"><table id="task-table"></table></div>
+            <div class="row2" id="task-clear" style="margin-top:10px"></div>
           </div>
           <div class="panel">
             <h2>Recent runs</h2>
@@ -1311,7 +1313,12 @@ function renderDetails() {
 let TASKS = null, SNAPSHOT = false, tasksTimer = null;
 const KIND_NAME = { ask: "Question", review: "Review", intake: "Review", approve: "Approval", author: "SRS draft", env: "Environment" };
 const stamp = (iso) => { const d = new Date(iso); return isNaN(d) ? (iso || "") : d.toLocaleString(undefined, { dateStyle: "short", timeStyle: "short" }); };
-const st = (s) => h("span.st." + (s || "none"), {}, (s || "—").replace(/_/g, " "));
+const STATE_NAME = { verified: "ingested · health passed", ingested_health_blocked: "ingested · health blocked", ingestion_failed: "ingestion failed" };
+const st = (s) => h("span.st." + (s || "none"), {}, STATE_NAME[s] || (s || "—").replace(/_/g, " "));
+// The two results of an approved run, kept apart: is the document in, and is the baseline healthy with it in.
+const twoResults = (r) => r.ingestion == null ? null : h("div.note", {},
+  "ingestion: ", h("strong", {}, r.ingestion ? "succeeded" : "failed"), h("br"),
+  "health verification: ", h("strong", {}, r.health ? "passed" : "blocked"));
 const runHref = (run, file) => `runs/${encodeURIComponent(run)}/${encodeURIComponent(file)}`;
 const fileLinks = (r) => {
   const want = ["terminal.html", "approval_request.md", "verification_report.md", "answer.md", "environment_report.md", "error.log"];
@@ -1392,12 +1399,25 @@ function renderTasks() {
         try { await post(`api/tasks/${t.id}/cancel`, {}); refreshTasks(); } catch (e) { alertRow(e); } } } }, "Cancel") : "")))
       : [h("tr", {}, h("td", { colspan: 7 }, h("span.note", {}, "No tasks yet. Add one on the right.")))]));
 
+  // Clear the history: finished tasks only, after a second click.
+  const finished = T.tasks.filter((t) => ["done", "failed", "cancelled"].includes(t.status)).length;
+  const clearBox = $("#task-clear"), clearMsg = h("span.msg", { role: "status" });
+  const askClear = () => clearBox.replaceChildren(
+    h("span", {}, "Remove every finished task (done, failed, cancelled) from the list? Queued and running tasks and the run folders stay."),
+    h("button.btn.danger", { type: "button", on: { click: async () => {
+      try { const r = await post("api/tasks/clear", {}); await refreshTasks(); $("#task-clear").append(h("span.msg.good", { role: "status" }, `Removed ${r.removed} finished task(s).`)); }
+      catch (e) { clearMsg.className = "msg bad"; clearMsg.textContent = e.message; clearBox.append(clearMsg); } } } }, "Yes, clear"),
+    h("button.btn", { type: "button", on: { click: renderTasks } }, "Keep"));
+  clearBox.replaceChildren(...(finished && !SNAPSHOT && T.queue === "ok"
+    ? [h("button.btn", { type: "button", id: "task-clear-btn", on: { click: askClear } }, "Clear history…"),
+       h("span.note", {}, `${finished} finished task(s) shown`)] : []));
+
   $("#run-table").replaceChildren(
     h("thead", {}, h("tr", {}, ...["Run", "Kind", "State", "Document", "Files"].map((c) => h("th", {}, c)))),
     h("tbody", {}, T.runs.slice(0, 25).map((r) => h("tr", {},
       h("td", {}, h("div.who", {}, stamp(r.created), h("small.mono", {}, r.run_id))),
       h("td", {}, KIND_NAME[r.kind] || r.kind),
-      h("td", {}, r.state ? st(r.state) : "", r.verdict ? h("div.note", {}, "reviewer: " + r.verdict) : null,
+      h("td", {}, r.state ? st(r.state) : "", twoResults(r), r.verdict ? h("div.note", {}, "reviewer: " + r.verdict) : null,
         r.lint ? h("div.note", {}, `lint ${r.lint.errors} errors / ${r.lint.warnings} warnings`) : null,
         r.approval ? h("div.note", {}, `${r.approval.decision} by ${r.approval.by}`) : null),
       h("td.mono", {}, r.document || ""),

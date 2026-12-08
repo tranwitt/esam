@@ -652,9 +652,18 @@ def health_diff(before: dict, after: dict) -> dict:
 
 
 def verify_ingestion(entry: dict, review: dict, manifest: dict, emb: Embedder, store: VectorStore,
-                     graph: GraphStore, health_after: dict, s: Settings = default_settings) -> dict:
-    """Deterministic checks that the document is really in: every check has
-    `ok` and what was expected and found."""
+                     graph: GraphStore, health_after: dict, s: Settings = default_settings,
+                     health_before: dict | None = None) -> dict:
+    """Two separate results after an ingest, both deterministic:
+
+      "ingestion"  is the document in? Its chunks are stored, it is attached in
+                   the graph, its requirements / test cases are there, search
+                   finds it. {"ok", "checks": [{"check", "ok", "expected", "found"}]}
+      "health"     is the baseline healthy with it in? The health report's
+                   integrity check, and (with `health_before`) what the ingest
+                   closed and opened. See health_verification().
+
+    "verified" is True only when both are ok."""
     from .vectorstores.pgvector_store import chunk_counts
 
     aid, checks = entry["id"], []
@@ -686,7 +695,53 @@ def verify_ingestion(entry: dict, review: dict, manifest: dict, emb: Embedder, s
                     if v["label"] in ("System", "Subsystem") and v["props"].get("status") == "candidate"}
         check("systems and subsystems from the diagrams are in the graph as candidates",
               set(added) <= in_graph, sorted(added), sorted(set(added) & in_graph))
-    integrity = next(c for c in health_after["checks"] if c["id"] == 5)
-    check("integrity (health check 5)", integrity["status"] == "pass", "pass",
-          integrity["status"] if integrity["status"] == "pass" else [f["message"] for f in integrity["findings"]])
-    return {"verified": all(c["ok"] for c in checks), "checks": checks}
+    ingestion = {"ok": all(c["ok"] for c in checks), "checks": checks}
+    health = health_verification(health_after, health_before)
+    return {"ingestion": ingestion, "health": health, "verified": ingestion["ok"] and health["ok"]}
+
+
+def health_verification(after: dict, before: dict | None = None) -> dict:
+    """The health side of a verification: does the integrity check (health
+    check 5) pass now, and what did the ingest change?
+
+    {"ok": integrity passes, "integrity": "pass" | "blocked", "blocking": [messages],
+     "blocked_before": was it already blocked (None when `before` is not given),
+     "closed", "opened", "rollup": from health_diff (empty without `before`)}
+
+    A finding the ingest opened (a new requirement with no test yet) is
+    reported, not held against it: only a failed integrity check blocks."""
+    integrity = next(c for c in after["checks"] if c["id"] == 5)
+    ok = integrity["status"] == "pass"
+    diff = health_diff(before, after) if before else {"closed": [], "opened": [], "rollup": []}
+    return {"ok": ok, "integrity": "pass" if ok else "blocked",
+            "blocking": [] if ok else [f["message"] for f in integrity["findings"]],
+            "blocked_before": before["blocked"] if before else None,
+            "closed": diff["closed"], "opened": diff["opened"], "rollup": diff["rollup"]}
+
+
+def verification_state(res: dict) -> str:
+    """The run state a verification leads to."""
+    if not res["ingestion"]["ok"]:
+        return "ingestion_failed"
+    return "verified" if res["health"]["ok"] else "ingested_health_blocked"
+
+
+def verification_summary(res: dict, document: str) -> list[str]:
+    """The two results as two lines of text: the ingestion, then the health verification."""
+    ing, hv = res["ingestion"], res["health"]
+    passed = sum(c["ok"] for c in ing["checks"])
+    if ing["ok"]:
+        first = f"SUCCEEDED  {document} is in the baseline, the search store and the graph ({passed} of {len(ing['checks'])} checks)"
+    else:
+        failed = ", ".join(c["check"] for c in ing["checks"] if not c["ok"])
+        first = f"FAILED     {document} is not fully in ({passed} of {len(ing['checks'])} checks; failed: {failed})"
+    change = f"findings closed: {len(hv['closed'])}, opened: {len(hv['opened'])}"
+    if hv["rollup"]:
+        change += "; " + ", ".join(f"{r['name']} {r['before']}% -> {r['after']}%" for r in hv["rollup"])
+    if hv["ok"]:
+        second = f"PASSED     the integrity check passes; {change}"
+    else:
+        when = {True: "it was already blocked before this ingest", False: "it passed before this ingest", None: ""}[hv["blocked_before"]]
+        second = (f"BLOCKED    the integrity check fails with {len(hv['blocking'])} finding(s)"
+                  + (f" ({when})" if when else "") + f"; {change}")
+    return [f"Ingestion:           {first}", f"Health verification: {second}"]

@@ -152,14 +152,24 @@ a3_ingest:
 
 a4_verify:
   description: >
-    Verify that {document} is really in (run {run_id}). Run verify_ingestion and
-    report every check with expected and found. From its health section, list
-    the health findings this ingest closed and any it opened, and the roll-up
-    change. A finding opened by this ingest, or any failed check, means NOT
-    VERIFIED; say what to do (`python -m crew.main undo {run_id}` reverses the
-    ingest).
+    Verify {document} after its ingest (run {run_id}). Run verify_ingestion. It
+    returns two separate results; report them under two headings and never
+    merge them into one verdict.
+    "Ingestion": is the document in? Report every check of the ingestion
+    section with expected and found, then INGESTION SUCCEEDED or INGESTION
+    FAILED.
+    "Health verification": is the baseline healthy with it in? From the health
+    section: whether the integrity check passes, the blocking findings if it
+    does not and whether it was already blocked before this ingest, the
+    findings this ingest closed, any it opened, and the roll-up change. Then
+    HEALTH PASSED or HEALTH BLOCKED. A finding the ingest opened (a new
+    requirement with no test yet) is work to do, not a failure.
+    If the ingestion failed, say what to do
+    (`python -m crew.main undo {run_id}` reverses the ingest). If the document
+    is in but health is blocked, say what the blocking findings ask for.
   expected_output: >
-    A markdown verification report ending with one line: VERIFIED or NOT VERIFIED.
+    A markdown verification report with the two headings, ending with two
+    lines: "Ingestion: SUCCEEDED | FAILED" and "Health verification: PASSED | BLOCKED".
   agent: se_reviewer
 
 # ── Interactive: an SE's question ───────────────────────────────────────────

@@ -1770,7 +1770,7 @@ safety_assessment:
 </tr>
 <tr>
 <td data-label="You"><strong>Approve: ingest + verify</strong></td>
-<td data-label="What happens">ESAM adds the document to the baseline and the search store, reloads the graph, and checks that it is really in: chunks stored, attached to its subsystem, its requirements or test cases and their links present, findable by search, integrity check passing. It also compares the health report before and after. The result is <em>verified</em> or <em>verification failed</em>.</td>
+<td data-label="What happens">ESAM adds the document to the baseline and the search store and reloads the graph. It then reports <strong>two separate results</strong>. <strong>Ingestion</strong> (succeeded / failed): is the document really in: chunks stored, attached to its subsystem, its requirements or test cases and their links present, findable by search. <strong>Health verification</strong> (passed / blocked): does the health report's integrity check pass with the document in; the findings the ingest closed and opened and the roll-up change are listed with it. A document can be in while health is blocked (for instance by a problem that was there before); the run then reads <em>ingested · health blocked</em>.</td>
 </tr>
 <tr>
 <td data-label="You"><strong>Reject</strong>, with a note saying why</td>
@@ -1941,6 +1941,10 @@ safety_assessment:
 <tr>
 <td data-label="Task">Queue instead of running now</td>
 <td data-label="Command"><code>python -m crew.main tasks add ask &quot;…&quot;</code> · <code>tasks list</code> · <code>worker</code></td>
+</tr>
+<tr>
+<td data-label="Task">Clear finished tasks from the list</td>
+<td data-label="Command"><code>python -m crew.main tasks clear --yes</code> (without <code>--yes</code>: only the count)</td>
 </tr>
 </tbody>
 </table></div>

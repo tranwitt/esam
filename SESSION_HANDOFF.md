@@ -27,6 +27,12 @@ Branch `feature/word-diagrams-endpoint-failover` (not merged).
   Intake converts once at `receive`, reviews the markdown, keeps the original in `data/documents/originals/`.
 - **Embeddings**: `ESAM_EMBED_MODEL` + `ESAM_EMBED_BASE_URL` (old names still read). Endpoint client is stdlib.
 - **Models**: `esamkit/llm.py` (chat | responses | auto, fallbacks with cooldown); `crew/llm.py` `FailoverLLM`.
+- **Approve reports two results, kept apart**: `intake.verify_ingestion` returns `ingestion` (is the document in) and
+  `health` (integrity check 5 with it in, plus closed/opened/rollup; `health_verification`). States: `verified`,
+  `ingested_health_blocked`, `ingestion_failed` (`verification_failed` is only in older run folders).
+  `verification_summary` gives the two lines printed by `approve` and put at the top of `verification_report.md`.
+- **`tasks clear [--status S] [--older-than DAYS] --yes`** removes finished tasks (`TaskQueue.clear`, never queued or
+  running; run folders stay). Cockpit: `POST /api/tasks/clear`, button "Clear history…". DB tests written, not run here.
 - **The top-level SSDD belongs to the VARIANT, not the vehicle** (ontology v0.19; v0.20 adds "variant" to the words that mark a system requirement; supersedes the "SSDD on the
   vehicle system" and "System or Vehicle" wording in older bullets below): `document_types.ssdd.attaches_to:
   [Variant, System, Subsystem]`, `HAS_ARTIFACT.from: [Variant, System, Subsystem]`, `ALLOCATED_TO.to: [Subsystem,

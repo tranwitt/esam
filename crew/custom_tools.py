@@ -393,22 +393,24 @@ class IngestDocumentTool(WorkbenchTool):
 class VerifyIngestionTool(WorkbenchTool):
     needs_document: bool = True
     name: str = "verify_ingestion"
-    description: str = ("Verify the ingest deterministically: chunks stored, document attached in the graph, its "
-                        "test cases / requirements and VERIFIES links present, search finds it, integrity passes; "
-                        "plus the health report before vs after (findings closed and opened). Takes no input.")
+    description: str = ("Verify the ingest deterministically, as two separate results. 'ingestion': is the document in "
+                        "(chunks stored, attached in the graph, its test cases / requirements and VERIFIES links present, "
+                        "search finds it). 'health': is the baseline healthy with it in (the integrity check, and the "
+                        "health findings this ingest closed and opened). 'summary' states both. Takes no input.")
 
     def _call(self, **_) -> str:
         from esamkit.health import report_for
-        from esamkit.intake import health_diff, verify_ingestion
+        from esamkit.intake import verification_state, verification_summary, verify_ingestion
 
         wb = self._wb
         if not (wb.folder / "manifest.json").exists():
             return "Nothing to verify: the document has not been ingested in this run."
         manifest = json.loads((wb.folder / "manifest.json").read_text())
         after = report_for(wb.graph, wb.s)
-        res = verify_ingestion(wb.state["entry"], wb.state["review"], manifest, wb.emb, wb.store, wb.graph, after, wb.s)
-        res["health"] = health_diff(wb.state["health_before"], after)
-        wb.state.update(verification=res, health_after=after, state="verified" if res["verified"] else "verification_failed")
+        res = verify_ingestion(wb.state["entry"], wb.state["review"], manifest, wb.emb, wb.store, wb.graph, after, wb.s,
+                               health_before=wb.state["health_before"])
+        res = {"summary": verification_summary(res, wb.state["entry"]["id"]), **res}
+        wb.state.update(verification=res, health_after=after, state=verification_state(res))
         wb.save()
         return _dump(res)
 

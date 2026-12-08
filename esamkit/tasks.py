@@ -20,6 +20,7 @@ anything: an `approve` task is the SE's own decision.
 
     python -m crew.main tasks add review work/inbox/STD-BRK-001.md
     python -m crew.main tasks list
+    python -m crew.main tasks clear --yes # remove finished tasks (the history); queued and running ones stay
     python -m crew.main worker            # loop;  --once: one task and stop
 """
 
@@ -29,6 +30,7 @@ import traceback
 from typing import Callable
 
 KINDS = ("review", "approve", "author", "ask", "env")
+FINISHED = ("done", "failed", "cancelled")      # the history: tasks no worker will touch again
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS esam_tasks (
@@ -106,6 +108,23 @@ class TaskQueue:
             return c.execute("UPDATE esam_tasks SET status = 'queued', worker = '', error = '' "
                              "WHERE id = %s AND status IN ('failed', 'running')", (task_id,)).rowcount == 1
 
+    def clear(self, statuses: tuple[str, ...] = FINISHED, older_than_days: float | None = None,
+              dry_run: bool = False) -> int:
+        """Remove finished tasks (done, failed, cancelled) from the list; returns how many.
+        Queued and running tasks are never removed. `older_than_days` keeps the recent
+        ones; `dry_run` only counts. Run folders (work/runs/) are not touched."""
+        statuses = tuple(statuses)
+        if not statuses or set(statuses) - set(FINISHED):
+            raise ValueError(f"only finished tasks can be cleared: {', '.join(FINISHED)}")
+        where, params = "status = ANY(%s)", [list(statuses)]
+        if older_than_days is not None:
+            where += " AND COALESCE(finished_at, created_at) < now() - make_interval(secs => %s)"
+            params.append(float(older_than_days) * 86400)
+        with self._conn() as c:
+            if dry_run:
+                return c.execute(f"SELECT count(*) AS n FROM esam_tasks WHERE {where}", params).fetchone()["n"]
+            return c.execute(f"DELETE FROM esam_tasks WHERE {where}", params).rowcount
+
     def get(self, task_id: int) -> dict | None:
         with self._conn() as c:
             row = c.execute(f"SELECT {', '.join(_COLS)} FROM esam_tasks WHERE id = %s", (task_id,)).fetchone()
@@ -117,6 +136,22 @@ class TaskQueue:
                              + (" WHERE status = %s" if status else "") + " ORDER BY id DESC LIMIT %s",
                              ((status, limit) if status else (limit,))).fetchall()
         return [dict(r) for r in rows]
+
+
+def clear_history(queue, status: str | None = None, older_than_days: float | None = None, yes: bool = False) -> tuple[str, int]:
+    """`tasks clear`: (what to print, exit code). Without `yes` nothing is removed:
+    the count is shown, and the exit code is 1 when there was something to remove."""
+    if status and status not in FINISHED:
+        raise ValueError(f"--status is one of {', '.join(FINISHED)}; queued and running tasks are never cleared")
+    statuses = (status,) if status else FINISHED
+    what = (f"{status} task(s)" if status else "finished task(s) (done, failed, cancelled)") + (
+        f" older than {older_than_days:g} days" if older_than_days is not None else "")
+    if not yes:
+        n = queue.clear(statuses, older_than_days, dry_run=True)
+        return f"{n} {what} would be removed from the task list. Nothing was removed: add --yes to remove them.", 1 if n else 0
+    n = queue.clear(statuses, older_than_days)
+    return (f"Removed {n} {what} from the task list. Queued and running tasks, and the run folders in "
+            "work/runs/, are untouched."), 0
 
 
 def worker_name() -> str:

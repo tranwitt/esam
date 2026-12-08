@@ -66,6 +66,13 @@ to queue a question, a document review, an SRS draft or an environment check. A 
 `python -m crew.main worker`. Details: `crew/README.md`, step 4. Local only (127.0.0.1) until the pilot's sign-on
 protects these endpoints.
 
+**Clear history…** under the task list removes every finished task (done, failed, cancelled) after a second
+click; queued and running tasks and the run folders stay.
+
+A run that was approved shows its two results apart: **ingestion** (is the document in) and **health
+verification** (does the integrity check pass with it in). The state reads *ingested · health passed*,
+*ingested · health blocked* or *ingestion failed*.
+
 **Requirements on the Graph tab.** System requirements hang under their SSDD and software requirements under
 their SRS. In *Tree + interfaces* a brown curve joins each software requirement to the system requirement it is
 derived from; click a requirement and its links and the requirements at their other end stand out. In *Tree*

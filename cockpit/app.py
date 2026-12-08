@@ -251,6 +251,14 @@ def cancel_task(task_id: int, runs_dsn: str = Depends(get_runs_dsn)) -> dict:
     return {"id": task_id, "status": "cancelled"}
 
 
+@app.post("/api/tasks/clear")
+def clear_tasks(older_than_days: float | None = Body(None, embed=True), runs_dsn: str = Depends(get_runs_dsn)) -> dict:
+    """Remove finished tasks (done, failed, cancelled). Queued and running tasks and the run folders stay."""
+    if older_than_days is not None and older_than_days < 0:
+        raise HTTPException(422, "older_than_days cannot be negative")
+    return {"removed": _queue(runs_dsn).clear(older_than_days=older_than_days)}
+
+
 @app.post("/api/runs/{run_id}/reject")
 def reject_run(run_id: str, by: str = Body(...), note: str = Body(...)) -> dict:
     try:

@@ -43,6 +43,8 @@ def summary(folder: Path) -> dict:
     return {"run_id": folder.name, "kind": s.get("kind") or _kind(folder.name), "state": s.get("state", ""),
             "document": (s.get("entry") or {}).get("id", ""), "recommendation": s.get("recommendation", ""),
             "verdict": s.get("verdict", ""), "lint": s.get("final_lint"), "approval": s.get("approval"),
+            "ingestion": ((s.get("verification") or {}).get("ingestion") or {}).get("ok"),      # None: not verified (yet)
+            "health": ((s.get("verification") or {}).get("health") or {}).get("ok"),
             "created": s.get("created") or datetime.fromtimestamp(folder.stat().st_mtime, timezone.utc).isoformat(timespec="seconds"),
             "files": files, "has_error": any(f.startswith("error") for f in files),
             "evidence_pack": str(Path(pack).relative_to(PROJECT_ROOT)) if pack and Path(pack).is_relative_to(PROJECT_ROOT) else None}

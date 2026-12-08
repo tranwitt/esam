@@ -375,7 +375,27 @@ disabled in this environment.
 | A2 approval request | SE Reviewer | `ontology_check`, `review_document` | RECOMMENDATION: INGEST / DO NOT INGEST |
 | **STOP** | **the SE** | `approve` / `reject` | **a person; nothing is ingested before this** |
 | A3 ingest | Researcher | `ingest_document` | the tool refuses without a recorded approval, and re-runs the ontology check first |
-| A4 verify | SE Reviewer | `verify_ingestion`, `health_report` | the tool: chunks stored, attached in the graph, test cases + VERIFIES links, search finds it, integrity passes, health before vs after; VERIFIED / NOT VERIFIED |
+| A4 verify | SE Reviewer | `verify_ingestion`, `health_report` | the tool: chunks stored, attached in the graph, test cases + VERIFIES links, search finds it, health before vs after; two results: Ingestion SUCCEEDED / FAILED and Health verification PASSED / BLOCKED |
+
+**After an approval there are two results, and they are reported apart.**
+
+| Result | The question | Decided by |
+|---|---|---|
+| **Ingestion**: SUCCEEDED / FAILED | Is the document in? | chunks stored, attached in the graph, its requirements or test cases and their links present, found by search |
+| **Health verification**: PASSED / BLOCKED | Is the baseline healthy with it in? | the health report's integrity check (check 5); the findings the ingest closed and opened and the roll-up change are listed with it |
+
+So a document can be ingested successfully while health verification is blocked, for instance when the
+integrity check was already failing before the ingest (the line says so). A finding the ingest opens, such as a
+new requirement with no test yet, is listed and is not a failure. The two lines end the terminal output and
+head `verification_report.md`:
+
+```
+Ingestion:           SUCCEEDED  STD-BRK-001 is in the baseline, the search store and the graph (5 of 5 checks)
+Health verification: PASSED     the integrity check passes; findings closed: 1, opened: 0; SYS-SUSP 60% -> 80%
+```
+
+The run's state follows: `verified` (both), `ingested_health_blocked` (the document is in, health is blocked) or
+`ingestion_failed`. `python -m crew.main undo <run>` reverses the ingest in either of the last two.
 
 **Every document type is reviewed, not only test descriptions.** Whatever arrives in `work/inbox/` is found, read,
 classified by its id and header, checked against the ontology and then reviewed. `review_document` reads the text
@@ -675,7 +695,7 @@ same command an SE would, and records the outcome. Several workers can run at on
 | Kind | Runs | Ends as |
 |---|---|---|
 | `review <file>` | Pipeline A, A1 + A2 | `done`, outcome "awaiting SE approval: crew.main approve <run>" |
-| `approve <run> [--note]` | A3 ingest + A4 verify | `done` (verified) or `failed` |
+| `approve <run> [--note]` | A3 ingest + A4 verify | `done` (ingested and health passed) or `failed`; the outcome says which of the two results failed |
 | `author <brief>` | Pipeline B | `done` with lint counts, reviewer verdict and the evidence pack path |
 | `ask "<question>"` | the interactive crew | `done` with the answer file |
 | `env` | step 0 with the Environment Engineer | `done` (GREEN LIGHT) or `failed` (NOT READY) |
@@ -689,6 +709,19 @@ hold the detail), a one-line outcome, and on failure the reason and traceback. A
 command, e.g. "NOT READY: this environment disables save_draft") fails the task with that reason; the worker
 carries on. `tasks cancel <id>` removes a queued task; `tasks requeue <id>` puts back a failed one, or one left
 `running` by a worker that was stopped.
+
+**Clearing the history.** Finished tasks (done, failed, cancelled) stay in the list until they are cleared:
+
+```
+python -m crew.main tasks clear                      # how many would be removed; removes nothing
+python -m crew.main tasks clear --yes                # remove every finished task
+python -m crew.main tasks clear --status failed --yes
+python -m crew.main tasks clear --older-than 30 --yes    # only those finished more than 30 days ago
+```
+
+Queued and running tasks are never removed, and the run folders in `work/runs/` (reports, logs) are not touched,
+so *Recent runs* in the Cockpit still shows them. The Cockpit's Tasks tab has the same thing as **Clear history…**
+under the task list. A cleared task cannot be brought back.
 
 ## Run logs (same mechanism as the aidev RTOS crew)
 

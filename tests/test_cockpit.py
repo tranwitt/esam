@@ -167,6 +167,17 @@ def test_run_files_are_served_only_from_run_folders(client, runs_dir):
     assert client.get("/runs/..%2F..%2F/.env").status_code == 404
 
 
+def test_clear_history_removes_finished_tasks_only(client, runs_dir, pg_dsn):
+    from esamkit.tasks import TaskQueue
+    ids = [client.post("/api/tasks", json={"kind": "ask", "arg": f"q{i}", "by": "A. Engineer"}).json()["id"] for i in range(3)]
+    client.post(f"/api/tasks/{ids[0]}/cancel")
+    q = TaskQueue(pg_dsn)
+    q.finish(q.claim("w")["id"], True, outcome="answered")
+    assert client.post("/api/tasks/clear", json={}).json() == {"removed": 2}
+    assert [(t["id"], t["status"]) for t in client.get("/api/tasks").json()["tasks"]] == [(ids[2], "queued")]
+    assert client.post("/api/tasks/clear", json={"older_than_days": -1}).status_code == 422
+
+
 def test_page_has_the_tasks_tab():
     page = render_page()
     assert 'id="tab-tasks"' in page and 'id="task-form"' in page and "renderTasks" in page

@@ -764,7 +764,7 @@ The last column is what the document belongs to: a subsystem, or for a system-le
 | You | What happens |
 |---|---|
 | Read the **approval request** (and the log, if you want the detail) | Nothing changes until you decide |
-| **Approve: ingest + verify** | ESAM adds the document to the baseline and the search store, reloads the graph, and checks that it is really in: chunks stored, attached to its subsystem, its requirements or test cases and their links present, findable by search, integrity check passing. It also compares the health report before and after. The result is *verified* or *verification failed*. |
+| **Approve: ingest + verify** | ESAM adds the document to the baseline and the search store and reloads the graph. It then reports **two separate results**. **Ingestion** (succeeded / failed): is the document really in: chunks stored, attached to its subsystem, its requirements or test cases and their links present, findable by search. **Health verification** (passed / blocked): does the health report's integrity check pass with the document in; the findings the ingest closed and opened and the roll-up change are listed with it. A document can be in while health is blocked (for instance by a problem that was there before); the run then reads *ingested · health blocked*. |
 | **Reject**, with a note saying why | Recorded with your name; nothing is ingested. Fix the document and queue it again. |
 | Approve when the recommendation was *DO NOT INGEST* | Tick *Approve against the recommendation* and say why in the note. Both are recorded. An **ontology error can't be approved past**: fix the document instead. |
 
@@ -825,6 +825,7 @@ Whoever runs ESAM can do the same from a terminal on the ESAM machine:
 | Draft an SRS | `python -m crew.main author data/briefs/SRS-ENG-001.yaml` |
 | Check the environment | `python -m crew.main env` |
 | Queue instead of running now | `python -m crew.main tasks add ask "…"` · `tasks list` · `worker` |
+| Clear finished tasks from the list | `python -m crew.main tasks clear --yes` (without `--yes`: only the count) |
 
 A run started from the terminal shows in the Cockpit like any other.
 
