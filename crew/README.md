@@ -473,6 +473,18 @@ than the file holds (it can flatten a table into a line of text), the built-in r
 conversion note says so. Word's lock files (`~$name.doc`) are skipped, and the extension may be in any case.
 A password-protected `.doc` cannot be read; the message says so.
 
+**A damaged or incomplete `.doc`.** A `.doc` is a small file system: a header, an allocation table, a directory
+and the document's streams. When the allocation table is damaged or missing, the built-in reader finds the
+directory itself and reads each stream as one piece; the conversion note then says "the file's allocation table
+is damaged ... check the text against the original". When no document can be found at all, the review is
+refused with the facts ("the .doc file has no directory: 6000 bytes, 10 sectors ..., the directory should start
+in sector 39, which is past the end of the file"), and a file that is mostly zero bytes is called what it
+usually is: only partly downloaded or copied. To see what a file holds, without any of its text:
+
+```
+python -m esamkit.word_doc path/to/file.doc
+```
+
 **A review cannot hang on reading a file.** `review` and `inbox` print each slow step as it starts, with the
 time since the file was opened:
 

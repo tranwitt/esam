@@ -194,3 +194,57 @@ def test_header_fields_in_every_layout_and_not_from_prose():
     assert read("# Minutes\n\nRevision: A\n") == {"revision": "A"}
     # the header is looked for at the start only
     assert "revision" not in read("# STP-BRK-001 — Plan\n" + "\ntext\n" * 60 + "\nRevision: Z\n")
+
+
+# ── a .doc whose allocation table is damaged or missing ──────────────────────
+
+def _damage(data: bytes, how: str) -> bytes:
+    import struct
+    if how == "no allocation sectors named":
+        return data[:0x4C] + b"\xff" * 436 + data[0x200:]
+    if how == "directory pointer wrong":
+        return data[:0x30] + struct.pack("<I", 0x00FFFFF0) + data[0x34:]
+    out = bytearray(data)                                       # "allocation table zeroed"
+    for s in struct.unpack_from("<109I", data, 0x4C):
+        if s < 0xFFFFFFF0:
+            out[(s + 1) * 512:(s + 2) * 512] = b"\0" * 512
+    return bytes(out)
+
+
+@pytest.mark.parametrize("how", ["no allocation sectors named", "directory pointer wrong", "allocation table zeroed"])
+@pytest.mark.parametrize("name", ["STD-BRK-001.doc", "SRS-BRK-001.doc", "header_title_block_STP-BRK-001.doc"])
+def test_a_doc_with_a_damaged_allocation_table_is_still_read(name, how):
+    from esamkit.docmodel import to_markdown
+    from esamkit.word_doc import parse_doc
+    good = (WORD / name).read_bytes()
+    want, _ = parse_doc(good)
+    got, notes = parse_doc(_damage(good, how))
+    assert to_markdown(got, None) == to_markdown(want, None)                 # the same text as the intact file
+    assert any("allocation table is damaged" in n and "Check the text against the original" in n for n in notes)
+
+
+def test_the_damaged_doc_goes_through_the_inbox_with_the_note(bench):
+    s, graph, inbox, tmp_path = bench
+    (inbox / "STD-BRK-001.doc").write_bytes(_damage((WORD / "STD-BRK-001.doc").read_bytes(), "no allocation sectors named"))
+    got, check, review = through_the_inbox(inbox / "STD-BRK-001.doc", s, graph, tmp_path)
+    assert got["entry"]["id"] == "STD-BRK-001" and check["ok"] and len(review["test_cases"]) == 4
+    if s.doc_converter == "builtin":                # through LibreOffice the file is repaired on the way
+        assert any("allocation table is damaged" in n for n in got["conversion"]["notes"])
+
+
+def test_an_incomplete_doc_is_refused_with_the_facts_and_what_to_do():
+    from esamkit.word_doc import DocError, inspect, parse_doc
+    good = (WORD / "STD-BRK-001.doc").read_bytes()
+    with pytest.raises(DocError) as cut:                                    # cut short in transfer
+        parse_doc(good[:6000])
+    assert "damaged or incomplete" in str(cut.value) and "6000 bytes" in str(cut.value)
+    assert "past the end of the file" in str(cut.value) and "Get the file again" in str(cut.value)
+    with pytest.raises(DocError) as empty:                                  # a placeholder: the right size, no contents
+        parse_doc(good[:1024] + b"\0" * (len(good) - 1024))
+    assert "% of the file is empty (zero bytes)" in str(empty.value) and "partly downloaded or copied" in str(empty.value)
+    with pytest.raises(DocError, match="no directory"):
+        parse_doc(good[:8] + b"\0" * 22 + b"\x09\x00\x06\x00" + b"\xff" * 2000)
+    # the structure report shows no document text
+    report = inspect(good)
+    assert "'WordDocument': 9789 bytes" in report and "read as a Word document" in report and "TC-BRK" not in report
+    assert "not readable as a .doc" in inspect(b"not a word file at all")
