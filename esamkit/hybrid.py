@@ -39,7 +39,7 @@ DOC_TYPE_NAMES = {"std": "test description (STD)", "icd": "interface control doc
                   "ssdd": "system/subsystem design description (SSDD)"}
 
 
-_REQ_ID = re.compile(r"\b(?:(?:SYS|SW)-)?(?:SRS|SSDD)-[A-Z0-9]+-(?:0[1-9]|[1-9]\d)\d\b")  # a requirement id
+_REQ_ID = re.compile(r"\b(?:(?:SYS|SW)-)?(?:SRS|SSDD)-[A-Z0-9]+-(?:0[1-9]\d|[1-9]\d{2,4})\b")  # a requirement id
 
 
 def message_in_question(question: str, messages: set[str]) -> str | None:

@@ -490,7 +490,7 @@ It extracts; it does not write requirements, and it uses no model:
 - The document's own id is kept (`Original id: PDU-REQ-001`), with the verification method, safety and
   traces of a requirements table where it has those columns.
 - Ids are `SW-SRS-<code>-NNN` in an SRS and `SYS-SSDD-<code>-NNN` in an SSDD, numbered 010, 020, … and never
-  one already in use. (Requirement numbers run 010–999.)
+  one already in use. (Requirement numbers run 010–99999.)
 - In running text only "shall" marks a requirement; "must" and "will" count where the document itself marks
   the statement, by an id or a requirements table.
 
@@ -498,6 +498,25 @@ The result is a candidate in `work/drafts/<ID>_restructured/`, with `restructure
 drafted line beside its source. It enters the baseline only through `review` and your `approve`. What the
 candidate still lacks (a system requirement for a software requirement, a verification method) is for the
 review to report, not for `restructure` to make up.
+
+**Documents with thousands of requirements.**
+
+- *Ids.* Requirement and test-case numbers have three to five digits: `SW-SRS-BRK-010` up to
+  `SW-SRS-BRK-99999` (001–009 remain document numbers). `restructure` numbers in tens while they fit and
+  one after another beyond that.
+- *Speed.* Reading, reviewing and loading are linear in the size of the document: a corpus with 5,000
+  software requirements, 500 system requirements and 4,750 test cases is read in 0.2 s, reviewed in 4–6 s
+  per document and loaded into the graph in well under a second, before the database's own time. Rows go to
+  PostgreSQL in batches, not one statement each. Embedding is the slow step (one vector per chunk, about
+  1,250 chunks for the 5,000-requirement SRS); the previous revision stays searchable until the new vectors
+  are ready.
+- *What the agents read.* A review of 5,000 requirements is 2 MB of JSON, more than a model can take in. A
+  tool's result is cut for the agent: a `summary` of counts first, issues of one kind counted together with
+  example ids ("`<id>`: no system requirement above it", 3,000), and each long list cut to its first 40 items
+  with a line saying how many there are in all. The whole result is kept in the run folder (`review.json`,
+  `tool_<name>_<n>.json`) for the SE and for the steps that follow; nothing is dropped from the checks.
+- *The Cockpit.* A graph of 10,000 vertices opens in about 3 s. The requirement columns of the Graph tab
+  are then very long; use the outline and the search to get to one.
 
 **Legacy `.doc` files.** A `.doc` is read through LibreOffice when it is installed and by the built-in reader
 otherwise (`ESAM_DOC_CONVERTER`). The two are cross-checked: if LibreOffice's conversion has fewer table rows

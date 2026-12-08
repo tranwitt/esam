@@ -41,7 +41,11 @@ a1_ontology_check:
 
 a2_document_review:
   description: >
-    Review the content of {document}. Run review_document. For a test
+    Review the content of {document}. Run review_document. If its result
+    starts with a "summary" and a note that the document is large, the lists
+    are a sample and issues of one kind are counted together: report the
+    counts from the summary and every kind of issue with its count and a few
+    example ids, and do not list requirements or test cases one by one. For a test
     description, compare each test case's pass criteria with the text of every
     requirement it verifies: the numbers, units and conditions must match or
     be stricter; say for each test case MATCHES, STRICTER, WEAKER or UNCLEAR

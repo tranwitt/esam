@@ -323,12 +323,14 @@ class PostgresCTEGraphStore(GraphStore):
     def load(self, baseline: Baseline) -> dict:
         # One transaction: a baseline loads completely or not at all, so the
         # graph is never left half-updated.
-        with self._conn.transaction():
-            for v in baseline.vertices:
-                self._conn.execute(UPSERT_VERTEX, {"label": v.label, "props": json.dumps(v.props)})
-            for e in baseline.edges:
-                self._conn.execute(UPSERT_EDGE, {"type": e.type, "props": json.dumps(e.props),
-                                                 "from_eid": e.from_eid, "to_eid": e.to_eid})
+        # Sent in batches (executemany pipelines the statements): a document with thousands of
+        # requirements is tens of thousands of rows, and one round trip per row would take minutes.
+        with self._conn.transaction(), self._conn.cursor() as cur:
+            if baseline.vertices:
+                cur.executemany(UPSERT_VERTEX, [{"label": v.label, "props": json.dumps(v.props)} for v in baseline.vertices])
+            if baseline.edges:
+                cur.executemany(UPSERT_EDGE, [{"type": e.type, "props": json.dumps(e.props),
+                                               "from_eid": e.from_eid, "to_eid": e.to_eid} for e in baseline.edges])
         return self._count()
 
     def reset(self) -> None:

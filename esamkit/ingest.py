@@ -45,8 +45,10 @@ def ingest_file(path: Path, rel: str, facts: dict, emb: Embedder, store: VectorS
                 s: Settings = default_settings) -> tuple[int, int]:
     """Returns (chunks stored, chunks removed from the previous version)."""
     chunks = make_chunks(read_document(path, s, diagrams=True), rel, facts, s)
-    # Remove whatever this file had before (it may now have FEWER chunks),
-    # then embed and store. Embedding is the slow part.
+    # Embed first: it is the slow part (minutes for a document of thousands of chunks) and the one that
+    # can fail. Until it is done the previous version stays searchable. Then remove what the file had
+    # before (it may now have FEWER chunks) and store the new chunks.
+    vectors = emb.embed_documents([c.text for c in chunks])
     removed = store.delete_source(rel)
-    store.upsert(chunks, emb.embed_documents([c.text for c in chunks]))
+    store.upsert(chunks, vectors)
     return len(chunks), removed

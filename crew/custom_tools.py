@@ -113,8 +113,23 @@ class Workbench:
         (self.folder / "state.json").write_text(json.dumps(self.state, indent=1, default=str))
 
 
+# The tool running now and its run folder: a result too long for a model is cut for the agent and kept whole there.
+_NOW: dict = {"tool": "", "folder": None, "n": 0}
+
+
 def _dump(obj) -> str:
-    return json.dumps(obj, indent=1, default=str, ensure_ascii=False)
+    """A tool's result as the agent reads it: JSON, with long lists cut (esamkit/compact.py). When
+    anything was cut, the whole result is written to the run folder and the cut lists say where."""
+    from esamkit.compact import for_agent
+    folder = _NOW["folder"]
+    name = f"tool_{_NOW['tool'] or 'result'}_{_NOW['n']}.json"
+    compact, cut = for_agent(obj, where=str(Path(folder) / name) if folder else "")
+    if cut and folder:
+        try:
+            (Path(folder) / name).write_text(json.dumps(obj, indent=1, default=str, ensure_ascii=False))
+        except OSError:
+            pass
+    return json.dumps(compact, indent=1, default=str, ensure_ascii=False)
 
 
 class WorkbenchTool(TrackedTool):
@@ -127,6 +142,7 @@ class WorkbenchTool(TrackedTool):
         return self
 
     def _run(self, **kwargs: Any) -> str:
+        _NOW.update(tool=self.name, folder=self._wb.folder if self._wb else None, n=_NOW["n"] + 1)
         if self.needs_document and not (self._wb and self._wb.folder and self._wb.state.get("entry")):
             return f"{self.name} works only inside an intake run (python -m crew.main review <file>)."
         return super()._run(**kwargs)
@@ -332,9 +348,13 @@ class ReviewDocumentTool(WorkbenchTool):
     def _call(self, **_) -> str:
         from esamkit.intake import review_document
         wb = self._wb
+        from esamkit.compact import review_for_agent
         res = review_document(wb.document_text(), wb.state["entry"], wb.graph, wb.s)
-        wb.state["review"] = res
+        wb.state["review"] = res                # whole, for the steps that follow; the agent reads the compact form
         wb.save()
+        if wb.folder:
+            (Path(wb.folder) / "review.json").write_text(json.dumps(res, indent=1, default=str, ensure_ascii=False))
+        res = review_for_agent(res, where=str(Path(wb.folder) / "review.json") if wb.folder else "")
         extra = {}
         db = wb.state.get("diagram_baseline")
         if db:                                # the diagrams were analysed for systems and subsystems

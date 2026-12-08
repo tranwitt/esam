@@ -57,14 +57,14 @@ from .graphstores.base import GraphStore
 from .readers import read_document
 
 # An id: letters, one or more middle parts, three digits. SRS-BRK-011, TC-BRK-011, SYS-SSDD-SUSP-040.
-ID_FORM = r"[A-Z]+(?:-[A-Z0-9]+)+?-\d{3}"
+ID_FORM = r"[A-Z]+(?:-[A-Z0-9]+)+?-\d{3,5}"
 _REQ_LINE = re.compile(rf"^- \*\*(?P<id>{ID_FORM})\*\*\s*(?P<text>.*)$")
 _SECTION = re.compile(r"^#{2,6}\s+(?P<title>.+)$")
-_TC_HEAD = re.compile(r"^#{2,6}\s+(?P<id>TC-[A-Z0-9]+-\d{3})\s*[—–-]\s*(?P<title>.+)$")
+_TC_HEAD = re.compile(r"^#{2,6}\s+(?P<id>TC-[A-Z0-9]+-\d{3,5})\s*[—–-]\s*(?P<title>.+)$")
 _FIELD = re.compile(r"^(?P<key>Verifies|Method|Steps|Pass criteria):\s*(?P<value>.*)$", re.I)
 _ID = re.compile(rf"\b{ID_FORM}\b")
-# A requirement id ends in 010-999; 001-009 are documents.
-_REQUIREMENT = re.compile(r"^((SYS|SW)-)?(SRS|SSDD)-[A-Z0-9]+-(?:0[1-9]|[1-9]\d)\d$")
+# A requirement id ends in 010-99999 (three to five digits); 001-009 are documents.
+_REQUIREMENT = re.compile(r"^((SYS|SW)-)?(SRS|SSDD)-[A-Z0-9]+-(?:0[1-9]\d|[1-9]\d{2,4})$")
 # A document on a Traces to: line, with an optional section: "SSDD-LTV-001 §4".
 _DOC_REF = re.compile(rf"(?P<doc>{ID_FORM})(?:\s*§\s*(?P<sec>\d+(?:\.\d+)*))?")
 # The attribute line under a requirement:
@@ -211,7 +211,7 @@ def level_of_id(requirement_id: str, rules: dict | None = None) -> str | None:
     marker, plain = id_parts(requirement_id, rules)
     if marker:
         return next(level for level, m in rules["id_marker"].items() if m == marker)
-    m = re.fullmatch(r"([A-Z]+)-[A-Z0-9]+-\d{3}", plain)
+    m = re.fullmatch(r"([A-Z]+)-[A-Z0-9]+-\d{3,5}", plain)
     return _doc_tokens(rules).get(m[1]) if m else None
 
 

@@ -61,7 +61,7 @@ _TABLE_TRACE = {"traces to", "trace", "traceability", "parent", "parent requirem
 _TABLE_SAFETY = {"safety", "criticality", "swci"}
 _METHODS = {"test": "T", "t": "T", "analysis": "A", "a": "A", "inspection": "I", "i": "I", "demonstration": "D", "d": "D",
             "demo": "D", "review": "I"}
-MAX_REQUIREMENTS = 990          # ids run 010-999
+MAX_REQUIREMENTS = 99990        # ids run 010-99999
 
 
 class RestructureError(RuntimeError):
@@ -210,7 +210,7 @@ def number(statements: list[Statement], document: str, doc_type: str, taken: set
                                "(system), so there is nothing to restructure in this document type")
     if len(statements) > MAX_REQUIREMENTS:
         raise RestructureError(f"{len(statements)} requirement statements were found, more than the {MAX_REQUIREMENTS} ids one "
-                               "document has (010-999). Split the document into parts, or leave some out with --choose")
+                               "document has. Split the document into parts, or leave some out with --choose")
     code = document.split("-")[1] if document.count("-") >= 2 else document
     form = trace.id_for(f"{rules['stated_in'][level].upper()}-{code}-000", level, rules)[:-3]       # "SW-SRS-BRK-"
     used = set(taken)
@@ -220,7 +220,7 @@ def number(statements: list[Statement], document: str, doc_type: str, taken: set
             st.id = own
             used.add(own)
     todo = [st for st in statements if not st.id]
-    free = [n for n in range(10, 1000) if f"{form}{n:03d}" not in used]
+    free = [n for n in range(10, MAX_REQUIREMENTS + 10) if f"{form}{n:03d}" not in used]
     tens = [n for n in free if n % 10 == 0]                         # 010, 020, ... while they fit: room to add between
     numbers = tens if len(tens) >= len(todo) else free
     if len(numbers) < len(todo):
@@ -307,8 +307,8 @@ def check(original: str, restructured: str, statements: list[Statement], revisio
         problems.append("the restructured document is not the original plus the drafted lines")
     whole = _plain(original)
     problems += [f"{st.id}: its text is not in the document word for word" for st in statements if st.text not in whole]
-    ids = [st.id for st in statements]
-    problems += [f"{i}: drafted twice" for i in sorted({i for i in ids if ids.count(i) > 1})]
+    from collections import Counter
+    problems += [f"{i}: drafted twice" for i, n in sorted(Counter(st.id for st in statements).items()) if n > 1]
     problems += [f"{st.id}: not a requirement id" for st in statements if not trace._REQUIREMENT.match(st.id)]
     return problems
 

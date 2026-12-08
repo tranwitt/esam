@@ -27,7 +27,7 @@
 
 metadata:
   name: "ESAM ontology"
-  version: "0.21"
+  version: "0.22"
   owner: "SE team"
   standards:
     - "MIL-STD-881F Appendix G: WBS structure and codes"
@@ -209,7 +209,7 @@ classes:
   # document it came from, so a new revision replaces what the old one gave.
   Requirement:
     description: "One 'shall' statement. A system requirement is stated in an SSDD ('- **SYS-SSDD-SUSP-040**'), a software requirement in an SRS ('- **SW-SRS-BRK-010**', or the unmarked '- **SRS-BRK-011**'). The document decides the level; an SRS holds software requirements only."
-    id_pattern: '^((SYS|SW)-)?(SRS|SSDD)-[A-Z0-9]+-(?:0[1-9]|[1-9]\d)\d$'
+    id_pattern: '^((SYS|SW)-)?(SRS|SSDD)-[A-Z0-9]+-(?:0[1-9]\d|[1-9]\d{2,4})$'
     source: document
     attributes:
       text: { type: text, required: true }
@@ -230,7 +230,7 @@ classes:
       basis: { type: text_list, description: "Basis: standard clauses from the standards library" }
   TestCase:
     description: "One test case in an STD, read from its 'TC-…' heading and fixed fields."
-    id_pattern: '^TC-[A-Z0-9]+-\d{3}$'
+    id_pattern: '^TC-[A-Z0-9]+-\d{3,5}$'
     source: document
     attributes:
       verifies: { type: text_list, required: true, description: "Requirement IDs from the Verifies: line" }

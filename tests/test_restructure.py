@@ -127,18 +127,21 @@ def test_other_document_types_state_no_requirements():
         rs.restructure(text, {"id": "ICD-PWR-009", "type": "icd", "revision": "A"})
 
 
-def test_a_large_document_gets_three_digit_numbers():
+def test_more_statements_than_fit_on_the_grid_of_ten_still_get_ids(monkeypatch):
     rows = "".join(f"| R-{n} | The software shall do thing {n}. |\n" for n in range(1, 301))
     text = f"# SRS-BIG-001 — Big\n\n## 3. Requirements\n\n| ID | Requirement |\n|---|---|\n{rows}"
     res = rs.restructure(text, {"id": "SRS-BIG-001", "type": "srs", "revision": "A"})
     ids = [st.id for st in res["statements"]]
-    assert len(ids) == 300 and ids[0] == "SW-SRS-BIG-010" and ids[-1] == "SW-SRS-BIG-309" and res["problems"] == []
+    assert len(ids) == 300 and ids[0] == "SW-SRS-BIG-010" and ids[-1] == "SW-SRS-BIG-3000" and res["problems"] == []
     from esamkit import traceability as trace
     got = trace.read_requirements(res["text"], "SRS-BIG-001", "SUB-X", doc_type="srs")
     assert len(got.vertices) == 300 and got.vertices[150].props["original_id"] == "R-151"
-    too_many = "".join(f"| R-{n} | The software shall do thing {n}. |\n" for n in range(1, 1000))
-    with pytest.raises(rs.RestructureError, match="more than the 990 ids"):
-        rs.restructure(f"# SRS-BIG-001 — Big\n\n| ID | Requirement |\n|---|---|\n{too_many}", {"id": "SRS-BIG-001", "type": "srs"})
+    monkeypatch.setattr(rs, "MAX_REQUIREMENTS", 990)                         # as if ids stopped at 999
+    packed = [st.id for st in rs.restructure(text, {"id": "SRS-BIG-001", "type": "srs"})["statements"]]
+    assert packed[0] == "SW-SRS-BIG-010" and packed[-1] == "SW-SRS-BIG-309"   # no room for tens: one after another
+    with pytest.raises(rs.RestructureError, match="more than the 100 ids"):
+        monkeypatch.setattr(rs, "MAX_REQUIREMENTS", 100)
+        rs.restructure(text, {"id": "SRS-BIG-001", "type": "srs"})
 
 
 def test_the_se_can_leave_statements_out(sample):

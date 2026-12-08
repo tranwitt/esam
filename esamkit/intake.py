@@ -41,7 +41,7 @@ _SECTION = re.compile(r"^#{2,3}\s+(?P<title>.+?)\s*$")
 
 
 _OWNER_COLUMNS = ("subsystem", "system", "variant", "vehicle", "attached to", "attached_to")
-_REQ_ID = re.compile(r"^((SYS|SW)-)?(SRS|SSDD)-[A-Z0-9]+-(?:0[1-9]|[1-9]\d)\d$")  # a requirement id
+_REQ_ID = re.compile(r"^((SYS|SW)-)?(SRS|SSDD)-[A-Z0-9]+-(?:0[1-9]\d|[1-9]\d{2,4})$")  # a requirement id
 ORIGINALS = "originals"
 
 
@@ -382,6 +382,8 @@ def review_document(text: str, entry: dict, graph: GraphStore, s: Settings = def
                        and m["doc"] != aid and not _REQ_ID.match(m["doc"])]
             row = {"id": v.eid, "level": p["level"], "level_source": p["level_source"], "tier": p.get("tier"),
                    "text": p["text"], "section": p["section"], "traces_to": named, "derived_from": sources}
+            if p.get("verification"):
+                row["verification"] = p["verification"]
             if level_above(level, rules):
                 row["parents"] = [upper for lower, upper in links if lower == v.eid]  # the system requirements above it
             else:
