@@ -39,7 +39,7 @@ from pathlib import Path
 
 import yaml
 
-from . import diagrams as _diagrams, llm
+from . import diagrams as _diagrams, llm, proc
 from .baseline import vehicle_roots
 from .config import Settings, settings as default_settings
 from .docmodel import Picture
@@ -163,6 +163,7 @@ def analyse(pic: Picture, struct: dict, s: Settings = default_settings) -> dict:
             return {**json.loads(cache.read_text()), "cached": True}
         except (ValueError, OSError):
             pass
+    proc.say(f"asking the vision model {model} which systems {pic.name} shows (up to {s.llm_timeout:.0f} s per endpoint)")
     try:
         if not pic.data:
             if not pic.labels:

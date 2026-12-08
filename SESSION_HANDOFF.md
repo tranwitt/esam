@@ -27,6 +27,10 @@ Branch `feature/word-diagrams-endpoint-failover` (not merged).
   Intake converts once at `receive`, reviews the markdown, keeps the original in `data/documents/originals/`.
 - **Embeddings**: `ESAM_EMBED_MODEL` + `ESAM_EMBED_BASE_URL` (old names still read). Endpoint client is stdlib.
 - **Models**: `esamkit/llm.py` (chat | responses | auto, fallbacks with cooldown); `crew/llm.py` `FailoverLLM`.
+- **No hang on outside programs**: `esamkit/proc.py` `run()` (no stdin, output to files, own process group, whole group
+  ended on timeout) is used for LibreOffice and tesseract; `ESAM_SOFFICE_TIMEOUT` (60 s); after one timeout LibreOffice
+  is skipped for the rest of the process (`office._stalled`). `proc.say()` / `proc.reporting()` carry progress lines that
+  `review_one` prints. `tests/test_no_hang.py` uses a stand-in soffice that never finishes.
 - **`.doc` through the inbox** (`tests/test_inbox_word.py`, both readers): `intake.read_header` also reads a title block
   (label/value rows), a row of labels (`Doc No. | Rev | Attached to`), `Label: value` lines (first 80 lines; values must
   look like the field), titles `ID: name` / `ID name` / `Name (ID)`. `readers._word` cross-checks LibreOffice against

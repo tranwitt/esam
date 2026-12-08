@@ -216,6 +216,8 @@ class Settings:
     doc_converter: str = os.getenv("ESAM_DOC_CONVERTER", "auto")
     # Where soffice is, if not on PATH.
     soffice_path: str = os.getenv("ESAM_SOFFICE", "")
+    # Seconds LibreOffice may take for one conversion before it is ended and the built-in reader is used.
+    soffice_timeout: float = float(os.getenv("ESAM_SOFFICE_TIMEOUT", "60") or 60)
 
     # ── Chunking ────────────────────────────────────────────────────────────
     chunk_size: int = int(os.getenv("ESAM_CHUNK_SIZE", "600"))       # characters

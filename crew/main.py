@@ -210,10 +210,16 @@ def review_one(path: Path, args) -> int:
     # Read the file once, before the run exists: a Word or picture file becomes
     # markdown here (its diagrams described), and that markdown is what the
     # agents review and the SE approves.
+    from esamkit import proc
+
     with tempfile.TemporaryDirectory(prefix="esam-incoming-") as tmp:
+        started = time.monotonic()
+        print(f"Reading {path.name} ...", flush=True)
         try:
-            got = receive(path, Path(tmp) / "incoming", settings_for(load_profile(args.env)), _parse_sets(args.set),
-                          diagram_baseline=getattr(args, "diagram_baseline", None))
+            # Every step that can take long (LibreOffice, each picture, each model call) says so as it starts.
+            with proc.reporting(lambda text: print(f"  [{time.monotonic() - started:5.1f} s] {text}", flush=True)):
+                got = receive(path, Path(tmp) / "incoming", settings_for(load_profile(args.env)), _parse_sets(args.set),
+                              diagram_baseline=getattr(args, "diagram_baseline", None))
         except UnsupportedDocument as e:
             print(f"{path.name}: {e}")
             return 1
@@ -224,6 +230,7 @@ def review_one(path: Path, args) -> int:
                   "header with a 'Document' field (a table, or a 'Document: <ID>' line). Or say it here: "
                   f"python -m crew.main review {path} --set id=... --set name=...")
             return 1
+        print(f"Read {path.name} as {entry['id']} in {time.monotonic() - started:.1f} s. Checking the environment ...", flush=True)
         profile, report, EsamCrew = prepare(args.env, "review")
         run_id, folder, ledger = new_run(f"review_{entry['id']}", profile["name"])
         crew = EsamCrew(profile["name"], ledger, report)
@@ -234,7 +241,7 @@ def review_one(path: Path, args) -> int:
     if got["conversion"]:
         state.update(original=got["original"], conversion=got["conversion"])
         (folder / "conversion.json").write_text(json.dumps(got["conversion"], indent=1, ensure_ascii=False))
-        print(f"Converted {path.name} to markdown ({got['conversion']['converter']}); "
+        print(f"Converted {path.name} to markdown in {time.monotonic() - started:.1f} s ({got['conversion']['converter']}); "
               f"{len(got['conversion']['pictures'])} picture(s). The review is of {folder / got['document']}.")
         for line in conversion_attention(got["conversion"])[1:]:
             print(f"  {line}")
@@ -256,7 +263,8 @@ def review_one(path: Path, args) -> int:
             print(f"  {on_approval}")
     wb = _workbench(profile, folder, state)
     wb.save()
-    print(f"Run {run_id}: reviewing {entry['id']} (usage → {ledger.sink})")
+    print(f"Run {run_id}: reviewing {entry['id']} (usage → {ledger.sink}). The agents start now; a model call can take "
+          "a while, and each agent prints as it works.", flush=True)
     out = kickoff(crew, "review", wb, folder, ledger,
                   {"document": f"{entry['id']} ({entry.get('name', path.name)})", "run_id": run_id,
                    "request": f"review {entry['id']} for ingestion", "environment": profile["name"]})

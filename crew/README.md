@@ -473,6 +473,25 @@ than the file holds (it can flatten a table into a line of text), the built-in r
 conversion note says so. Word's lock files (`~$name.doc`) are skipped, and the extension may be in any case.
 A password-protected `.doc` cannot be read; the message says so.
 
+**A review cannot hang on reading a file.** `review` and `inbox` print each slow step as it starts, with the
+time since the file was opened:
+
+```
+Reading SSDD-SUSP-001.doc ...
+  [  0.0 s] LibreOffice converting .doc to docx (limit 60 s)
+  [  0.5 s] checking the conversion against the built-in .doc reader
+  [  0.5 s] picture 1 (image1.png, 30 KB)
+  [  0.6 s] asking the vision model gpt-5.1 to describe a picture (up to 120 s per endpoint)
+Converted SSDD-SUSP-001.doc to markdown in 9.8 s (...); 6 picture(s).
+```
+
+LibreOffice gets `ESAM_SOFFICE_TIMEOUT` seconds per file (default 60). If it has not finished by then it is
+ended, together with everything it started, the built-in reader reads the file instead, the conversion note
+says so, and LibreOffice is not tried again in that run. It is started with no terminal input, so a question
+it might ask (a password, document recovery) cannot wait for an answer. To leave LibreOffice out altogether:
+`ESAM_DOC_CONVERTER=builtin`. Each vision-model call is limited by `ESAM_LLM_TIMEOUT`; `ESAM_DIAGRAMS=local`
+sends no picture to a model.
+
 **What `inbox` does with a file it cannot review.** A file moves to `work/inbox/done/` only once its review
 has run. One that could not be read, or that does not say what it is, stays in the inbox with the reason
 printed, and the command ends with a count of both and exit code 1. Review such a file alone with

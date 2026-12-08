@@ -29,7 +29,7 @@ import sys
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from . import diagrams as _diagrams, office
+from . import diagrams as _diagrams, office, proc
 from .config import Settings, settings as default_settings
 from .docmodel import Para, Picture, to_markdown
 
@@ -124,10 +124,15 @@ def _word(data: bytes, kind: str, s: Settings, figures: _Figures) -> tuple[str, 
             blocks, more = parse_docx(data)
             how = "built-in .docx reader"
         elif kind == "doc":
+            if s.doc_converter == "libreoffice" and office.stalled():
+                raise UnsupportedDocument(f"ESAM_DOC_CONVERTER=libreoffice, but LibreOffice is no longer used in this run: "
+                                          f"{office.stalled()}")
             if s.doc_converter == "libreoffice" and office.soffice(s) is None:
                 raise UnsupportedDocument("ESAM_DOC_CONVERTER=libreoffice but LibreOffice (soffice) is not installed; "
                                           "set ESAM_SOFFICE to its path, or use ESAM_DOC_CONVERTER=auto")
             blocks = None
+            if office.stalled():
+                notes.append(f"LibreOffice was not used: {office.stalled()}")
             if office.soffice(s) is not None:
                 try:
                     blocks, more = parse_docx(office.convert(data, ".doc", "docx", s))
@@ -139,6 +144,7 @@ def _word(data: bytes, kind: str, s: Settings, figures: _Figures) -> tuple[str, 
             if blocks is not None:
                 # LibreOffice can drop a table (its rows become one line of text). The built-in reader takes
                 # tables straight from the file, so compare: fewer rows after LibreOffice means some were lost.
+                proc.say("checking the conversion against the built-in .doc reader")
                 try:
                     own_blocks, own_more = parse_doc(data)
                 except DocError:
@@ -152,6 +158,7 @@ def _word(data: bytes, kind: str, s: Settings, figures: _Figures) -> tuple[str, 
                         notes.append(f"{lost}; the built-in .doc reader was used instead")
                         blocks, more, how = own_blocks, own_more, "built-in .doc reader"
             if blocks is None:
+                proc.say("reading with the built-in .doc reader")
                 blocks, more = parse_doc(data)
                 how = "built-in .doc reader"
         else:                                                   # rtf

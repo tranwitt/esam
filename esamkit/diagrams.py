@@ -28,13 +28,12 @@ import io
 import json
 import re
 import shutil
-import subprocess
 import tempfile
 from datetime import datetime, timezone
 from pathlib import Path
 from xml.etree import ElementTree as ET
 
-from . import llm, office
+from . import llm, office, proc
 from .config import Settings, settings as default_settings
 from .docmodel import Picture
 
@@ -107,10 +106,10 @@ def ocr(data: bytes, mime: str) -> str | None:
         src = Path(tmp) / f"picture{ext}"
         src.write_bytes(data)
         try:
-            run = subprocess.run([exe, str(src), "stdout", "--psm", "11"], capture_output=True, timeout=90, check=False)
-        except (subprocess.TimeoutExpired, OSError):
+            _, stdout, _ = proc.run([exe, str(src), "stdout", "--psm", "11"], 90, "reading the text in a picture (OCR)")
+        except (proc.Timeout, OSError):
             return None
-    words = " ".join(run.stdout.decode("utf-8", "replace").split())
+    words = " ".join(stdout.decode("utf-8", "replace").split())
     return words if len(re.sub(r"[^A-Za-z0-9]", "", words)) >= 3 else None
 
 
@@ -165,6 +164,7 @@ def describe(data: bytes, mime: str, s: Settings = default_settings) -> dict:
             return {**json.loads(cache.read_text()), "cached": True}
         except (ValueError, OSError):
             pass
+    proc.say(f"asking the vision model {model} to describe a picture (up to {s.llm_timeout:.0f} s per endpoint)")
     try:
         if mime == "image/svg+xml":
             source = data.decode("utf-8", "replace")
@@ -204,6 +204,7 @@ def figure_block(pic: Picture, n: int, s: Settings = default_settings, mode: str
     if labels:
         info["read_by"].append("text in the drawing")
     if pic.data and mode != "off":
+        proc.say(f"picture {n} ({pic.name}, {len(pic.data) // 1024 or 1} KB)")
         got = describe(pic.data, mime, s) if mode == "auto" and llm.vision_routes(s) else None
         if got and got.get("description"):
             lines.append(f"> Diagram description ({got['model']}): {got['description']}")
