@@ -27,6 +27,11 @@ Branch `feature/word-diagrams-endpoint-failover` (not merged).
   Intake converts once at `receive`, reviews the markdown, keeps the original in `data/documents/originals/`.
 - **Embeddings**: `ESAM_EMBED_MODEL` + `ESAM_EMBED_BASE_URL` (old names still read). Endpoint client is stdlib.
 - **Models**: `esamkit/llm.py` (chat | responses | auto, fallbacks with cooldown); `crew/llm.py` `FailoverLLM`.
+- **`.doc` through the inbox** (`tests/test_inbox_word.py`, both readers): `intake.read_header` also reads a title block
+  (label/value rows), a row of labels (`Doc No. | Rev | Attached to`), `Label: value` lines (first 80 lines; values must
+  look like the field), titles `ID: name` / `ID name` / `Name (ID)`. `readers._word` cross-checks LibreOffice against
+  the built-in .doc reader and falls back when LibreOffice lost table rows. `intake.sweep_inbox`: a file moves to
+  `done/` only when its review ran; others stay, exit code 1.
 - **Approve reports two results, kept apart**: `intake.verify_ingestion` returns `ingestion` (is the document in) and
   `health` (integrity check 5 with it in, plus closed/opened/rollup; `health_verification`). States: `verified`,
   `ingested_health_blocked`, `ingestion_failed` (`verification_failed` is only in older run folders).

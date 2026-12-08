@@ -518,6 +518,13 @@ The first thing in every document, so ESAM can place it without guessing:
 |---|---|---|---|
 | STD-BRK-001 | STD | A | SUB-BRK-ECU |
 
+In a Word document (`.docx` or `.doc`) the same facts may be laid out the usual Word way, and ESAM reads them:
+a title block with one label and its value per row (*Document*, *Revision*, *Subsystem*), a row of labels with
+the values under it, or lines such as `Revision: B` at the start of the document. The title may read
+`STD-BRK-001 — Name`, `STD-BRK-001: Name` or `Name (STD-BRK-001)`. A file dropped in the inbox that does not
+say what it is stays in the inbox, with the reason printed, until it is fixed or reviewed with the missing
+facts given on the command line.
+
 ### 9.4 In an SRS: an attribute line under each requirement
 
 Today a requirement reads:

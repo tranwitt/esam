@@ -36,7 +36,7 @@ from .traceability import (_DOC_REF, _ID, LEVELS, classification_rules, flow_lin
                            without_parent)
 from .vectorstores.base import VectorStore
 
-_TITLE = re.compile(r"^#\s+(?P<id>[A-Z]+-[A-Z0-9]+-\d{3})\s*[—–-]\s*(?P<name>.+?)\s*$")
+_TITLE = re.compile(r"^#\s+(?P<id>[A-Z]+-[A-Z0-9]+-\d{3})\s*(?:[—–:-]\s*|\s+)(?P<name>.+?)\s*$")     # "# SRS-BRK-001 — name"; ":" or a space also separate
 _SECTION = re.compile(r"^#{2,3}\s+(?P<title>.+?)\s*$")
 
 
@@ -108,6 +108,27 @@ def receive(path: Path, incoming: Path, s: Settings = default_settings, override
     return out
 
 
+def sweep_inbox(inbox: Path, review) -> dict:
+    """Review every document in the inbox folder: `review(path)` returns 0 when the
+    review ran. A reviewed file moves to `inbox/done/` (never over a file already
+    there); one that could not be reviewed stays in the inbox, so it is not lost
+    from sight. Returns {"reviewed": [names], "left": [names], "rc": 0 when none is left}."""
+    from .readers import document_files
+    done, reviewed, left = inbox / "done", [], []
+    for path in document_files(inbox):
+        if review(path) != 0:
+            left.append(path.name)
+            continue
+        done.mkdir(exist_ok=True)
+        target, n = done / path.name, 1
+        while target.exists():
+            n += 1
+            target = done / f"{path.stem}-{n}{path.suffix}"
+        shutil.move(str(path), target)
+        reviewed.append(path.name)
+    return {"reviewed": reviewed, "left": left, "rc": 1 if left else 0}
+
+
 def conversion_attention(conversion: dict | None) -> list[str]:
     """What an SE must check by eye when the document was converted."""
     if not conversion:
@@ -126,31 +147,93 @@ def conversion_attention(conversion: dict | None) -> list[str]:
 
 # ── A1 ───────────────────────────────────────────────────────────────────────
 
+# The labels a document may use for the fields of its header, lower case.
+_HEADER_LABELS = {
+    "id": ("document", "document id", "document no", "document no.", "document number", "doc id", "doc no", "doc no.",
+           "identifier"),
+    "type": ("type", "document type"),
+    "revision": ("revision", "rev", "rev.", "issue", "version"),
+    "attached_to": _OWNER_COLUMNS,
+    "part": ("part", "volume"),
+}
+_LABEL_FIELD = {label: field for field, labels in _HEADER_LABELS.items() for label in labels}
+_DOC_ID = r"[A-Z]+-[A-Z0-9]+-\d{3}"
+_HEADER_VALUE = {"id": _DOC_ID, "revision": r"[A-Za-z0-9][A-Za-z0-9.\-]{0,7}", "attached_to": r"[A-Z]+(?:-[A-Z0-9]+)+",
+                 "part": r"\d+\s*(?:of|/)\s*\d+"}
+_LABEL_LINE = re.compile(r"^\s*(?:[-*]\s+)?\**(?P<label>[A-Za-z][A-Za-z. ]{1,18}?)\**\s*[:\t]\s*\**\s*(?P<value>\S.*?)\**\s*$")
+_TITLE_END = re.compile(rf"^#\s+(?P<name>.+?)\s*(?:[—–-]\s*|\(\s*)(?P<id>{_DOC_ID})\s*\)?\s*$")     # "Name (SRS-BRK-001)"
+_HEADER_LINES = 80          # the header is looked for at the start of the document only
+
+
+def _cells(line: str) -> list[str] | None:
+    """The cells of a markdown table row, or None for any other line (and for the |---| separator)."""
+    s = line.strip()
+    if not s.startswith("|"):
+        return None
+    cells = [c.strip().strip("*").strip() for c in s.strip("|").split("|")]
+    return None if all(re.fullmatch(r":?-{2,}:?", c) for c in cells if c) and any(cells) else cells
+
+
+def _header_fields(lines: list[str]) -> dict:
+    """The header fields a document states, however it lays them out:
+
+        | Document | Type | Revision | Subsystem |      a row of labels, the values in the next row
+        | Document | SRS-BRK-001 |                      one label and its value per row
+        Revision: A                                     a label and its value on a line
+    """
+    found: dict = {}
+
+    def put(label: str, value: str, strict: bool = True) -> None:
+        field, value = _LABEL_FIELD.get(label.strip().lower().rstrip(":")), value.strip()
+        # Outside a row of labels, a value must look like what the field holds: "Issue: the brake fades" is prose.
+        if field and value and field not in found and (not strict or re.fullmatch(_HEADER_VALUE.get(field, r".+"), value)):
+            found[field] = value
+
+    head = lines[:_HEADER_LINES]
+    rows = [(i, c) for i, line in enumerate(head) if (c := _cells(line)) is not None]
+    for n, (_, cells) in enumerate(rows):                         # a row of labels
+        labels = [c.lower() for c in cells]
+        if sum(x in _LABEL_FIELD for x in labels) >= 2 and any(_LABEL_FIELD.get(x) == "id" for x in labels) and n + 1 < len(rows):
+            for label, value in zip(labels, rows[n + 1][1]):
+                put(label, value, strict=False)
+            break
+    for _, cells in rows:                                         # a label and its value per row
+        if len(cells) == 2:
+            put(cells[0], cells[1])
+    for line in head:                                             # Label: value
+        if not line.lstrip().startswith(("|", "#", ">")) and (m := _LABEL_LINE.match(line)):
+            put(m["label"], m["value"])
+    return found
+
+
 def read_header(text: str) -> dict:
-    """The baseline entry a document describes itself as, from its title line
-    `# <ID> — <name>` and its `| Document | Type | Revision | Subsystem |` table.
-    The last column is what it is attached to, and may be headed System, Variant
-    or Attached to. A Part column (`2 of 3`) marks one part of several.
-    Fields the document does not state are left out."""
+    """The baseline entry a document describes itself as: its id and name from
+    the title line (`# <ID> — <name>`), and its type, revision and what it is
+    attached to from its header, in any layout _header_fields reads. The
+    owner may be labelled Subsystem, System, Variant or Attached to. A Part
+    field (`2 of 3`) marks one part of several. A title may also give the id
+    after the name ("# Brake ECU SRS (SRS-BRK-001)"), and when the id is only
+    in the header the first heading is the name. Fields the document does
+    not state are left out."""
     entry: dict = {}
     lines = text.splitlines()
     for line in lines:
-        if m := _TITLE.match(line):
-            entry["id"], entry["name"] = m["id"], m["name"]
+        if m := _TITLE.match(line) or _TITLE_END.match(line):
+            entry["id"], entry["name"] = m["id"], m["name"].strip()
             break
-    for i, line in enumerate(lines):
-        cells = [c.strip().lower() for c in line.strip().strip("|").split("|")]
-        if line.lstrip().startswith("|") and "document" in cells and i + 2 < len(lines):
-            values = [c.strip() for c in lines[i + 2].strip().strip("|").split("|")]
-            row = dict(zip(cells, values))
-            entry.setdefault("id", row.get("document", ""))
-            for key, cols in (("type", ("type",)), ("revision", ("revision",)), ("attached_to", _OWNER_COLUMNS),
-                              ("part", ("part", "volume"))):
-                if value := next((row[c] for c in cols if row.get(c)), None):
-                    entry[key] = (value.lower() if key == "type"
-                                  else re.sub(r"\s*(?:of|/)\s*", " of ", value.strip().lower()) if key == "part" else value)
-            break
+    fields = _header_fields(lines)
+    if "id" in fields and re.fullmatch(_DOC_ID, fields["id"]):
+        entry.setdefault("id", fields["id"])
+    if entry.get("id") and not entry.get("name"):                 # the id is only in the header: the first heading names it
+        if first := next((line.lstrip("#").strip() for line in lines if line.startswith("# ")), None):
+            entry["name"] = first
+    for key in ("type", "revision", "attached_to", "part"):
+        if value := fields.get(key):
+            entry[key] = (value.lower() if key == "type"
+                          else re.sub(r"\s*(?:of|/)\s*", " of ", value.strip().lower()) if key == "part" else value)
     if entry.get("id"):
+        if entry.get("type") and not re.fullmatch(r"[a-z]{2,6}", entry["type"]):      # "Software Requirements Specification"
+            del entry["type"]
         entry.setdefault("type", entry["id"].split("-")[0].lower())  # the id prefix gives the type
         entry["file"] = f"{entry['id']}.md"
     return entry

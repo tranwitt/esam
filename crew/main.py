@@ -219,8 +219,10 @@ def review_one(path: Path, args) -> int:
             return 1
         entry = got["entry"]
         if not entry.get("id"):
-            print(f"{path.name}: no '<ID> — <name>' title (a '# <ID> — <name>' line in markdown, the Title or first "
-                  "heading in Word), so ESAM can't tell what it is. Add it, or give --set id=... --set name=...")
+            print(f"{path.name}: ESAM can't tell what this document is: it found no document id. Give it a title "
+                  "'<ID> — <name>' (a '# <ID> — <name>' line in markdown; the Title or first line in Word), or a "
+                  "header with a 'Document' field (a table, or a 'Document: <ID>' line). Or say it here: "
+                  f"python -m crew.main review {path} --set id=... --set name=...")
             return 1
         profile, report, EsamCrew = prepare(args.env, "review")
         run_id, folder, ledger = new_run(f"review_{entry['id']}", profile["name"])
@@ -277,17 +279,18 @@ def cmd_review(args) -> int:
 def cmd_inbox(args) -> int:
     from esamkit.readers import SUPPORTED, document_files
 
+    from esamkit.intake import sweep_inbox
+
     INBOX.mkdir(parents=True, exist_ok=True)
-    files = document_files(INBOX)
-    if not files:
+    if not document_files(INBOX):
         print(f"Inbox is empty: drop documents ({', '.join(SUPPORTED)}) into {INBOX}")
         return 0
-    rc = 0
-    for f in files:
-        rc |= review_one(f, args)
-        (INBOX / "done").mkdir(exist_ok=True)
-        shutil.move(str(f), INBOX / "done" / f.name)
-    return rc
+    out = sweep_inbox(INBOX, lambda f: review_one(f, args))
+    print(f"\nInbox: {len(out['reviewed'])} reviewed and moved to {INBOX / 'done'}"
+          + (f"; {len(out['left'])} NOT reviewed and left in the inbox: {', '.join(out['left'])}. The reason is printed "
+             "above for each; fix the file, or review it alone with what it does not state: "
+             "python -m crew.main review <file> --set id=... --set revision=... --set attached_to=..." if out["left"] else "."))
+    return out["rc"]
 
 
 def cmd_runs(args) -> int:

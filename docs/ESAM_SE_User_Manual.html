@@ -1374,6 +1374,12 @@ SELECT depth, id, name, wbs FROM up;
 </tr>
 </tbody>
 </table></div>
+<p>In a Word document (<code>.docx</code> or <code>.doc</code>) the same facts may be laid out the usual Word way, and ESAM reads them:
+a title block with one label and its value per row (<em>Document</em>, <em>Revision</em>, <em>Subsystem</em>), a row of labels with
+the values under it, or lines such as <code>Revision: B</code> at the start of the document. The title may read
+<code>STD-BRK-001 — Name</code>, <code>STD-BRK-001: Name</code> or <code>Name (STD-BRK-001)</code>. A file dropped in the inbox that does not
+say what it is stays in the inbox, with the reason printed, until it is fixed or reviewed with the missing
+facts given on the command line.</p>
 </div><div class="sub"><h3 id="94-in-an-srs-an-attribute-line-under-each-requirement">9.4 In an SRS: an attribute line under each requirement<a class="hlink" href="#94-in-an-srs-an-attribute-line-under-each-requirement" aria-label="Link to this section">#</a></h3>
 <p>Today a requirement reads:</p>
 <blockquote class="callout quote">

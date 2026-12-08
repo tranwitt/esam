@@ -109,6 +109,11 @@ class _Figures:
         return text
 
 
+def _table_rows(blocks: list) -> int:
+    from .docmodel import Table
+    return sum(len(b.rows) for b in blocks if isinstance(b, Table))
+
+
 def _word(data: bytes, kind: str, s: Settings, figures: _Figures) -> tuple[str, str, list[str]]:
     from .word_doc import DocError, parse_doc
     from .word_docx import DocxError, parse_docx
@@ -131,6 +136,21 @@ def _word(data: bytes, kind: str, s: Settings, figures: _Figures) -> tuple[str, 
                     if s.doc_converter == "libreoffice":
                         raise UnsupportedDocument(f"LibreOffice could not convert the .doc: {e}") from None
                     notes.append(f"LibreOffice could not convert it ({e}); the built-in .doc reader was used")
+            if blocks is not None:
+                # LibreOffice can drop a table (its rows become one line of text). The built-in reader takes
+                # tables straight from the file, so compare: fewer rows after LibreOffice means some were lost.
+                try:
+                    own_blocks, own_more = parse_doc(data)
+                except DocError:
+                    own_blocks = None
+                have, want = _table_rows(blocks), _table_rows(own_blocks or [])
+                if have < want:
+                    lost = f"LibreOffice's conversion lost table rows ({have} of the {want} in the file)"
+                    if s.doc_converter == "libreoffice":
+                        notes.append(f"{lost}: check every table against the original, or use ESAM_DOC_CONVERTER=auto")
+                    else:
+                        notes.append(f"{lost}; the built-in .doc reader was used instead")
+                        blocks, more, how = own_blocks, own_more, "built-in .doc reader"
             if blocks is None:
                 blocks, more = parse_doc(data)
                 how = "built-in .doc reader"

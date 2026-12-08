@@ -452,9 +452,31 @@ page headers and footers are left out. Two delivered `.doc` files of this kind a
 (`data/documents/originals/SSDD-SUSP-001.doc`, `SSDD-PWR-001.doc`, both already ingested as revision A);
 `python -m esamkit.readers <file>` prints what the pipeline reads from one.
 
-What the document must state (SE manual §2.5): a title line `# <ID> — <name>` and the table
-`| Document | Type | Revision | Subsystem |`. Missing fields are ontology findings; the SE can supply them
-with `--set revision=A --set attached_to=SUB-…`.
+What the document must state: its id and name, its revision and what it is attached to. ESAM's own layout is
+a title line `# <ID> — <name>` and the table `| Document | Type | Revision | Subsystem |`. The layouts authors
+use in Word are read too:
+
+| In the document | Read as |
+|---|---|
+| Title `SRS-BRK-001 — Name`, `SRS-BRK-001: Name` or `Name (SRS-BRK-001)` (the Title style, or the first line) | id and name |
+| A title block, one label and its value per table row (`Document \| STP-BRK-001`, `Revision \| B`, `Subsystem \| SUB-BRK-ECU`) | the fields; the name is the title |
+| A row of labels with the values under it (`Doc No. \| Rev \| Attached to`) | the fields |
+| Lines such as `Revision: B`, `Subsystem: SUB-BRK-ECU` at the start of the document | the fields |
+
+Labels: Document / Document No. / Doc No.; Revision / Rev / Issue / Version; Subsystem / System / Variant /
+Attached to; Part / Volume. The type comes from the id (`SRS-…`). Missing fields are ontology findings; the SE
+can supply them with `--set revision=A --set attached_to=SUB-…`.
+
+**Legacy `.doc` files.** A `.doc` is read through LibreOffice when it is installed and by the built-in reader
+otherwise (`ESAM_DOC_CONVERTER`). The two are cross-checked: if LibreOffice's conversion has fewer table rows
+than the file holds (it can flatten a table into a line of text), the built-in reader's text is used and the
+conversion note says so. Word's lock files (`~$name.doc`) are skipped, and the extension may be in any case.
+A password-protected `.doc` cannot be read; the message says so.
+
+**What `inbox` does with a file it cannot review.** A file moves to `work/inbox/done/` only once its review
+has run. One that could not be read, or that does not say what it is, stays in the inbox with the reason
+printed, and the command ends with a count of both and exit code 1. Review such a file alone with
+`python -m crew.main review <file> --set id=… --set name=… --set revision=… --set attached_to=…`.
 
 **Populating the vehicle baseline from a diagram.** An architecture or block diagram shows which systems the vehicle
 has and which subsystems sit in each. As an option, a picture that is ingested (a picture file, or one inside a Word
@@ -627,7 +649,8 @@ Ontology errors can't be approved past: the document is fixed and reviewed again
 
 Run folder of an intake: `state.json` (state, entry, ontology result, review, approval, health before/after,
 verification), `incoming/<ID>.md` (and `incoming/original/<file>` when it was converted), one `.md` per task, `approval_request.md`, `manifest.json`,
-`verification_report.md`. Inbox originals move to `work/inbox/done/`.
+`verification_report.md`. Inbox originals move to `work/inbox/done/` once reviewed (a second file of the same
+name is kept as `<name>-2.<ext>`); a file that could not be reviewed stays in the inbox.
 
 **Interactive** (`ask`): Triage pins down the entities and the documents that would answer (present or
 MISSING), the Researcher answers from tools only with citations, the SE Reviewer re-runs the coverage and
