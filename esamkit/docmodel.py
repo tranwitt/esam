@@ -127,10 +127,110 @@ def _cell(text: str) -> str:
     return re.sub(r"\s+", " ", text).strip().replace("|", "\\|")
 
 
+# Pages before the body that a style can mark as Title or Heading but that never name the document.
+FRONT_MATTER = re.compile(
+    r"^(certificate|declaration|approval|approval page|acknowledge?ments?|dedication|abstract|preface|"
+    r"foreword|summary|executive summary|(table of )?contents|list of (figures|tables|abbreviations|symbols)|"
+    r"abbreviations|nomenclature|glossary)\W*$", re.I)
+_SECTION_NUMBER = re.compile(r"^(\d{1,3}(?:\.\d{1,3})*)\.?\s+\S")     # "2.1 Participants", not "17917 NAME"
+_CHAPTER = re.compile(r"^(chapter|part|appendix|appendices|annex)(\s+[\w.-]+)?\W*$", re.I)
+BACK_MATTER = re.compile(r"^(references|bibliography|works cited|index)\W*$", re.I)
+_BOILERPLATE = re.compile(r"\b(university|faculty|college|department|institute|school of|submitted|fulfil+ment|"
+                          r"requirements? for|degree|supervis\w*|prepared by)\b", re.I)
+LONGEST_HEADING = 25                     # words; more than that is body text in a heading style
+
+
+def _all_bold(p: "Para") -> bool:
+    return any(t.strip() for t, _ in p.runs) and all(bold for t, bold in p.runs if t.strip())
+
+
+def _words(text: str) -> int:
+    return len(text.split())
+
+
+def _tidy_headings(blocks: list) -> list:
+    """Repair the structure a .docx shows only by its look, not by its styles.
+
+    - Body text in a Title or Heading style (over 25 words, or a sentence of
+      over 12 words ending in a full stop, as in a report whose author used
+      Heading 1 for indented text) is text again.
+    - A cover-page word (CERTIFICATE, Acknowledgements, ...) in the Title style
+      is a section, not the document's name.
+    - A short paragraph that is all bold and opens with a section number
+      ("2.1 Participants"), or a numbered list item like that, is a heading at
+      the number's depth; "CHAPTER TWO" or "APPENDIX" in bold is a top-level
+      heading, joined with a bold name on the next line ("METHOD"), and so is
+      a bold "REFERENCES", "Acknowledgements" and the like.
+    - With no title left, the cover page's title is the bold paragraph before
+      the first heading that the document repeats most (the cover, the inner
+      title page, the certificate), then the longest; affiliations and
+      "submitted in partial fulfillment" lines are not candidates.
+    - A heading whose number has more parts than its style's level ("4.1" in
+      Heading 1) takes the number's depth.
+    """
+    out: list = []
+    skip = False
+    cover_page = False                    # inside a front-matter page that used the Title style
+    for i, b in enumerate(blocks):
+        if skip:
+            skip = False
+            continue
+        if not isinstance(b, Para) or not b.text:
+            out.append(b)
+            continue
+        text = _plain(b.runs)
+        if b.kind == "heading":
+            cover_page = False
+        if b.kind in ("title", "heading") and (_words(text) > LONGEST_HEADING or len(text) > 200
+                                               or (text.endswith(".") and _words(text) > 12)):
+            b.kind, b.level, b.number = "text", 0, ""
+        elif b.kind == "title" and FRONT_MATTER.match(text):
+            b.kind, b.level, cover_page = "heading", 1, True
+        elif b.kind == "title" and cover_page:    # "The project entitled:" on a CERTIFICATE page
+            b.kind = "text"
+        elif b.kind == "heading" and (m := _SECTION_NUMBER.match(text)):
+            b.level = max(b.level, m.group(1).count(".") + 1)    # "4.1 Conclusions" in Heading 1 sits under a chapter
+        elif b.kind in ("text", "list") and _all_bold(b) and _words(text) <= 15 and not text.endswith("."):
+            numbered = _SECTION_NUMBER.match(text)
+            listed = b.kind == "list" and re.fullmatch(r"\d+(?:\.\d+)+\.?", b.number)
+            if numbered or listed:              # "2.1 Participants", or a list item numbered 1.1
+                b.kind, b.level = "heading", (numbered.group(1) if numbered else b.number.rstrip(".")).count(".") + 1
+                if numbered:
+                    b.number = ""
+            elif FRONT_MATTER.match(text) or BACK_MATTER.match(text):    # "**REFERENCES**"
+                b.kind, b.level, b.number = "heading", 1, ""
+            elif _CHAPTER.match(text):
+                b.kind, b.level, b.number = "heading", 1, ""
+                nxt = blocks[i + 1] if i + 1 < len(blocks) else None
+                if (isinstance(nxt, Para) and nxt.kind == "text" and _all_bold(nxt) and 0 < _words(nxt.text) <= 8
+                        and not _SECTION_NUMBER.match(nxt.text) and not _CHAPTER.match(nxt.text)):
+                    b.runs = [(f"{text}: {_plain(nxt.runs)}", True)]
+                    skip = True
+        out.append(b)
+
+    paras = [b for b in out if isinstance(b, Para) and b.text]
+    if any(p.kind == "title" for p in paras):
+        return out
+    first = next((k for k, p in enumerate(paras) if p.kind == "heading"), len(paras))
+    if first < 3:                                       # no cover page
+        return out
+    counts: dict[str, int] = {}
+    for p in paras:
+        counts[_plain(p.runs).lower()] = counts.get(_plain(p.runs).lower(), 0) + 1
+    cover = [p for p in paras[:first]
+             if p.kind == "text" and _all_bold(p) and 4 <= _words(p.text) <= 40
+             and not _BOILERPLATE.search(p.text) and sum(c.isalpha() for c in p.text) > len(p.text) / 2]
+    if cover:
+        best = max(cover, key=lambda p: (counts[_plain(p.runs).lower()], _words(p.text)))
+        best.kind, best.number = "title", ""
+    return out
+
+
 def settle(blocks: list) -> list:
     """Decide what the reader could not know paragraph by paragraph: which
     paragraph is the document title, how heading levels map to markdown, and
     which caption belongs to which picture."""
+    blocks = _tidy_headings(blocks)
     paras = [b for b in blocks if isinstance(b, Para) and b.text]
     has_title = any(p.kind == "title" for p in paras)
     top = [p for p in paras if p.kind == "heading" and p.level == 1]

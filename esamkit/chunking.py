@@ -23,6 +23,8 @@ character slicer:
 
 import re
 
+from .docmodel import FRONT_MATTER
+
 _HEADING = re.compile(r"^(#{1,6})\s+(.*)$")
 
 
@@ -97,8 +99,11 @@ def has_own_title(text: str) -> bool:
     its first heading, as in "# SRS-BRK-001 — Brake ECU SRS" followed by '##'
     sections. A Word file whose sections are Heading 1 has several '#'; one
     whose title is bold text, not the Title style, has its sections first."""
-    levels = [len(m.group(1)) for line in text.splitlines() if (m := _HEADING.match(line))]
-    return bool(levels) and levels[0] == 1 and levels.count(1) == 1
+    headings = [(len(m.group(1)), m.group(2).strip()) for line in text.splitlines() if (m := _HEADING.match(line))]
+    levels = [level for level, _ in headings]
+    # "# CERTIFICATE" or "# Abstract" names a page, not the document.
+    return (bool(levels) and levels[0] == 1 and levels.count(1) == 1
+            and not FRONT_MATTER.match(headings[0][1]))
 
 
 def chunk_markdown(text: str, size: int = 600, overlap: int = 80, title: str | None = None) -> list[str]:
