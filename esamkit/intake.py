@@ -41,7 +41,7 @@ _SECTION = re.compile(r"^#{2,3}\s+(?P<title>.+?)\s*$")
 
 
 _OWNER_COLUMNS = ("subsystem", "system", "variant", "vehicle", "attached to", "attached_to")
-_REQ_ID = re.compile(r"^((SYS|SW)-)?(SRS|SSDD)-[A-Z0-9]+-0[1-9]\d$")  # a requirement id
+_REQ_ID = re.compile(r"^((SYS|SW)-)?(SRS|SSDD)-[A-Z0-9]+-(?:0[1-9]|[1-9]\d)\d$")  # a requirement id
 ORIGINALS = "originals"
 
 
@@ -437,6 +437,18 @@ def review_document(text: str, entry: dict, graph: GraphStore, s: Settings = def
             # an SSDD with no requirement lines is still a design description: said, not an issue
             out["notes"] = [f"no system requirement lines ('- **{form}** The <system> shall …') in this document: "
                             "software requirements can only sit under system requirements an SSDD states"]
+        # Requirements the document states in another layout are not read as requirements: say how many, and how to get them.
+        from .restructure import find as _stated_elsewhere
+        if elsewhere_stated := _stated_elsewhere(text):
+            out["unread_requirements"] = len(elsewhere_stated)
+            hint = (f"{len(elsewhere_stated)} requirement statement(s) are written in another layout (a table, numbered "
+                    f"paragraphs or prose) and are not read as requirements, e.g. line {elsewhere_stated[0].line}: "
+                    f"\"{elsewhere_stated[0].text[:80]}\". `python -m crew.main restructure <this file, or {entry['id']} once "
+                    "ingested>` drafts them in ESAM's form, word for word, for review")
+            if not found and dtype == "srs":
+                out["issues"].append(hint)
+            else:
+                out["notes"] = out.get("notes", []) + [hint]
     _review_against_graph(text, entry, snap, graph, out, s)
     # What the type's data item description says such a document contains, beside this one's headings.
     # A list for the reviewer, never an issue: a document in developer format may use other names.

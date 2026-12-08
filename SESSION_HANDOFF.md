@@ -27,6 +27,13 @@ Branch `feature/word-diagrams-endpoint-failover` (not merged).
   Intake converts once at `receive`, reviews the markdown, keeps the original in `data/documents/originals/`.
 - **Embeddings**: `ESAM_EMBED_MODEL` + `ESAM_EMBED_BASE_URL` (old names still read). Endpoint client is stdlib.
 - **Models**: `esamkit/llm.py` (chat | responses | auto, fallbacks with cooldown); `crew/llm.py` `FailoverLLM`.
+- **`restructure <ID | file> [--choose] [--revision R] [--dry-run]`** (`esamkit/restructure.py`, no model): `find()`
+  reads requirement statements from tables, id'd/numbered paragraphs and prose "shall" sentences; `number()` gives
+  ESAM ids; `build()` inserts the drafted lines after their source; `check()` proves the candidate is the original plus
+  those lines and every text is verbatim. Candidate + report in `work/drafts/<ID>_restructured/`; baseline untouched.
+  New attribute line key `Original id:` (-> `original_id`). Review adds `unread_requirements` and a hint.
+  **Requirement numbers now run 010–999** (was 010–099; ontology v0.21). Not built: a model pass for statements that
+  need rewording.
 - **Large documents**: `diagrams.decorative()` (size from the header via `size_of`, 20:1 lines, flat colour via Pillow)
   keeps icons/rules/blank images away from the model and OCR (`ESAM_PICTURE_MIN_SIDE`, default 32; tests run with 0,
   set in `tests/conftest.py`); `ESAM_PICTURE_MODEL_LIMIT` sends only the largest N to the model;

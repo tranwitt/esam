@@ -14,6 +14,9 @@ ESAM crew runner. (Full guide: crew/README.md.)
     python -m crew.main reject <run> --note "why"
     python -m crew.main undo <run>                      # reverse an ingest
 
+    # Requirements a document states in a table, numbered paragraphs or prose, drafted in ESAM's form
+    python -m crew.main restructure SRS-PWR-001 [--choose] [--dry-run]   # a candidate in work/drafts/, then review + approve
+
     # Pipeline B: an SRS drafted from an SE's brief, into work/drafts/
     python -m crew.main author data/briefs/SRS-ENG-001.yaml
 
@@ -487,6 +490,30 @@ def cmd_ask(args) -> int:
     return 0
 
 
+def cmd_restructure(args) -> int:
+    """Draft, in ESAM's form, the requirements a document states another way (esamkit/restructure.py).
+    No agent, no model. The result is a candidate for `review` and the SE's `approve`."""
+    from esamkit import restructure as rs
+    from esamkit.environment import load_profile, settings_for
+
+    def choose(st) -> bool:
+        print(f"\n  line {st.line} ({st.layout}{', ' + st.own_id if st.own_id else ''}){'  ⚠ ' + '; '.join(st.flags) if st.flags else ''}"
+              f"\n    {st.text}")
+        try:
+            return input("  Draft this as a requirement? [Y/n] ").strip().lower() not in ("n", "no")
+        except EOFError:
+            return True
+
+    try:
+        res = rs.run(args.target, settings_for(load_profile(args.env)), DRAFTS, choose if args.choose else None,
+                     args.revision, args.dry_run)
+    except rs.RestructureError as e:
+        print(f"restructure: {e}")
+        return 1
+    print(rs.describe(res, args.dry_run))
+    return 0
+
+
 # ── The task list ───────────────────────────────────────────────────────────
 
 def _queue(env: str | None = None):
@@ -657,6 +684,12 @@ def main() -> None:
                            help="add the systems and subsystems the run read from the diagrams to the baseline")
             p.add_argument("--no-apply-baseline", dest="apply_baseline", action="store_false",
                            help="ingest the document but leave the vehicle baseline's structure alone")
+    rs_ = add("restructure", cmd_restructure, "draft, in ESAM's form, the requirements a document states another way")
+    rs_.add_argument("target", help="a document id in the baseline (SRS-PWR-001) or a file")
+    rs_.add_argument("--choose", action="store_true", help="ask about each statement before drafting it")
+    rs_.add_argument("--revision", default=None, help="the candidate's revision (default: the one after the current)")
+    rs_.add_argument("--dry-run", action="store_true", help="show what would be drafted; write nothing")
+
     tk = add("tasks", cmd_tasks, "the task list: add, list, show, cancel, requeue, clear (remove the history)")
     tk.add_argument("action", choices=["add", "list", "show", "cancel", "requeue", "clear"])
     tk.add_argument("rest", nargs="*", help="add: <kind> <file | brief | run id | question>;  show/cancel/requeue: <task id>")

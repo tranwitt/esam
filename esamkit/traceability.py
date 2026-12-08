@@ -63,14 +63,14 @@ _SECTION = re.compile(r"^#{2,6}\s+(?P<title>.+)$")
 _TC_HEAD = re.compile(r"^#{2,6}\s+(?P<id>TC-[A-Z0-9]+-\d{3})\s*[—–-]\s*(?P<title>.+)$")
 _FIELD = re.compile(r"^(?P<key>Verifies|Method|Steps|Pass criteria):\s*(?P<value>.*)$", re.I)
 _ID = re.compile(rf"\b{ID_FORM}\b")
-# A requirement id ends in 010-099; 001-009 are documents.
-_REQUIREMENT = re.compile(r"^((SYS|SW)-)?(SRS|SSDD)-[A-Z0-9]+-0[1-9]\d$")
+# A requirement id ends in 010-999; 001-009 are documents.
+_REQUIREMENT = re.compile(r"^((SYS|SW)-)?(SRS|SSDD)-[A-Z0-9]+-(?:0[1-9]|[1-9]\d)\d$")
 # A document on a Traces to: line, with an optional section: "SSDD-LTV-001 §4".
 _DOC_REF = re.compile(rf"(?P<doc>{ID_FORM})(?:\s*§\s*(?P<sec>\d+(?:\.\d+)*))?")
 # The attribute line under a requirement:
 #   Safety: SwCI 2 | Timing: 20 ms max | Verification: T | Traces to: SSF-ENG-01 | Basis: MIL-STD-882E 4.4.2
-# `Derived from:` means the same as `Traces to:`.
-_ATTR = re.compile(r"^(?P<key>Safety|Timing|Verification|Traces to|Derived from|Basis|Level):\s*(?P<value>.*)$", re.I)
+# `Derived from:` means the same as `Traces to:`. `Original id:` is the id the source document gave it (esamkit/restructure.py).
+_ATTR = re.compile(r"^(?P<key>Safety|Timing|Verification|Traces to|Derived from|Basis|Level|Original id):\s*(?P<value>.*)$", re.I)
 _LISTS = {"traces_to", "basis", "verification"}
 _SAME_AS = {"derived_from": "traces_to"}
 

@@ -467,6 +467,38 @@ Labels: Document / Document No. / Doc No.; Revision / Rev / Issue / Version; Sub
 Attached to; Part / Volume. The type comes from the id (`SRS-…`). Missing fields are ontology findings; the SE
 can supply them with `--set revision=A --set attached_to=SUB-…`.
 
+**Requirements the document states another way.** ESAM reads a requirement only as
+`- **SW-SRS-BRK-010** The software shall …`. A document that states its requirements in a table, as numbered
+paragraphs (`REQ-012: The software shall …`, `3.2.1 The software shall …`) or in plain sentences is ingested as
+text but gives the graph no requirements. The review says so ("6 requirement statement(s) are written in another
+layout … and are not read as requirements"), and `restructure` drafts them:
+
+```
+python -m crew.main restructure work/inbox/SRS-PWR-002.doc    # a file, before it is ingested
+python -m crew.main restructure SRS-PWR-002                   # or a document already in the baseline
+python -m crew.main restructure SRS-PWR-002 --choose          # accept or leave out each statement
+python -m crew.main restructure SRS-PWR-002 --dry-run         # show what would be drafted; write nothing
+```
+
+It extracts; it does not write requirements, and it uses no model:
+
+- Each drafted requirement is the document's own sentence, word for word. A statement that says "must" or
+  "will" is drafted as it stands and flagged for the SE.
+- Nothing in the document is changed or removed. The drafted lines are inserted after the table or paragraph
+  they come from, under the document's own section; the header's revision is the one line updated. Both are
+  proved by a check before anything is written.
+- The document's own id is kept (`Original id: PDU-REQ-001`), with the verification method, safety and
+  traces of a requirements table where it has those columns.
+- Ids are `SW-SRS-<code>-NNN` in an SRS and `SYS-SSDD-<code>-NNN` in an SSDD, numbered 010, 020, … and never
+  one already in use. (Requirement numbers run 010–999.)
+- In running text only "shall" marks a requirement; "must" and "will" count where the document itself marks
+  the statement, by an id or a requirements table.
+
+The result is a candidate in `work/drafts/<ID>_restructured/`, with `restructure_report.md` setting each
+drafted line beside its source. It enters the baseline only through `review` and your `approve`. What the
+candidate still lacks (a system requirement for a software requirement, a verification method) is for the
+review to report, not for `restructure` to make up.
+
 **Legacy `.doc` files.** A `.doc` is read through LibreOffice when it is installed and by the built-in reader
 otherwise (`ESAM_DOC_CONVERTER`). The two are cross-checked: if LibreOffice's conversion has fewer table rows
 than the file holds (it can flatten a table into a line of text), the built-in reader's text is used and the

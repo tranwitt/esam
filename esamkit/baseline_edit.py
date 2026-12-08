@@ -642,7 +642,7 @@ def needs(baseline_yaml: Path, ids: list[str], onto: Ontology | None = None) -> 
 
 
 def _derived_hint(eid: str) -> str:
-    if re.match(r"^((SYS|SW)-)?(SRS|SSDD)-[A-Z0-9]+-0[1-9]\d$", eid) or eid.startswith("TC-"):
+    if re.match(r"^((SYS|SW)-)?(SRS|SSDD)-[A-Z0-9]+-(?:0[1-9]|[1-9]\d)\d$", eid) or eid.startswith("TC-"):
         kind = "test case" if eid.startswith("TC-") else "requirement"
         return (f": a {kind} is read out of a document, so it is changed there. Edit the document that states it (a software requirement: its SRS; a system requirement: its SSDD; a test case: its STD) and bring "
                 "the new revision in with `review` / `approve`; the graph follows")

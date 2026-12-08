@@ -832,6 +832,7 @@ Whoever runs ESAM can do the same from a terminal on the ESAM machine:
 | Draft an SRS | `python -m crew.main author data/briefs/SRS-ENG-001.yaml` |
 | Check the environment | `python -m crew.main env` |
 | Queue instead of running now | `python -m crew.main tasks add ask "…"` · `tasks list` · `worker` |
+| Draft, in ESAM's form, the requirements a document states in a table, numbered paragraphs or prose | `python -m crew.main restructure <ID or file>` · then `review` and `approve` the candidate |
 | Clear finished tasks from the list | `python -m crew.main tasks clear --yes` (without `--yes`: only the count) |
 
 A run started from the terminal shows in the Cockpit like any other.
