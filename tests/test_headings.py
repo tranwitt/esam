@@ -120,6 +120,13 @@ def test_a_paragraph_before_the_first_heading_is_not_taken_for_a_title():
     assert headings(to_markdown(blocks)) == ["# Booking"]
 
 
+def test_no_guessed_title_without_a_heading_or_when_the_id_line_names_the_document():
+    lines = [para("Some opening line here"), para("Another plain line of text"), para("A third plain line here")]
+    assert headings(to_markdown(lines)) == []                                  # no heading: no cover page
+    named = [para("ICD-X-001 — Brake bus"), *lines, para("Scope", kind="heading", level=1)]
+    assert headings(to_markdown(named)) == ["# ICD-X-001 — Brake bus", "## Scope"]
+
+
 def test_no_cover_page_no_guessed_title():
     blocks = [bold("A short bold line"), para("Introduction", kind="heading", level=1), para("Text.")]
     assert headings(to_markdown(blocks)) == ["# Introduction"]

@@ -215,8 +215,8 @@ def _tidy_headings(blocks: list) -> list:
     if any(p.kind == "title" for p in paras):
         return out
     first = next((k for k, p in enumerate(paras) if p.kind == "heading"), len(paras))
-    if first < 3:                                       # no cover page
-        return out
+    if first < 3 or first == len(paras) or _TITLE.match(paras[0].text):
+        return out                       # no cover page, no heading after it, or "<ID> — name" names it
     counts: dict[str, int] = {}
     for p in paras:
         counts[_plain(p.runs).lower()] = counts.get(_plain(p.runs).lower(), 0) + 1
