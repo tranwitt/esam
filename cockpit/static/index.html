@@ -1462,7 +1462,7 @@ function renderDetails() {
     if (owner) parts.push(h("h4", {}, "Attached to"),
       h("p", {}, chip(owner), " ", nodeLink(owner.eid), " ", h("span.note", {}, owner.props.name || "")));
     const derived = M.sourced.filter((e) => e.to_eid === v.eid);
-    if (derived.length) parts.push(h("h4", {}, `Requirements that cite it as a source${derived.length > 25 ? ` (${num(derived.length)})` : ""}`), paged(derived, (e) => {
+    if (derived.length) parts.push(h("h4", {}, "Requirements that cite it as a source" + (derived.length > 25 ? ` (${num(derived.length)})` : "")), paged(derived, (e) => {
       const r = M.byId.get(e.from_eid);
       return h("li", {}, nodeLink(e.from_eid), (e.props.sections || []).length ? h("span.mono", {}, " §" + e.props.sections.join(", §")) : "",
         r?.props.subsystem ? [" → ", nodeLink(r.props.subsystem)] : "", " ", h("span.note", {}, r?.props.name || ""));
