@@ -66,6 +66,24 @@ to queue a question, a document review, an SRS draft or an environment check. A 
 `python -m crew.main worker`. Details: `crew/README.md`, step 4. Local only (127.0.0.1) until the pilot's sign-on
 protects these endpoints.
 
+**Large baselines.** The page stays quick and readable when documents state thousands of requirements or
+test cases (a 10,000-vertex graph opens in under a second, with about 2,000 page elements):
+
+- *Graph.* A document with more than 12 requirements or test cases is drawn as its document plus one stack
+  ("+ 4,988 more software requirements"). Select a requirement or a test case and it is drawn with what it is
+  linked to: the system requirement it derives from, the software requirements derived from it, its test
+  cases. Click a stack to list its entries in the panel. A document of up to 400 entries can be drawn in full
+  from its panel ("Draw all 137").
+- *Find.* The box beside the view switch finds any node, folded or not, by id or by words in its text, and
+  jumps to it.
+- *Lists.* Every long list (a document's contents, requirements derived from one, untested requirements,
+  software requirements with no system requirement) shows 25 at a time, with "Show 25 more" and a filter box.
+- *Health report.* A check with more than 30 findings shows them by kind, with a count ("500 × system
+  requirement: no test case verifies it"); open a kind to page through its findings.
+- *Flow-down.* With more than 60 system requirements, each SSDD is one row saying how many it states and how
+  many have no software requirement derived; **Show** opens it 25 at a time, and a checkbox keeps only the
+  ones with nothing derived.
+
 **Clear history…** under the task list removes every finished task (done, failed, cancelled) after a second
 click; queued and running tasks and the run folders stay.
 

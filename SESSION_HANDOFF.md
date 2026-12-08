@@ -27,6 +27,12 @@ Branch `feature/word-diagrams-endpoint-failover` (not merged).
   Intake converts once at `receive`, reviews the markdown, keeps the original in `data/documents/originals/`.
 - **Embeddings**: `ESAM_EMBED_MODEL` + `ESAM_EMBED_BASE_URL` (old names still read). Endpoint client is stdlib.
 - **Models**: `esamkit/llm.py` (chat | responses | auto, fallbacks with cooldown); `crew/llm.py` `FailoverLLM`.
+- **Cockpit at scale** (`cockpit/static/index.html`): `viewModel(focus)` -> `V` folds a document's requirements/test
+  cases into a `Stack` pseudo-node when it has more than `BIG` (12), keeping the selection and what it links to
+  (`inFocus`); tree, combined and network draw from `V` (network from an unfocused model, links re-pointed at stacks).
+  `paged()` for long lists, `kinds()` groups health findings, `find()` + `#finder` search, link indexes on `M`
+  (`derivedFrom/To`, `verifiedBy`, `verifiesOf`), flow-down per-SSDD `<tbody>` opened on demand. Checked in Chrome with
+  a 10,296-vertex snapshot: load 0.7 s (was 2.6 s), 1,900 DOM nodes (was 102,780), no console errors.
 - **Scale (thousands of requirements per document)**: requirement and test-case numbers are 3–5 digits (010–99999;
   `ID_FORM`, `_REQUIREMENT`, `_TC_HEAD`, `DOC_ID`, ontology v0.22). `esamkit/compact.py` cuts what tools hand to agents
   (`review_for_agent`: summary, grouped issues, lists cut to 40; `_dump` in crew/custom_tools.py does the same for every
