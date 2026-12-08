@@ -103,6 +103,23 @@ def test_what_is_not_a_heading_stays_text():
     assert headings(to_markdown(blocks)) == ["# Brake ECU interface"]
 
 
+def test_an_apa_cover_page_with_a_plain_title():
+    # test_paper3.docx: nothing on the cover is bold.
+    title = ("Tech vs. Teacher: The academic success of instructional reading technology use "
+             "among fourth grade students in a Tier 2 intervention program")
+    blocks = [para("Running head: TECH VS. TEACHER"), para(title), para("by"), para("Cindy Girard"),
+              para("California State University San Marcos"), para("April 26, 2015"),
+              para("Abstract", kind="heading", level=1), para("New technology is coming onto the market."),
+              para("Chapter 1: Definition of Problem", kind="heading", level=1)]
+    assert headings(to_markdown(blocks)) == [f"# {title}", "## Abstract", "## Chapter 1: Definition of Problem"]
+
+
+def test_a_paragraph_before_the_first_heading_is_not_taken_for_a_title():
+    blocks = [para("Memo"), para("To all staff"), para("This note explains how the new brake test rig is booked."),
+              para("Booking", kind="heading", level=1), para("Use the form.")]
+    assert headings(to_markdown(blocks)) == ["# Booking"]
+
+
 def test_no_cover_page_no_guessed_title():
     blocks = [bold("A short bold line"), para("Introduction", kind="heading", level=1), para("Text.")]
     assert headings(to_markdown(blocks)) == ["# Introduction"]

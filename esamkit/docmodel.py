@@ -137,6 +137,7 @@ _CHAPTER = re.compile(r"^(chapter|part|appendix|appendices|annex)(\s+[\w.-]+)?\W
 BACK_MATTER = re.compile(r"^(references|bibliography|works cited|index)\W*$", re.I)
 _BOILERPLATE = re.compile(r"\b(university|faculty|college|department|institute|school of|submitted|fulfil+ment|"
                           r"requirements? for|degree|supervis\w*|prepared by)\b", re.I)
+_RUNNING_HEAD = re.compile(r"^running head\b", re.I)
 LONGEST_HEADING = 25                     # words; more than that is body text in a heading style
 
 
@@ -163,8 +164,10 @@ def _tidy_headings(blocks: list) -> list:
       a bold "REFERENCES", "Acknowledgements" and the like.
     - With no title left, the cover page's title is the bold paragraph before
       the first heading that the document repeats most (the cover, the inner
-      title page, the certificate), then the longest; affiliations and
-      "submitted in partial fulfillment" lines are not candidates.
+      title page, the certificate), then the longest; affiliations,
+      "submitted in partial fulfillment" and "Running head:" lines are not
+      candidates. With no bold line, a plain one that is not a sentence (no
+      full stop at the end) will do, as on an APA cover page.
     - A heading whose number has more parts than its style's level ("4.1" in
       Heading 1) takes the number's depth.
     """
@@ -217,9 +220,11 @@ def _tidy_headings(blocks: list) -> list:
     counts: dict[str, int] = {}
     for p in paras:
         counts[_plain(p.runs).lower()] = counts.get(_plain(p.runs).lower(), 0) + 1
-    cover = [p for p in paras[:first]
-             if p.kind == "text" and _all_bold(p) and 4 <= _words(p.text) <= 40
-             and not _BOILERPLATE.search(p.text) and sum(c.isalpha() for c in p.text) > len(p.text) / 2]
+    lines = [p for p in paras[:first]
+             if p.kind == "text" and 4 <= _words(p.text) <= 40 and not _BOILERPLATE.search(p.text)
+             and not _RUNNING_HEAD.match(p.text) and sum(c.isalpha() for c in p.text) > len(p.text) / 2]
+    # Bold lines first; else (an APA cover page has a plain title) lines that are not a sentence.
+    cover = [p for p in lines if _all_bold(p)] or [p for p in lines if not p.text.endswith(".")]
     if cover:
         best = max(cover, key=lambda p: (counts[_plain(p.runs).lower()], _words(p.text)))
         best.kind, best.number = "title", ""
