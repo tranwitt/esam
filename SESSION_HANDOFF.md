@@ -27,6 +27,10 @@ Branch `feature/word-diagrams-endpoint-failover` (not merged).
   Intake converts once at `receive`, reviews the markdown, keeps the original in `data/documents/originals/`.
 - **Embeddings**: `ESAM_EMBED_MODEL` + `ESAM_EMBED_BASE_URL` (old names still read). Endpoint client is stdlib.
 - **Models**: `esamkit/llm.py` (chat | responses | auto, fallbacks with cooldown); `crew/llm.py` `FailoverLLM`.
+- **Pictures read ahead in parallel**: `diagrams.read_ahead` (thread pool, `ESAM_PICTURE_WORKERS`, default 4; each
+  different picture once) runs from `readers._word` before `to_markdown`; `_asked` keeps read-ahead answers (and
+  failures) for the document, `new_document()` clears it. OCR text cached by content (`ocr_<sha>.json` in the diagram
+  cache, `_ocr_memo`). `diagram_baseline.for_document` analyses in parallel too. `tests/test_pictures_fast.py`.
 - **Damaged `.doc`**: `word_doc.CompoundFile(data, salvage=True)` (also automatic) finds the directory by its "Root
   Entry" sector and reads streams as contiguous when the FAT is unusable (note added); "no directory" / "damaged or
   incomplete" errors carry `describe()` facts and a zero-bytes hint; `python -m esamkit.word_doc <file>` prints the

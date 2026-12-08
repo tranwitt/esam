@@ -473,6 +473,21 @@ than the file holds (it can flatten a table into a line of text), the built-in r
 conversion note says so. Word's lock files (`~$name.doc`) are skipped, and the extension may be in any case.
 A password-protected `.doc` cannot be read; the message says so.
 
+**Documents with many pictures.** The slow part of a picture is waiting, for the vision model or for the OCR
+program, so the pictures of a document are read several at a time before its text is written:
+
+| Setting | Effect |
+|---|---|
+| `ESAM_PICTURE_WORKERS` (default 4) | how many pictures are read at once. Raise it for very large documents if the vision endpoint allows that many requests; `1` reads one by one |
+| `ESAM_DIAGRAMS=local` | no picture goes to a model: only text found in the picture (OCR, SVG labels, Word shapes). Much faster than a model call per picture |
+| `ESAM_DIAGRAMS=off` | pictures are not looked at; only their name and caption are kept |
+
+Each different picture is read once: a logo on every page costs one read, and results are kept by picture
+content in `work/cache/diagrams/` (model descriptions and OCR text), so reviewing the same document again, a
+new revision with the same figures, or the ingest after approval, does not read them again. With a model
+that takes 2 s per picture, a document of 180 pictures (121 different) took 242 s one by one, 62 s with 4 at
+a time and 32 s with 8.
+
 **A damaged or incomplete `.doc`.** A `.doc` is a small file system: a header, an allocation table, a directory
 and the document's streams. When the allocation table is damaged or missing, the built-in reader finds the
 directory itself and reads each stream as one piece; the conversion note then says "the file's allocation table

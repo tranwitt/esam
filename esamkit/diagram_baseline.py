@@ -145,7 +145,7 @@ def _json_object(text: str) -> dict:
     return data
 
 
-def analyse(pic: Picture, struct: dict, s: Settings = default_settings) -> dict:
+def analyse(pic: Picture, struct: dict, s: Settings = default_settings, quiet: bool = False) -> dict:
     """What one picture shows: {"systems", "unplaced_subsystems", "is_structure_diagram",
     "model", "cached"} or {"skipped": why}. Never raises."""
     if (s.diagrams or "auto").lower() != "auto":
@@ -163,7 +163,8 @@ def analyse(pic: Picture, struct: dict, s: Settings = default_settings) -> dict:
             return {**json.loads(cache.read_text()), "cached": True}
         except (ValueError, OSError):
             pass
-    proc.say(f"asking the vision model {model} which systems {pic.name} shows (up to {s.llm_timeout:.0f} s per endpoint)")
+    if not quiet:
+        proc.say(f"asking the vision model {model} which systems {pic.name} shows (up to {s.llm_timeout:.0f} s per endpoint)")
     try:
         if not pic.data:
             if not pic.labels:
@@ -358,7 +359,14 @@ def for_document(pictures: list[Picture], s: Settings = default_settings, docume
     """Analyse a document's pictures and return the proposal against the current baseline."""
     data = yaml.safe_load(Path(s.baseline_yaml).read_text())
     struct = existing_structure(data)
-    analyses = [{"n": n, "name": pic.name, **analyse(pic, struct, s)} for n, pic in enumerate(pictures, 1)]
+    # One model call per picture, several at a time (ESAM_PICTURE_WORKERS); the order of the pictures is kept.
+    from concurrent.futures import ThreadPoolExecutor
+    workers = max(1, min(int(s.picture_workers), len(pictures) or 1))
+    if workers > 1:
+        proc.say(f"asking which systems {len(pictures)} pictures show, {workers} at a time")
+    with ThreadPoolExecutor(max_workers=workers, thread_name_prefix="esam-structure") as pool:
+        found = list(pool.map(lambda pic: analyse(pic, struct, s, quiet=workers > 1), pictures))
+    analyses = [{"n": n, "name": pic.name, **got} for n, (pic, got) in enumerate(zip(pictures, found), 1)]
     return propose(analyses, data, onto, document)
 
 

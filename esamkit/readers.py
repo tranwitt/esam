@@ -102,6 +102,12 @@ class _Figures:
     def __init__(self, s: Settings, describe: bool):
         self.s, self.mode, self.records, self.pictures = s, (None if describe else "off"), [], []
 
+    def read_ahead(self, blocks: list) -> None:
+        """Read the pictures of the blocks several at a time, before the text is written."""
+        from .docmodel import Para, Table
+        pictures = [p for b in blocks if isinstance(b, (Para, Table)) for p in b.pictures]
+        _diagrams.read_ahead(pictures, self.s, self.mode)
+
     def __call__(self, pic: Picture, n: int) -> str:
         text, info = _diagrams.figure_block(pic, n, self.s, self.mode)
         self.records.append(info)
@@ -173,6 +179,7 @@ def _word(data: bytes, kind: str, s: Settings, figures: _Figures) -> tuple[str, 
                          "conversion"], "built-in RTF text reader"
     except (DocError, DocxError) as e:
         raise UnsupportedDocument(str(e)) from None
+    figures.read_ahead(blocks)
     return to_markdown(blocks, figures), how, notes + more
 
 
@@ -206,6 +213,7 @@ def convert(path: Path, s: Settings = default_settings, diagrams: bool = True, t
         raise FileNotFoundError(f"no such document: {path}")
     data = path.read_bytes()
     kind = kind_of(path, data[:16])
+    _diagrams.new_document()
     figures = _Figures(s, diagrams)
     if kind == "text":
         original = data.decode("utf-8-sig", "replace")

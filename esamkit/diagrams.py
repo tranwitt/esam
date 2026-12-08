@@ -94,12 +94,37 @@ def svg_text(data: bytes) -> list[str]:
     return out
 
 
-def ocr(data: bytes, mime: str) -> str | None:
+_ocr_memo: dict[str, str | None] = {}       # picture content -> its text, for this process
+
+
+def ocr(data: bytes, mime: str, s: Settings | None = None) -> str | None:
     """Text read off a raster picture by tesseract; None if it is not
-    installed or finds nothing."""
+    installed or finds nothing. A picture is read once: the result is kept by
+    its content, in memory and (with `s`) in the diagram cache folder."""
     exe = shutil.which("tesseract")
     if exe is None or mime not in (RASTER | {"image/bmp", "image/tiff"}):
         return None
+    key = hashlib.sha256(data).hexdigest()[:40]
+    if key in _ocr_memo:
+        return _ocr_memo[key]
+    cache = (s.diagram_cache_dir / f"ocr_{key}.json") if s is not None else None
+    if cache is not None and cache.exists():
+        try:
+            _ocr_memo[key] = json.loads(cache.read_text())["text"]
+            return _ocr_memo[key]
+        except (ValueError, OSError, KeyError):
+            pass
+    words = _ocr_memo[key] = _ocr(exe, data, mime)
+    if cache is not None:
+        try:
+            cache.parent.mkdir(parents=True, exist_ok=True)
+            cache.write_text(json.dumps({"text": words}))
+        except OSError:
+            pass
+    return words
+
+
+def _ocr(exe: str, data: bytes, mime: str) -> str | None:
     ext = {"image/png": ".png", "image/jpeg": ".jpg", "image/gif": ".gif", "image/webp": ".webp",
            "image/bmp": ".bmp", "image/tiff": ".tif"}[mime]
     with tempfile.TemporaryDirectory(prefix="esam-ocr-") as tmp:
@@ -151,7 +176,19 @@ def _cache_file(data: bytes, model: str, s: Settings) -> Path:
     return s.diagram_cache_dir / f"{key}.json"
 
 
-def describe(data: bytes, mime: str, s: Settings = default_settings) -> dict:
+# What the model said about each picture read ahead (read_ahead): the picture is not asked about again when
+# the text is written, and neither is one the model failed on. Emptied for each document.
+_asked: dict[str, dict] = {}
+_read_ahead = [False]                        # were this document's pictures read ahead?
+
+
+def new_document() -> None:
+    """Forget the answers remembered for the previous document (the disk cache keeps the good ones)."""
+    _asked.clear()
+    _read_ahead[0] = False
+
+
+def describe(data: bytes, mime: str, s: Settings = default_settings, quiet: bool = False) -> dict:
     """Ask the vision model. Returns {description, model, cached} or {error}.
     Never raises: the picture is ingested with whatever else is known."""
     routes = llm.vision_routes(s)
@@ -159,12 +196,22 @@ def describe(data: bytes, mime: str, s: Settings = default_settings) -> dict:
         return {"error": "no vision model is configured"}
     model = routes[0].model
     cache = _cache_file(data, model, s)
+    if cache.name in _asked:
+        return _asked[cache.name]
     if cache.exists():
         try:
             return {**json.loads(cache.read_text()), "cached": True}
         except (ValueError, OSError):
             pass
-    proc.say(f"asking the vision model {model} to describe a picture (up to {s.llm_timeout:.0f} s per endpoint)")
+    got = _describe(data, mime, s, routes, model, cache, quiet)
+    if quiet:                                   # read ahead: keep the answer for when the text is written
+        _asked[cache.name] = got
+    return got
+
+
+def _describe(data: bytes, mime: str, s: Settings, routes: list, model: str, cache: Path, quiet: bool) -> dict:
+    if not quiet:
+        proc.say(f"asking the vision model {model} to describe a picture (up to {s.llm_timeout:.0f} s per endpoint)")
     try:
         if mime == "image/svg+xml":
             source = data.decode("utf-8", "replace")
@@ -188,6 +235,48 @@ def describe(data: bytes, mime: str, s: Settings = default_settings) -> dict:
     return {**out, "cached": False}
 
 
+def read_ahead(pictures: list[Picture], s: Settings = default_settings, mode: str | None = None) -> dict:
+    """Read the pictures of a document before its text is written, several at a
+    time (ESAM_PICTURE_WORKERS, default 4), and each different picture once.
+    figure_block then finds every result in the cache.
+
+    The slow part of a picture is waiting: for the vision model, or for the OCR
+    program. Waiting for several at once costs nothing, so a document with a
+    hundred pictures takes about a quarter of the time. Returns
+    {"pictures", "different", "workers", "seconds"}."""
+    import time
+    from concurrent.futures import ThreadPoolExecutor
+
+    mode = (mode or s.diagrams or "auto").lower()
+    todo: dict[str, Picture] = {}
+    for pic in pictures:
+        if pic.data and mode != "off":
+            todo.setdefault(hashlib.sha256(pic.data).hexdigest(), pic)
+    workers = max(1, min(int(s.picture_workers), len(todo) or 1))
+    out = {"pictures": len(pictures), "different": len(todo), "workers": workers, "seconds": 0.0}
+    if len(todo) < 2 or workers < 2:
+        return out
+    use_model = mode == "auto" and bool(llm.vision_routes(s))
+    proc.say(f"reading {len(todo)} different pictures ({len(pictures)} in the document), {workers} at a time"
+             + (f", with the vision model {llm.vision_routes(s)[0].model}" if use_model else ", locally"))
+    done, started = [0], time.monotonic()
+
+    def read(pic: Picture) -> None:
+        mime = sniff(pic.data, pic.mime)
+        got = describe(pic.data, mime, s, quiet=True) if use_model else None
+        if not (got and got.get("description")) and mime != "image/svg+xml":
+            ocr(pic.data, mime, s)
+        done[0] += 1
+        if done[0] % 10 == 0 or done[0] == len(todo):
+            proc.say(f"{done[0]} of {len(todo)} pictures read ({time.monotonic() - started:.0f} s)")
+
+    with ThreadPoolExecutor(max_workers=workers, thread_name_prefix="esam-picture") as pool:
+        list(pool.map(read, todo.values()))
+    _read_ahead[0] = True
+    out["seconds"] = round(time.monotonic() - started, 1)
+    return out
+
+
 def figure_block(pic: Picture, n: int, s: Settings = default_settings, mode: str | None = None) -> tuple[str, dict]:
     """(the markdown block that stands for the picture, a record of how it was read)."""
     mode = (mode or s.diagrams or "auto").lower()
@@ -204,7 +293,8 @@ def figure_block(pic: Picture, n: int, s: Settings = default_settings, mode: str
     if labels:
         info["read_by"].append("text in the drawing")
     if pic.data and mode != "off":
-        proc.say(f"picture {n} ({pic.name}, {len(pic.data) // 1024 or 1} KB)")
+        if not _read_ahead[0]:                  # read ahead: its progress was already reported
+            proc.say(f"picture {n} ({pic.name}, {len(pic.data) // 1024 or 1} KB)")
         got = describe(pic.data, mime, s) if mode == "auto" and llm.vision_routes(s) else None
         if got and got.get("description"):
             lines.append(f"> Diagram description ({got['model']}): {got['description']}")
@@ -219,7 +309,7 @@ def figure_block(pic: Picture, n: int, s: Settings = default_settings, mode: str
                     labels += [x for x in found if x not in labels]
                     info["read_by"].append("SVG text")
             else:
-                words = ocr(pic.data, mime)
+                words = ocr(pic.data, mime, s)
                 if words:
                     lines.append(f"> Text in the picture (OCR): {_one_line(words)}")
                     info["read_by"].append("OCR (tesseract)")

@@ -199,6 +199,8 @@ class Settings:
     vision_api_key: str = os.getenv("ESAM_VISION_API_KEY", "")
     vision_api: str = os.getenv("ESAM_VISION_API", "")
     vision_fallbacks: tuple = _fallbacks("ESAM_VISION")
+    # How many pictures of one document are read at the same time (vision model calls, OCR). 1 = one by one.
+    picture_workers: int = int(os.getenv("ESAM_PICTURE_WORKERS", "4") or 4)
     # Descriptions are cached by picture content and model.
     diagram_cache_dir: Path = _path("ESAM_DIAGRAM_CACHE_DIR", "work/cache/diagrams")
 
