@@ -16,6 +16,9 @@ from pathlib import Path
 
 import pytest
 
+# The tests' pictures are a few pixels wide. Analyse them all, unless a test asks for the filter.
+os.environ.setdefault("ESAM_PICTURE_MIN_SIDE", "0")
+
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 

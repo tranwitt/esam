@@ -113,5 +113,88 @@ def test_few_pictures_or_one_worker_are_read_as_before(tmp_path):
     one = [Picture("a.png", wf.png(), "image/png")]
     assert diagrams.read_ahead(one, s)["workers"] == 1                       # nothing to gain: no pool
     many = [Picture(f"p{i}.png", wf.png(8 + i, 8), "image/png") for i in range(5)]
-    assert diagrams.read_ahead(many, replace(s, picture_workers=1)) == {"pictures": 5, "different": 5, "workers": 1, "seconds": 0.0}
+    assert diagrams.read_ahead(many, replace(s, picture_workers=1)) == {
+        "pictures": 5, "different": 5, "decorative": 0, "workers": 1, "to_model": 0, "seconds": 0.0}
     assert diagrams.read_ahead(many, replace(s, diagrams="off"))["different"] == 0
+
+
+# ── very large documents: pictures that cannot hold a diagram, and a limit on model calls ──
+
+def _png(w, h, draw=True):
+    from PIL import Image, ImageDraw
+    im = Image.new("RGB", (w, h), "white")
+    if draw:
+        ImageDraw.Draw(im).rectangle([w // 8, h // 8, w - w // 8, h - h // 8], outline="black", width=max(1, min(w, h) // 40))
+    buf = io.BytesIO()
+    im.save(buf, "PNG")
+    return buf.getvalue()
+
+
+def test_icons_lines_and_blank_images_are_recognised_from_the_picture_itself():
+    pytest.importorskip("PIL")
+    s = replace(settings, picture_min_side=32)
+    assert diagrams.decorative(_png(600, 400), "image/png", s) == ""                       # a diagram
+    assert diagrams.decorative(_png(24, 24), "image/png", s) == "too small to hold a diagram (24×24 px)"
+    assert diagrams.decorative(_png(900, 40, draw=False), "image/png", s) == "a line or border (900×40 px)"
+    assert diagrams.decorative(_png(600, 400, draw=False), "image/png", s) == "a blank image, one flat colour (600×400 px)"
+    assert diagrams.decorative(_png(24, 24), "image/png", replace(s, picture_min_side=0)) == ""       # switched off
+    svg = b'<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"><text>PDU</text></svg>'
+    assert diagrams.decorative(svg, "image/svg+xml", s) == ""                               # no pixel size: analysed
+    # sizes come from the header, for each raster type
+    from PIL import Image
+    for fmt, mime in (("PNG", "image/png"), ("JPEG", "image/jpeg"), ("GIF", "image/gif"), ("BMP", "image/bmp")):
+        buf = io.BytesIO()
+        Image.new("RGB", (123, 45), "white").save(buf, fmt)
+        assert diagrams.size_of(buf.getvalue(), mime) == (123, 45), fmt
+    assert diagrams.size_of(b"junk", "image/png") is None
+
+
+def test_a_large_document_sends_only_real_pictures_to_the_model(tmp_path, endpoint):
+    pytest.importorskip("PIL")
+    slow_model(endpoint)
+    media = {f"image{i}.png": _png(300 + i, 200) for i in range(1, 7)}                      # 6 diagrams
+    media.update({f"image{i}.png": _png(16 + i, 16) for i in range(7, 37)})                # 30 icons
+    media.update({f"image{i}.png": _png(800, 3 + i % 2, draw=False) for i in range(37, 43)})   # 6 rules
+    body = wf.p("SRS-BIG-002 — Mostly decoration", style="Title") + "".join(
+        wf.p(extra=wf.picture(f"rId{i}")) for i in range(1, 43))
+    path = tmp_path / "SRS-BIG-002.docx"
+    path.write_bytes(wf.make_docx(body, media))
+    said = []
+    with proc.reporting(said.append):
+        got = convert(path, replace(vision(tmp_path, endpoint.url, 4), picture_min_side=32))
+    assert len(endpoint.calls) == 6                                                         # not 42
+    assert said[0] == "36 of 42 pictures are icons, lines or blank images and are not analysed"
+    assert sum(1 for f in got.figures if f.get("decorative")) == 36
+    assert "> Not analysed: too small to hold a diagram (23×16 px)." in got.text
+    assert any(n.startswith("36 of 42 pictures were not analysed") for n in got.notes)
+    # the approval request does not list them one by one
+    from esamkit.intake import conversion_attention
+    lines = conversion_attention({"from": path.name, **got.report()})
+    assert len(lines) == 2 + 6 and not any("too small" in x for x in lines)
+
+
+def test_a_limit_sends_the_largest_pictures_to_the_model_and_reads_the_rest_locally(tmp_path, endpoint):
+    pytest.importorskip("PIL")
+    slow_model(endpoint)
+    media = {f"image{i}.png": _png(100 * i, 80 * i) for i in range(1, 9)}                   # 8 pictures, growing
+    body = wf.p("SRS-BIG-003 — Eight figures", style="Title") + "".join(wf.p(extra=wf.picture(f"rId{i}")) for i in range(1, 9))
+    path = tmp_path / "SRS-BIG-003.docx"
+    path.write_bytes(wf.make_docx(body, media))
+    said = []
+    with proc.reporting(said.append):
+        got = convert(path, replace(vision(tmp_path, endpoint.url, 4), picture_min_side=32, picture_model_limit=3))
+    assert len(endpoint.calls) == 3
+    by_model = [f["name"] for f in got.figures if f["read_by"] == ["vision model gpt-5.1"]]
+    assert by_model == ["image6.png", "image7.png", "image8.png"]                           # the three largest
+    assert "3 of 8 pictures go to the vision model (the largest); the others are read locally" in said
+    assert any("5 pictures were read locally, not by the vision model" in n for n in got.notes)
+
+
+def test_many_pictures_are_summarised_for_the_reviewer():
+    from esamkit.intake import _ranges, conversion_attention
+    assert _ranges([1, 2, 3, 7, 9, 10]) == "1-3, 7, 9-10" and _ranges([]) == "" and _ranges([5]) == "5"
+    pictures = [{"n": n, "name": f"image{n}.png", "read_by": ["vision model gpt-5.1"] if n % 3 else [], "note": ""} for n in range(1, 31)]
+    lines = conversion_attention({"from": "big.doc", "converter": "built-in .doc reader", "notes": [], "pictures": pictures})
+    assert len(lines) == 3
+    assert lines[1].startswith("20 pictures were described by a model (pictures 1-2, 4-5, 7-8,")
+    assert lines[2].startswith("10 pictures were NOT described") and "3, 6, 9, 12" in lines[2]

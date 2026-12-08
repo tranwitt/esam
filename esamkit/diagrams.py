@@ -138,6 +138,59 @@ def _ocr(exe: str, data: bytes, mime: str) -> str | None:
     return words if len(re.sub(r"[^A-Za-z0-9]", "", words)) >= 3 else None
 
 
+def size_of(data: bytes, mime: str) -> tuple[int, int] | None:
+    """(width, height) in pixels from the picture's header, or None for a type that has none (SVG, EMF)."""
+    import struct
+    try:
+        if mime == "image/png":
+            return struct.unpack(">II", data[16:24])
+        if mime == "image/gif":
+            return struct.unpack("<HH", data[6:10])
+        if mime == "image/bmp":
+            w, h = struct.unpack("<ii", data[18:26])
+            return abs(w), abs(h)
+        if mime == "image/jpeg":
+            i = 2
+            while i + 9 < len(data) and data[i] == 0xFF:
+                marker, (length,) = data[i + 1], struct.unpack(">H", data[i + 2:i + 4])
+                if 0xC0 <= marker <= 0xCF and marker not in (0xC4, 0xC8, 0xCC):       # a start-of-frame segment
+                    h, w = struct.unpack(">HH", data[i + 5:i + 9])
+                    return w, h
+                i += 2 + length
+    except struct.error:
+        pass
+    return None
+
+
+def decorative(data: bytes, mime: str, s: Settings = default_settings) -> str:
+    """Why a picture is not worth analysing ('' when it is): too small to hold
+    a diagram, a thin line, or one flat colour. Such pictures (icons, bullets,
+    rules, spacers) are most of the pictures of a large Word document, and
+    each would otherwise cost a model call or an OCR run to learn nothing.
+    ESAM_PICTURE_MIN_SIDE=0 switches this off."""
+    if s.picture_min_side <= 0:
+        return ""
+    size = size_of(data, mime)
+    if size is None or min(size) <= 0:
+        return ""
+    w, h = size
+    if min(w, h) < s.picture_min_side:
+        return f"too small to hold a diagram ({w}×{h} px)"
+    if max(w, h) >= 20 * min(w, h):
+        return f"a line or border ({w}×{h} px)"
+    try:
+        from PIL import Image
+        with Image.open(io.BytesIO(data)) as img:
+            grey = img.convert("L")
+            grey.thumbnail((256, 256))
+            low, high = grey.getextrema()
+        if high - low <= 8:
+            return f"a blank image, one flat colour ({w}×{h} px)"
+    except Exception:           # no Pillow, or a picture it cannot open: analyse it
+        pass
+    return ""
+
+
 def _for_vision(data: bytes, mime: str, s: Settings) -> tuple[bytes, str] | None:
     """The picture in a form a vision endpoint accepts (PNG/JPEG/GIF/WebP, not
     huge), or None if it cannot be made so on this machine."""
@@ -242,23 +295,45 @@ def read_ahead(pictures: list[Picture], s: Settings = default_settings, mode: st
 
     The slow part of a picture is waiting: for the vision model, or for the OCR
     program. Waiting for several at once costs nothing, so a document with a
-    hundred pictures takes about a quarter of the time. Returns
-    {"pictures", "different", "workers", "seconds"}."""
+    hundred pictures takes about a quarter of the time.
+
+    Pictures that cannot hold a diagram (see decorative) are left out, and with
+    ESAM_PICTURE_MODEL_LIMIT only the largest go to the model. Returns
+    {"pictures", "different", "decorative", "workers", "to_model", "seconds"}."""
     import time
     from concurrent.futures import ThreadPoolExecutor
 
     mode = (mode or s.diagrams or "auto").lower()
     todo: dict[str, Picture] = {}
+    skipped = 0
     for pic in pictures:
         if pic.data and mode != "off":
-            todo.setdefault(hashlib.sha256(pic.data).hexdigest(), pic)
+            if decorative(pic.data, sniff(pic.data, pic.mime), s):
+                skipped += 1
+            else:
+                todo.setdefault(hashlib.sha256(pic.data).hexdigest(), pic)
     workers = max(1, min(int(s.picture_workers), len(todo) or 1))
-    out = {"pictures": len(pictures), "different": len(todo), "workers": workers, "seconds": 0.0}
+    out = {"pictures": len(pictures), "different": len(todo), "decorative": skipped, "workers": workers,
+           "to_model": 0, "seconds": 0.0}
+    routes = llm.vision_routes(s) if mode == "auto" else []
+    use_model = bool(routes)
+    if skipped:
+        proc.say(f"{skipped} of {len(pictures)} pictures are icons, lines or blank images and are not analysed")
+    if use_model:
+        # The largest pictures go to the model when there is a limit; the others are read locally.
+        limit = s.picture_model_limit if s.picture_model_limit > 0 else len(todo)
+        area = lambda p: (lambda z: z[0] * z[1] if z else 1 << 40)(size_of(p.data, sniff(p.data, p.mime)))  # noqa: E731
+        ranked = sorted(todo.values(), key=area, reverse=True)
+        out["to_model"] = min(limit, len(ranked))
+        for pic in ranked[limit:]:
+            _asked[_cache_file(pic.data, routes[0].model, s).name] = {
+                "error": f"not sent to the model: over the limit of {limit} pictures per document (ESAM_PICTURE_MODEL_LIMIT)"}
+        if len(ranked) > limit:
+            proc.say(f"{limit} of {len(ranked)} pictures go to the vision model (the largest); the others are read locally")
     if len(todo) < 2 or workers < 2:
         return out
-    use_model = mode == "auto" and bool(llm.vision_routes(s))
     proc.say(f"reading {len(todo)} different pictures ({len(pictures)} in the document), {workers} at a time"
-             + (f", with the vision model {llm.vision_routes(s)[0].model}" if use_model else ", locally"))
+             + (f", with the vision model {routes[0].model}" if use_model else ", locally"))
     done, started = [0], time.monotonic()
 
     def read(pic: Picture) -> None:
@@ -267,7 +342,7 @@ def read_ahead(pictures: list[Picture], s: Settings = default_settings, mode: st
         if not (got and got.get("description")) and mime != "image/svg+xml":
             ocr(pic.data, mime, s)
         done[0] += 1
-        if done[0] % 10 == 0 or done[0] == len(todo):
+        if done[0] % (10 if len(todo) <= 200 else 50) == 0 or done[0] == len(todo):
             proc.say(f"{done[0]} of {len(todo)} pictures read ({time.monotonic() - started:.0f} s)")
 
     with ThreadPoolExecutor(max_workers=workers, thread_name_prefix="esam-picture") as pool:
@@ -292,7 +367,11 @@ def figure_block(pic: Picture, n: int, s: Settings = default_settings, mode: str
     labels = list(pic.labels)
     if labels:
         info["read_by"].append("text in the drawing")
-    if pic.data and mode != "off":
+    why_not = decorative(pic.data, mime, s) if pic.data and mode != "off" and not labels else ""
+    if why_not:
+        lines.append(f"> Not analysed: {why_not}.")
+        info.update(note=why_not, decorative=True)
+    elif pic.data and mode != "off":
         if not _read_ahead[0]:                  # read ahead: its progress was already reported
             proc.say(f"picture {n} ({pic.name}, {len(pic.data) // 1024 or 1} KB)")
         got = describe(pic.data, mime, s) if mode == "auto" and llm.vision_routes(s) else None
@@ -315,7 +394,7 @@ def figure_block(pic: Picture, n: int, s: Settings = default_settings, mode: str
                     info["read_by"].append("OCR (tesseract)")
     if labels and mode != "off" or pic.labels:
         lines.append("> Text in the picture: " + "; ".join(_one_line(x) for x in labels[:150]).rstrip(".") + ".")
-    if pic.data and mode != "off" and not info["read_by"]:
+    if pic.data and mode != "off" and not info["read_by"] and not why_not:
         why = info["note"] or ("no vision model is configured and no text could be read locally"
                                if mode == "auto" else "no text could be read locally")
         lines.append(f"> Not described: {why}.")

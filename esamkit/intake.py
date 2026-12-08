@@ -129,15 +129,42 @@ def sweep_inbox(inbox: Path, review) -> dict:
     return {"reviewed": reviewed, "left": left, "rc": 1 if left else 0}
 
 
+def _ranges(numbers: list[int]) -> str:
+    """1, 2, 3, 7, 9, 10 -> "1-3, 7, 9-10"."""
+    out, start, prev = [], None, None
+    for n in sorted(numbers) + [None]:
+        if start is None:
+            start = prev = n
+        elif n is not None and n == prev + 1:
+            prev = n
+        else:
+            out.append(str(start) if start == prev else f"{start}-{prev}")
+            start = prev = n
+    return ", ".join(out)
+
+
 def conversion_attention(conversion: dict | None) -> list[str]:
-    """What an SE must check by eye when the document was converted."""
+    """What an SE must check by eye when the document was converted. Up to 20
+    pictures are listed one by one; a document with more gets one line per
+    kind, with the picture numbers."""
     if not conversion:
         return []
     out = [f"Converted from {conversion['from']} ({conversion['converter']}): requirements, tables and numbers "
            "below were read from the converted text; spot-check them against the original."]
     out += [f"Conversion note: {n}" for n in conversion.get("notes") or []]
-    for p in conversion.get("pictures") or []:
-        if any(r.startswith("vision model") for r in p.get("read_by") or []):
+    pictures = [p for p in conversion.get("pictures") or [] if not p.get("decorative")]   # those are counted in a note
+    by_model = [p for p in pictures if any(r.startswith("vision model") for r in p.get("read_by") or [])]
+    not_read = [p for p in pictures if not p.get("read_by")]
+    if len(by_model) + len(not_read) > 20:
+        if by_model:
+            out.append(f"{len(by_model)} pictures were described by a model (pictures {_ranges([p['n'] for p in by_model])}). "
+                       "Compare the descriptions with the pictures.")
+        if not_read:
+            out.append(f"{len(not_read)} pictures were NOT described and their content is not searchable "
+                       f"(pictures {_ranges([p['n'] for p in not_read])}).")
+        return out
+    for p in pictures:
+        if p in by_model:
             out.append(f"Picture {p['n']} ({p['name']}): described by a model. Compare the description with the picture.")
         elif not p.get("read_by"):
             out.append(f"Picture {p['n']} ({p['name']}): NOT described ({p.get('note') or 'no text found'}); "

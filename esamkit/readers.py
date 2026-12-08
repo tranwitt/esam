@@ -228,6 +228,12 @@ def convert(path: Path, s: Settings = default_settings, diagrams: bool = True, t
     text, how, notes = _word(data, kind, s, figures)
     if not text.strip():
         raise UnsupportedDocument(f"{path.name}: no text could be read from this {kind} file")
+    if skipped := sum(1 for f in figures.records if f.get("decorative")):
+        notes = notes + [f"{skipped} of {len(figures.records)} pictures were not analysed: icons, lines or blank images "
+                         "(ESAM_PICTURE_MIN_SIDE=0 analyses every picture)"]
+    if over := sum(1 for f in figures.records if "ESAM_PICTURE_MODEL_LIMIT" in (f.get("note") or "")):
+        notes = notes + [f"{over} pictures were read locally, not by the vision model: the document is over the limit of "
+                         f"{s.picture_model_limit} pictures (ESAM_PICTURE_MODEL_LIMIT)"]
     return Converted(text, kind, how, figures.records, notes, pictures=figures.pictures)
 
 

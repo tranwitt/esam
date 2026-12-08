@@ -479,6 +479,8 @@ program, so the pictures of a document are read several at a time before its tex
 | Setting | Effect |
 |---|---|
 | `ESAM_PICTURE_WORKERS` (default 4) | how many pictures are read at once. Raise it for very large documents if the vision endpoint allows that many requests; `1` reads one by one |
+| `ESAM_PICTURE_MIN_SIDE` (default 32) | pictures that cannot hold a diagram are not analysed: smaller than this many pixels on the short side (icons, bullets), thin lines, blank images. The text says "Not analysed: too small to hold a diagram (24×24 px)", and one conversion note gives the count. `0` analyses everything |
+| `ESAM_PICTURE_MODEL_LIMIT` (default 0 = none) | at most this many pictures of one document go to the vision model, the largest first; the others are read locally (OCR). Bounds the time and cost of a document with hundreds of figures |
 | `ESAM_DIAGRAMS=local` | no picture goes to a model: only text found in the picture (OCR, SVG labels, Word shapes). Much faster than a model call per picture |
 | `ESAM_DIAGRAMS=off` | pictures are not looked at; only their name and caption are kept |
 
@@ -487,6 +489,11 @@ content in `work/cache/diagrams/` (model descriptions and OCR text), so reviewin
 new revision with the same figures, or the ingest after approval, does not read them again. With a model
 that takes 2 s per picture, a document of 180 pictures (121 different) took 242 s one by one, 62 s with 4 at
 a time and 32 s with 8.
+
+In a very large document most pictures are decoration. In a test document of 1,300 pictures (300 diagrams, a
+repeated logo, 900 icons, rules and blank images) the model was asked about 301 pictures in place of 773, and
+local OCR took 31 s in place of 56 s. The approval request then lists pictures by kind with their numbers
+("301 pictures were described by a model (pictures 1, 5, 9 ...)") once there are more than 20 to check.
 
 **A damaged or incomplete `.doc`.** A `.doc` is a small file system: a header, an allocation table, a directory
 and the document's streams. When the allocation table is damaged or missing, the built-in reader finds the

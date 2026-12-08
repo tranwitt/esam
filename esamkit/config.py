@@ -199,6 +199,12 @@ class Settings:
     vision_api_key: str = os.getenv("ESAM_VISION_API_KEY", "")
     vision_api: str = os.getenv("ESAM_VISION_API", "")
     vision_fallbacks: tuple = _fallbacks("ESAM_VISION")
+    # A picture smaller than this many pixels on its short side (an icon, a bullet) is not analysed, and neither
+    # is a thin line or a blank image. 0 = analyse every picture.
+    picture_min_side: int = int(os.getenv("ESAM_PICTURE_MIN_SIDE", "32") or 0)
+    # At most this many pictures of one document go to the vision model, the largest first; the rest are read
+    # locally. 0 = no limit.
+    picture_model_limit: int = int(os.getenv("ESAM_PICTURE_MODEL_LIMIT", "0") or 0)
     # How many pictures of one document are read at the same time (vision model calls, OCR). 1 = one by one.
     picture_workers: int = int(os.getenv("ESAM_PICTURE_WORKERS", "4") or 4)
     # Descriptions are cached by picture content and model.
