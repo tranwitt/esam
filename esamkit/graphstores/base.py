@@ -53,6 +53,13 @@ class GraphStore(ABC):
         {"vertices": [{eid, label, props}], "edges": [{type, from_eid, to_eid, props}]}.
         For drawing the whole graph. Fine for thousands of vertices."""
 
+    def fingerprint(self) -> str:
+        """A short text that changes whenever the graph's content does. The Cockpit asks for it every few
+        seconds to know when to draw again, so a store should answer it cheaply (this default reads everything)."""
+        import hashlib
+        import json
+        return hashlib.sha256(json.dumps(self.snapshot(), sort_keys=True, default=str).encode()).hexdigest()[:16]
+
     # ── Traceability (requirements and test cases; see esamkit/traceability.py) ──
 
     @abstractmethod

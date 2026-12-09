@@ -33,6 +33,15 @@ Branch `feature/word-diagrams-endpoint-failover` (not merged).
   `paged()` for long lists, `kinds()` groups health findings, `find()` + `#finder` search, link indexes on `M`
   (`tracesTo`, `tracedBy`, `verifiedBy`, `verifiesOf`), flow-down per-SSDD `<tbody>` opened on demand. Checked in Chrome with
   a 10,296-vertex snapshot: load 0.7 s (was 2.6 s), 1,900 DOM nodes (was 102,780), no console errors.
+- **The Cockpit follows changes without a page reload**: `GET /api/version` (`cockpit/version.py`, no FastAPI in
+  it so it is tested) gives `data` (graph `fingerprint()`, baseline, ontology, documents, chunks) and `work`
+  (tasks, runs). The page's `watch()` polls every 4 s (not for snapshots or hidden tabs), reloads via
+  `loadLive(true)` once `data` has settled and the SE is not `typing()`, and `render(data, again)` keeps the place
+  (`place()`: details open/closed, scroll; selection, view, tab, and `netPos` when the nodes are the same).
+  `GraphStore.fingerprint()` defaults to a hash of the snapshot; Postgres answers with counts and newest
+  `created_at`. `app.current_ontology()` re-reads the ontology when the file changes (clears the
+  `default_ontology` cache in the Cockpit process), so no restart. Verified in Chrome with a stand-in server
+  (`/tmp/ck/live.py`, not in the repo). Tests: `tests/test_cockpit_follows_changes.py`.
 - **The graph is reloaded after every baseline or ontology edit** (`graph_admin.after_edit`, called by
   `baseline_admin._after` and `ontology_admin._after`; interactive sessions go through the same commands).
   `--no-reload-graph`, `ESAM_GRAPH_AUTO_RELOAD=0` (`settings.graph_auto_reload`; `tests/conftest.py` sets 0 so

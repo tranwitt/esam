@@ -354,6 +354,12 @@ class PostgresCTEGraphStore(GraphStore):
     def snapshot(self) -> dict:
         return {"vertices": self._rows(SNAPSHOT_VERTICES), "edges": self._rows(SNAPSHOT_EDGES)}
 
+    def fingerprint(self) -> str:
+        # Every load writes its rows anew, so the counts and the newest row say whether anything changed.
+        v = self._conn.execute("SELECT count(*) AS n, max(created_at) AS made, max(updated_at) AS changed FROM graph_vertices").fetchone()
+        e = self._conn.execute("SELECT count(*) AS n, max(created_at) AS made FROM graph_edges").fetchone()
+        return f"{v['n']}:{v['made']}:{v['changed']}:{e['n']}:{e['made']}"
+
     def remove_derived(self, source_artifact: str) -> int:
         cur = self._conn.execute(
             "DELETE FROM graph_vertices WHERE label IN ('Requirement', 'TestCase') "

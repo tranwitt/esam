@@ -1080,7 +1080,8 @@ function renderOntology() {
     h("span", {}, "File saved ", h("b", {}, stampOf(o.file_modified))), h("span", {}, "Loaded by the Cockpit ", h("b", {}, stampOf(o.loaded_at))));
   const stale = $("#onto-stale");
   stale.hidden = !o.changed_since_load;
-  stale.textContent = "The file has changed since the Cockpit loaded it. What you see here, and the rules the Dashboard uses, are the loaded version. Restart the Cockpit to apply the changes.";
+  stale.textContent = "The file has changed but can't be read, so what you see here, and the rules the Dashboard uses, are the version loaded before. "
+    + (o.load_problem ? `The problem: ${o.load_problem}. ` : "") + "The Cockpit takes the file up by itself once it reads again.";
   const errs = o.check.filter((c) => c.level === "error"), warns = o.check.filter((c) => c.level !== "error");
   $("#onto-check").replaceChildren(h("div.checkline", {},
     h("span.verdict." + (errs.length ? "fail" : "pass"), {}, errs.length ? "BASELINE FAILS" : "BASELINE PASSES"),
@@ -1644,7 +1645,7 @@ async function refreshTasks() {
   if (SNAPSHOT) return;
   try {
     const r = await fetch("api/tasks");
-    if (r.ok) { TASKS = await r.json(); renderTasks(); }
+    if (r.ok) { TASKS = await r.json(); if (!typing()) renderTasks(); }
   } catch { /* the main loader reports connection problems */ }
   clearTimeout(tasksTimer);
   const busy = TASKS && TASKS.tasks.some((t) => t.status === "queued" || t.status === "running");
@@ -1722,8 +1723,31 @@ $("#tab-ontology").addEventListener("click", () => showTab("ontology"));
 $("#tab-tasks").addEventListener("click", () => { showTab("tasks"); refreshTasks(); });
 
 // ── Load: baked-in snapshot, or the live API ─────────────────────────────────
-function render(data) {
-  M = buildModel(data); netPos = null;
+// What the SE has open and where they are, taken before the page is drawn again and put back after:
+// folded and unfolded branches, and how far each scrolling area (and the page) is scrolled.
+function place() {
+  const key = (d) => (d.closest("[id]")?.id || "") + "|" + (d.querySelector("summary [data-eid]")?.dataset.eid || d.querySelector("summary")?.textContent.slice(0, 80) || "");
+  const open = new Map([...document.querySelectorAll("details")].map((d) => [key(d), d.open]));
+  const areas = (sel) => [...document.querySelectorAll(sel)];
+  const scrolled = areas(".scroll").map((n) => [n.scrollTop, n.scrollLeft]), page = [scrollX, scrollY];
+  return () => {
+    document.querySelectorAll("details").forEach((d) => { const was = open.get(key(d)); if (was != null && d.open !== was) d.open = was; });
+    const now = areas(".scroll");
+    if (now.length === scrolled.length) now.forEach((n, i) => { [n.scrollTop, n.scrollLeft] = scrolled[i]; });
+    scrollTo(page[0], page[1]);
+  };
+}
+// Is the SE in the middle of typing something a redraw would wipe (a decision note, the finder)?
+const typing = () => {
+  const a = document.activeElement;
+  return !!a && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName) && !!a.closest("#awaiting, #task-clear, #finder")
+    || [...document.querySelectorAll("#awaiting input[type=text]")].some((n) => n.value.trim());
+};
+
+function render(data, again) {
+  const back = again && M ? place() : null;
+  const sameNodes = again && M && netPos && data.graph.vertices.length === M.byId.size && data.graph.vertices.every((v) => M.byId.has(v.eid));
+  M = buildModel(data); if (!sameNodes) netPos = null;
   const veh = [...M.byId.values()].find((v) => v.label === "Vehicle");
   const vehicles = [...M.byId.values()].filter((v) => v.label === "Vehicle").length;
   $("#programme").textContent = !veh ? "Vehicle baseline"
@@ -1734,23 +1758,29 @@ function render(data) {
   const snap = data.source === "snapshot";
   const pill = $("#source-pill");
   pill.className = "pill " + (snap ? "snap" : "live");
-  pill.textContent = snap ? `Snapshot · taken ${stamp}` : `Live · graph database · loaded ${stamp}`;
+  pill.textContent = snap ? `Snapshot · taken ${stamp}` : `Live · updates by itself · last change loaded ${stamp}`;
+  pill.title = snap ? "" : "The page checks every few seconds whether the graph, the baseline, the ontology, the documents or the task list changed, and draws again when they did.";
   $("#refresh").hidden = snap;
   $("#footer").textContent = snap
     ? "Snapshot: the data is baked into this page and does not update. Re-export after each ingest."
-    : "Live: data comes from the graph database each time the page loads or you press Refresh.";
-  SNAPSHOT = snap; TASKS = data.tasks || null;
+    : "Live: the page follows the graph database and the baseline by itself. After an ingest, an undo, a graph reload or a change to the baseline or the ontology it draws again within a few seconds; no reload is needed.";
+  SNAPSHOT = snap; TASKS = data.tasks || (again ? TASKS : null);
   renderDashboard(); renderChecks(); renderOntology(); renderTasks(); renderLegend(); renderView();
   if (!selected || !M.byId.has(selected)) selected = M.byId.has("SUB-BRK-ECU") ? "SUB-BRK-ECU" : M.roots[0];
   select(selected);
+  if (back) back();
 }
-async function loadLive() {
-  $("#error").hidden = true;
+async function loadLive(again) {
+  again = again === true;                      // the Refresh button passes its click event
+  if (!again) $("#error").hidden = true;
   try {
     const r = await fetch("api/cockpit");
     if (!r.ok) throw new Error(`the Cockpit API answered ${r.status} ${r.statusText}`);
-    render(await r.json());
+    render(await r.json(), again || !!M);
+    $("#error").hidden = true;
+    if (!watching) { watching = true; watch(); }
   } catch (e) {
+    if (again) throw e;                        // following along: keep what is on the page; the pill says the rest
     const err = $("#error");
     err.replaceChildren(h("strong", {}, "Can't load the baseline. "), `${e.message}. Check that the Cockpit is running (`,
       h("code", {}, "uvicorn cockpit.app:app --port 8080"), ") and the database is up (", h("code", {}, "docker compose up -d --wait"), ").");
@@ -1759,6 +1789,41 @@ async function loadLive() {
   }
 }
 $("#refresh").addEventListener("click", loadLive);
+
+// ── Following along: the page draws again when what it shows has changed ─────
+// Every few seconds it asks api/version for two fingerprints. `data` covers the graph, the baseline, the
+// ontology, the documents and the chunks: when it changes, everything is fetched and drawn again, in place.
+// `work` covers the task list and the runs: when only that changes, the Tasks tab is refreshed. A change is
+// acted on once the fingerprint has stopped moving (a graph reload empties the graph before it fills it),
+// and not while the SE is typing a note.
+const WATCH_EVERY = 4000;
+let watching = false, watchTimer = null, seen = null, last = null, due = false, lost = false;
+async function watch() {
+  clearTimeout(watchTimer);
+  if (!SNAPSHOT && !document.hidden) {
+    try {
+      const r = await fetch("api/version", { cache: "no-store" });
+      if (!r.ok) throw new Error(String(r.status));
+      const v = await r.json();
+      if (seen && v.data !== seen.data) due = true;
+      const settled = !last || v.data === last.data;
+      const workChanged = seen && v.work !== seen.work;
+      last = v;
+      if (lost) { lost = false; due = true; }
+      if (due && settled && !typing()) {
+        due = false; seen = v;
+        await loadLive(true);
+      } else {
+        if (!due) seen = v;
+        if (workChanged) refreshTasks();
+      }
+    } catch {
+      if (!lost) { lost = true; const pill = $("#source-pill"); pill.className = "pill snap"; pill.textContent = "Not connected · showing what was loaded last · trying again"; }
+    }
+  }
+  watchTimer = setTimeout(watch, WATCH_EVERY);
+}
+document.addEventListener("visibilitychange", () => { if (watching && !document.hidden) watch(); });
 
 const baked = JSON.parse(document.getElementById("esam-data").textContent);
 showTab(["#graph", "#ontology", "#tasks"].includes(location.hash) ? location.hash.slice(1) : "dashboard");

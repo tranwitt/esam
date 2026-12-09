@@ -472,7 +472,7 @@ The SYNTH-LTV baseline currently passes with no errors and no warnings.
 | Where | What it takes from the ontology |
 |---|---|
 | **Baseline check** | Everything: classes, ID forms, allowed values, document types |
-| **SE Cockpit Ontology tab** | Shows the whole ontology, the path to the file, and whether the baseline passes it. If the file has been edited since the Cockpit started, it says so: restart the Cockpit to apply the changes |
+| **SE Cockpit Ontology tab** | Shows the whole ontology, the path to the file, and whether the baseline passes it. The Cockpit takes up an edit to the file by itself, within a few seconds; if the edited file cannot be read it says so and keeps showing the version it had |
 | **SE Cockpit Dashboard** | The rules: the document coverage table shows what each subsystem *must* have, marks the rest "not required", and lists the rules under the table |
 | **Answering questions** (§7) | Document-type words and synonyms: "test procedure" means an STD, "IRS" means an ICD, the old "SSR" still means an SRS |
 | **Recognising subsystems in questions** | Each subsystem's `aliases` in the baseline ("ECM", "brake ECU"), declared in the ontology |

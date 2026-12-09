@@ -25,6 +25,25 @@ uvicorn cockpit.app:app --port 8080          # then open http://127.0.0.1:8080
 
 The graph must be loaded first (`python lessons/04_graph/load_graph.py`). It already is if you've done lesson 04.
 
+## It follows changes by itself
+
+The live page does not need reloading. Every few seconds it asks `GET /api/version`, which answers with two
+short fingerprints (`cockpit/version.py`):
+
+- **`data`**: the graph, the baseline file, the ontology file, the documents folder and the stored chunks. When
+  it changes (an approved ingest, an undo, `graph reload`, a `baseline` or `ontology` command, a hand edit
+  followed by a reload) the page fetches everything again and draws it in place. The tab, the view, the
+  selection, folded branches and scroll positions are kept.
+- **`work`**: the task list and the run folders. When only this changes, the Tasks tab and its count of waiting
+  decisions are refreshed.
+
+A change is acted on once the fingerprint has stopped moving, because a graph reload empties the graph before it
+fills it; so a change shows after 4 to 10 seconds. The page does not draw again while you are typing a decision
+note or in the finder, and does not ask while its browser tab is hidden. If the server or the database goes
+away, the pill at the top says "Not connected", what was loaded stays on the page, and it catches up when they
+are back. The server also reads the ontology file again when it changes, so an ontology edit needs no restart.
+**Refresh** still fetches at once. A snapshot does not update.
+
 ## Hand someone a snapshot
 
 ```bash

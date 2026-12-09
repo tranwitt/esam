@@ -40,9 +40,34 @@ PAGE = Path(__file__).parent / "static" / "index.html"
 # The document types the Dashboard checks: every type some ontology rule can
 # require. Which of them each subsystem actually needs comes from the rules.
 DOC_TYPES = default_ontology().required_types()
-# The ontology is read once, here. Edits to the file need a restart to apply;
-# the Ontology tab says so when the file is newer than this.
 ONTOLOGY_LOADED_AT = datetime.now(timezone.utc)
+_ONTOLOGY_FILE = {"seen": None, "problem": ""}
+
+
+def current_ontology():
+    """The ontology, read again when its file has changed, so an edit shows without restarting the Cockpit.
+    A file that can't be read (half-written, a mistake in it) leaves the loaded version in use; the
+    Ontology tab then says the file is newer than what is shown, and why."""
+    global DOC_TYPES, ONTOLOGY_LOADED_AT
+    from esamkit.ontology import load_ontology
+    try:
+        st = settings.ontology_yaml.stat()
+        seen = (st.st_mtime_ns, st.st_size)
+    except OSError:
+        return default_ontology()
+    if _ONTOLOGY_FILE["seen"] is None:
+        _ONTOLOGY_FILE["seen"] = seen
+    elif seen != _ONTOLOGY_FILE["seen"]:
+        _ONTOLOGY_FILE["seen"] = seen
+        try:
+            load_ontology()                              # it reads: use it from now on, everywhere in this process
+        except Exception as e:
+            _ONTOLOGY_FILE["problem"] = f"{type(e).__name__}: {e}"
+        else:
+            default_ontology.cache_clear()
+            DOC_TYPES = default_ontology().required_types()
+            ONTOLOGY_LOADED_AT, _ONTOLOGY_FILE["problem"] = datetime.now(timezone.utc), ""
+    return default_ontology()
 
 # The page ships as a fragment (title, style, markup, script) so the very same
 # file can be published as a snapshot; the server adds the document shell.
@@ -83,7 +108,7 @@ def required_by_rules(snapshot: dict) -> dict[str, dict[str, list[str]]]:
 
 def ontology_payload() -> dict:
     """The ontology as loaded, where it came from, and the baseline checked against it."""
-    onto, path = default_ontology(), settings.ontology_yaml
+    onto, path = current_ontology(), settings.ontology_yaml
     findings = onto.check_self() + check_baseline(onto, yaml.safe_load(settings.baseline_yaml.read_text()),
                                                   settings.documents_dir)
     modified = datetime.fromtimestamp(path.stat().st_mtime, timezone.utc)
@@ -96,7 +121,8 @@ def ontology_payload() -> dict:
         "relative_path": relative,
         "file_modified": modified.isoformat(timespec="seconds"),
         "loaded_at": ONTOLOGY_LOADED_AT.isoformat(timespec="seconds"),
-        "changed_since_load": modified > ONTOLOGY_LOADED_AT,
+        "changed_since_load": bool(_ONTOLOGY_FILE["problem"]),
+        "load_problem": _ONTOLOGY_FILE["problem"],
         "data": onto.data,
         "check": [{"level": f.level, "where": f.where, "message": f.message} for f in findings],
     }
@@ -111,15 +137,15 @@ def health_of(graph: GraphStore, dsn: str) -> dict:
         chunks = chunk_counts(dsn, settings.collection)
     except Exception:
         chunks = {}
-    return health_report(graph, default_ontology(), yaml.safe_load(settings.baseline_yaml.read_text()),
+    return health_report(graph, current_ontology(), yaml.safe_load(settings.baseline_yaml.read_text()),
                          settings.documents_dir, chunks)
 
 
 def collect(graph: GraphStore, doc_types: list[str], runs: list[dict] | None = None,
             dsn: str | None = None) -> dict:
     """Everything the page draws, in one payload (also what a snapshot embeds)."""
+    onto = current_ontology()
     snapshot = graph.snapshot()
-    onto = default_ontology()
     return {
         "generated_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
         "graph": snapshot,
@@ -186,10 +212,18 @@ def ontology() -> dict:
     return ontology_payload()
 
 
+@app.get("/api/version")
+def version(graph: GraphStore = Depends(get_graph), runs_dsn: str = Depends(get_runs_dsn)) -> dict:
+    """Has anything the page shows changed? Asked by the page every few seconds (cockpit/version.py)."""
+    from .version import version_of
+    return version_of(graph, runs_dsn)
+
+
 @app.get("/api/cockpit")
-def cockpit(types: str = Query(",".join(DOC_TYPES), description="comma-separated document types"),
+def cockpit(types: str = Query("", description="comma-separated document types; default: every type a rule can require"),
             graph: GraphStore = Depends(get_graph), runs_dsn: str = Depends(get_runs_dsn)) -> dict:
-    doc_types = [t.strip().lower() for t in types.split(",") if t.strip()]
+    current_ontology()
+    doc_types = [t.strip().lower() for t in types.split(",") if t.strip()] or list(DOC_TYPES)
     return collect(graph, doc_types, last_runs(runs_dsn), runs_dsn)
 
 
