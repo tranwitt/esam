@@ -143,7 +143,8 @@ def test_a_condition_on_a_system_holds_when_it_holds_under_it(path):
 # ── what is added is told what it needs ──────────────────────────────────────
 
 def test_a_new_system_and_a_new_vehicle_need_their_documents(path, capsys):
-    s = type("S", (), {"baseline_yaml": path, "ontology_yaml": settings.ontology_yaml})()
+    s = type("S", (), {"baseline_yaml": path, "ontology_yaml": settings.ontology_yaml,
+                      "graph_auto_reload": False})()
     run = lambda *argv: baseline_admin.run(cli(*argv), s=s)                    # noqa: E731
 
     assert run("add", "system", "Fire Control", "--in", "VAR-001") == 0
