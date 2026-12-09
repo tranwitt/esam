@@ -201,6 +201,8 @@ class Settings:
     vision_fallbacks: tuple = _fallbacks("ESAM_VISION")
     # A picture smaller than this many pixels on its short side (an icon, a bullet) is not analysed, and neither
     # is a thin line or a blank image. 0 = analyse every picture.
+    # After `baseline` / `ontology` commands change a file, reload the graph from it (0 = leave it to `graph reload`).
+    graph_auto_reload: bool = (os.getenv("ESAM_GRAPH_AUTO_RELOAD", "1") or "1").strip().lower() not in ("0", "no", "false", "off")
     picture_min_side: int = int(os.getenv("ESAM_PICTURE_MIN_SIDE", "32") or 0)
     # At most this many pictures of one document go to the vision model, the largest first; the rest are read
     # locally. 0 = no limit.

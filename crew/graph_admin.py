@@ -174,6 +174,10 @@ def run(args, graph: GraphStore | None = None, s: Settings | None = None) -> int
     except GraphAdminError as e:
         print(f"NOT RELOADED: {e}")
         return 1
+    return _report_reload(res)
+
+
+def _report_reload(res: dict) -> int:
     print(f"Before : {_line(res['before'])}")
     print(f"After  : {_line(res['graph'])}")
     t = res["traceability"]
@@ -191,6 +195,32 @@ def run(args, graph: GraphStore | None = None, s: Settings | None = None) -> int
             print(f"  {e}")
     print("Graph reloaded from the baseline." if res["in_step"] else "Reloaded, but the graph still differs from the baseline: run graph status.")
     return 0 if res["in_step"] else 1
+
+
+def after_edit(args, s: Settings, graph: GraphStore | None = None, what: str = "baseline") -> int:
+    """After a command changed the baseline or the ontology: reload the graph from them, so it is never left
+    out of step. Not done with --no-reload-graph or ESAM_GRAPH_AUTO_RELOAD=0 (--reload-graph still asks for it).
+    A graph store that can't be reached is said and is not an error of the edit; a reload that is refused is."""
+    todo = "To bring it in step: python -m crew.main graph reload"
+    if getattr(args, "no_reload_graph", False) or not (s.graph_auto_reload or getattr(args, "reload_graph", False)):
+        why = "--no-reload-graph" if getattr(args, "no_reload_graph", False) else "ESAM_GRAPH_AUTO_RELOAD=0"
+        print(f"The graph was not reloaded ({why}). {todo}")
+        return 0
+    try:
+        if graph is None:
+            from esamkit.factory import get_graph_store
+            graph = get_graph_store(s)
+        res = reload(graph, s)
+    except GraphAdminError as e:
+        print(f"\nGraph: NOT RELOADED after the change to the {what}: {e}\n{todo}")
+        return 1
+    except Exception as e:
+        print(f"\nGraph: NOT RELOADED: the graph store can't be reached ({type(e).__name__}: {e}).\n"
+              f"The {what} was changed; the graph still holds what it held before. When the store is up: "
+              "python -m crew.main graph reload")
+        return 0
+    print(f"\nGraph (reloaded automatically after the change to the {what}):")
+    return _report_reload(res)
 
 
 def main() -> None:

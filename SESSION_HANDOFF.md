@@ -33,6 +33,12 @@ Branch `feature/word-diagrams-endpoint-failover` (not merged).
   `paged()` for long lists, `kinds()` groups health findings, `find()` + `#finder` search, link indexes on `M`
   (`tracesTo`, `tracedBy`, `verifiedBy`, `verifiesOf`), flow-down per-SSDD `<tbody>` opened on demand. Checked in Chrome with
   a 10,296-vertex snapshot: load 0.7 s (was 2.6 s), 1,900 DOM nodes (was 102,780), no console errors.
+- **The graph is reloaded after every baseline or ontology edit** (`graph_admin.after_edit`, called by
+  `baseline_admin._after` and `ontology_admin._after`; interactive sessions go through the same commands).
+  `--no-reload-graph`, `ESAM_GRAPH_AUTO_RELOAD=0` (`settings.graph_auto_reload`; `tests/conftest.py` sets 0 so
+  tests editing copies never reload the real graph), `--reload-graph` still forces. Store unreachable: said,
+  exit 0. Reload refused: said, exit 1. Hand edits of the YAML still need `graph reload`.
+  Tests: `tests/test_graph_follows_edits.py`.
 - **Ingest is all or nothing** (`intake.ingest`): any failure after the first change raises `IngestRefused` after
   `_put_back` (baseline YAML restored from a snapshot first; file and Word original; chunks and graph only if the
   store was touched, per `ingest_file(..., stage=)`). The tool records `state["ingest_refusal"]` and returns

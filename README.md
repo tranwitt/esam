@@ -322,7 +322,7 @@ changing its entry and reloading the graph:
 | a requirement or a test case | Not here: it is read out of its document. Edit the SRS or STD and bring the new revision in; the command says so if you try |
 | an interface (a link, not a node) | Still typed under `interfaces:` in the baseline file |
 
-Then `python -m crew.main graph reload` (or `--reload-graph` on the command). `baseline show ID` prints one entry
+The graph is reloaded automatically after each change (`--no-reload-graph` leaves it). `baseline show ID` prints one entry
 with its attributes, where it sits, and the documents and interfaces that hang on it. `set` makes the same checks
 as `add`, appears in `history`, and is taken back by `undo`.
 
@@ -353,7 +353,7 @@ python -m crew.main ontology undo
 they were until rebuilt:
 
 ```bash
-python -m crew.main graph reload         # after a change to the baseline (or add --reload-graph to `baseline add`)
+python -m crew.main graph reload         # after editing a file by hand (the baseline and ontology commands reload it themselves)
 python -m crew.main graph status         # says whether the graph is behind the baseline
 ```
 

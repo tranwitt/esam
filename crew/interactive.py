@@ -140,8 +140,7 @@ class _Session:
         self.admin.add_arguments(ap)
         args = ap.parse_args(argv)
         args.env = None
-        kw = {"graph": self.graph} if self.name == "baseline" else {}
-        return self.admin.run(args, s=self.s, **kw)
+        return self.admin.run(args, s=self.s, graph=self.graph)
 
     def change(self, argv: list[str], question: str = "Write this to the file?") -> bool:
         """Show what `argv` would do, ask, then do it. True when the file was changed."""

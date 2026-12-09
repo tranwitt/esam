@@ -362,7 +362,7 @@ def test_command_line(path, capsys):
     assert baseline_admin.run(cli("add", "system", "Fire Control"), s=s) == 0
     out = capsys.readouterr().out
     assert "Added System SYS-FC" in out and 'Next: python -m crew.main baseline add subsystem "..." --in SYS-FC' in out
-    assert "The graph was not changed. To bring it in step: python -m crew.main graph reload" in out
+    assert "The graph was not reloaded (ESAM_GRAPH_AUTO_RELOAD=0). To bring it in step: python -m crew.main graph reload" in out
 
     assert baseline_admin.run(cli("add", "subsystem", "Turret Drive Controller (TDC)", "--in", "SYS-FC"), s=s) == 1
     assert "NOT CHANGED: say whether the subsystem is safety-critical" in capsys.readouterr().out

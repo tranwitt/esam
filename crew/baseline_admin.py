@@ -20,7 +20,8 @@ Edit the vehicle baseline from the command line, without editing YAML.
   --id ID         use this id instead of one made from the name.
   --wbs CODE      a whole WBS code or its last number. Default: the standard's number.
   --dry-run       show what would be written; write nothing.
-  --reload-graph  rebuild the graph afterwards.
+  The graph is reloaded from the baseline after every change.
+  --no-reload-graph  leave the graph as it is (then: python -m crew.main graph reload).
   --env PROFILE   the environment profile.
 
 The rules and checks are in esamkit/baseline_edit.py. No agent, no model.
@@ -96,7 +97,9 @@ def add_arguments(p: argparse.ArgumentParser) -> None:
     sub.add_parser("history", help="the changes that can be undone, newest first")
     for x in (a, r, e, u):
         x.add_argument("--dry-run", action="store_true", help="show what would change; write nothing")
-        x.add_argument("--reload-graph", action="store_true", help="rebuild the graph from the baseline afterwards")
+        x.add_argument("--reload-graph", action="store_true", help="reload the graph afterwards (the default; "
+                                                                   "this asks for it when ESAM_GRAPH_AUTO_RELOAD=0)")
+        x.add_argument("--no-reload-graph", action="store_true", help="leave the graph as it is")
 
 
 def _attributes(args) -> dict:
@@ -114,13 +117,8 @@ def _attributes(args) -> dict:
 
 
 def _after(args, s: Settings, graph) -> int:
-    if getattr(args, "reload_graph", False):
-        from crew import graph_admin
-        print("\nGraph:")
-        return graph_admin.run(argparse.Namespace(action="reload", yes=False, force=False, env=getattr(args, "env", None)),
-                               graph=graph, s=s)
-    print("The graph was not changed. To bring it in step: python -m crew.main graph reload")
-    return 0
+    from crew import graph_admin
+    return graph_admin.after_edit(args, s, graph, "baseline")
 
 
 def run(args, s: Settings | None = None, graph=None) -> int:

@@ -28,6 +28,7 @@ Change the ontology from the command line, without editing YAML.
     (each takes --env <profile>)
 
     --dry-run       show the change; write nothing.
+    --no-reload-graph  leave the graph as it is. By default it is reloaded after every change.
     --force         write even if the baseline then fails the ontology check.
     --keep-version  leave metadata.version as it is (otherwise it goes up one step).
 
@@ -152,6 +153,8 @@ def add_arguments(p: argparse.ArgumentParser) -> None:
     u = sub.add_parser("undo", help="take the last change back (again: the one before)")
     u.add_argument("--dry-run", action="store_true", help="say what would be undone; write nothing")
     u.add_argument("--force", action="store_true", help="restore the earlier file even if it was edited since, or the baseline then fails")
+    for x in changing + [u]:
+        x.add_argument("--no-reload-graph", action="store_true", help="leave the graph as it is (it is reloaded by default)")
     sub.add_parser("history", help="the changes that can be undone, newest first")
 
 
@@ -180,8 +183,8 @@ def _change(args, edit: oe.Edit) -> dict:
     return edit.synonym(args.code, args.words, add=adding)
 
 
-def run(args, s: Settings | None = None) -> int:
-    """Returns the exit code. `s` is for tests; normally the profile decides."""
+def run(args, s: Settings | None = None, graph=None) -> int:
+    """Returns the exit code. `s` and `graph` are for tests; normally the profile decides."""
     if s is None:
         from esamkit.environment import load_profile, settings_for
         s = settings_for(load_profile(getattr(args, "env", None)))
@@ -232,7 +235,7 @@ def run(args, s: Settings | None = None) -> int:
             print(f"  now a problem (--force): {line}")
         print(f"{res['left']} more change(s) can be undone.")
         print(f"Nothing was written (--dry-run): {path}" if args.dry_run else f"Written to {path}")
-        return 0
+        return 0 if args.dry_run else _after(args, s, graph)
 
     try:
         res = _change(args, oe.Edit(path, s.baseline_yaml, dry_run=args.dry_run, force=args.force,
@@ -251,7 +254,13 @@ def run(args, s: Settings | None = None) -> int:
     print(f"Written to {path}" + (f" (now version {res['version']})" if res["version"] else ""))
     if res.get("undo"):
         print("To take this back: python -m crew.main ontology undo")
-    return 0
+    return _after(args, s, graph)
+
+
+def _after(args, s: Settings, graph) -> int:
+    """The graph is read through the ontology (requirement levels, the links it keeps), so it follows a change."""
+    from crew import graph_admin
+    return graph_admin.after_edit(args, s, graph, "ontology")
 
 
 def main() -> None:

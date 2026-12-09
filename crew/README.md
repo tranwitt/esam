@@ -180,8 +180,8 @@ python -m crew.main baseline check
 
 For all of them: `--in` may be left out when only one entry could be meant (one variant, say), otherwise the
 command lists the choices; `--id` gives the id yourself; `--set key=value` sets any other attribute the ontology
-has for that kind of entry; `--dry-run` shows the lines and writes nothing; `--reload-graph` rebuilds the graph
-afterwards.
+has for that kind of entry; `--dry-run` shows the lines and writes nothing; `--no-reload-graph` leaves the graph
+as it is.
 
 - **What is added is told which documents it needs.** After a system, subsystem, variant or vehicle is written, the
   command lists what the ontology's rules require of it and whether it is there: `SSDD  MISSING`, `has
@@ -245,9 +245,16 @@ afterwards.
   uses it. Documents leave through the intake pipeline's undo, not here.
 - **`undo`** takes the last `add` or `remove` back, putting the file exactly as it was; run it again for the
   change before. `history` lists what can be undone. It is refused when the file was edited since (`--force`
-  restores the earlier file anyway). `--dry-run` and `--reload-graph` work here too.
-- **The graph and the search store are not touched.** Run `python -m crew.main graph reload` (or add
-  `--reload-graph`). A new subsystem then shows in the coverage report with the documents it still needs.
+  restores the earlier file anyway). `--dry-run` and `--no-reload-graph` work here too.
+- **The graph follows every change.** After `add`, `set`, `remove` and `undo` on the baseline, and after every
+  change to the ontology (`ontology add | set | remove | undo`), the graph is reloaded from the files, so the
+  Cockpit, questions and reviews never work from an older baseline. A new subsystem shows at once in the
+  coverage report with the documents it still needs. `--dry-run` and a refused change reload nothing.
+  `--no-reload-graph` leaves the graph alone for one command, `ESAM_GRAPH_AUTO_RELOAD=0` for all (then
+  `--reload-graph` or `python -m crew.main graph reload`). If the graph store can't be reached the change is
+  still written and the command says the graph was not reloaded; if the reload is refused (the baseline fails
+  the ontology check) the command says so and exits 1. The search store is not touched: it holds documents.
+  A file edited by hand still needs `python -m crew.main graph reload`.
 
 Interfaces and documents are not added here: interfaces are still typed into the YAML, documents arrive through
 `review` / `approve`.
@@ -273,7 +280,8 @@ extra packages (plain terminal input; colour when the terminal has it, off with 
 - **The same commands underneath.** Every change runs `baseline add | set | remove | undo` or `ontology add |
   set | remove | undo`, so the checks, the undo history and the output are the same, and the equivalent command
   line is printed after each change. The menus cover what those commands cover; `--force`, `--wbs` on a new
-  entry and `--reload-graph` remain command-line options.
+  entry and `--no-reload-graph` remain command-line options. The graph is reloaded after each change made in a
+  session, baseline or ontology.
 
 ## The ontology: show, check, add, set, remove, undo
 

@@ -19,6 +19,10 @@ import pytest
 # The tests' pictures are a few pixels wide. Analyse them all, unless a test asks for the filter.
 os.environ.setdefault("ESAM_PICTURE_MIN_SIDE", "0")
 
+# The tests edit copies of the baseline and the ontology: never reload the real graph from a copy.
+# A test of the automatic reload passes its own graph and settings.
+os.environ.setdefault("ESAM_GRAPH_AUTO_RELOAD", "0")
+
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
