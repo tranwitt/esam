@@ -380,7 +380,7 @@ class IngestDocumentTool(WorkbenchTool):
 
     def _call(self, **_) -> str:
         from esamkit.health import report_for
-        from esamkit.intake import ingest, ontology_check, review_document
+        from esamkit.intake import IngestRefused, ingest, ontology_check, review_document
 
         wb = self._wb
         if (wb.folder / "manifest.json").exists():
@@ -402,8 +402,13 @@ class IngestDocumentTool(WorkbenchTool):
             proposal = for_document(convert(original, wb.s, diagrams=False).pictures, wb.s, wb.state["entry"]["id"], wb.onto)
             approved = set((wb.state.get("approval") or {}).get("baseline_additions_approved") or [])
             proposal["additions"] = [a for a in proposal["additions"] if a["id"] in approved]   # only what the SE saw
-        manifest = ingest(wb.folder / wb.state["document"], wb.state["entry"], wb.emb, wb.store, wb.graph,
-                          wb.folder / "replaced", wb.s, original=original, baseline_proposal=proposal)
+        try:
+            manifest = ingest(wb.folder / wb.state["document"], wb.state["entry"], wb.emb, wb.store, wb.graph,
+                              wb.folder / "replaced", wb.s, original=original, baseline_proposal=proposal)
+        except IngestRefused as e:          # undone already: the baseline, the files and the stores are as before
+            wb.state["ingest_refusal"] = {"reason": e.reason, "at": time.strftime("%Y-%m-%dT%H:%M:%S"), **e.undone}
+            wb.save()
+            return f"REFUSED: {e}"
         (wb.folder / "manifest.json").write_text(_dump(manifest))
         wb.state["state"] = "ingested"
         wb.save()

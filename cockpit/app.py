@@ -232,7 +232,7 @@ def add_task(kind: str = Body(...), arg: str = Body(""), by: str = Body(...), no
         if not crew_runs.valid_run_id(arg):
             raise HTTPException(404, f"no run {arg!r}")
         state = crew_runs.read_state(crew_runs.RUNS / arg)
-        if state.get("state") != "awaiting_approval":
+        if not crew_runs.awaits_decision(crew_runs.RUNS / arg, state):
             raise HTTPException(409, f"{arg} is {state.get('state')}, not awaiting approval")
         if state.get("recommendation") != "INGEST" and not (against_recommendation and note.strip()):
             raise HTTPException(409, f"the SE Reviewer recommended {state.get('recommendation')!r}: approving anyway "

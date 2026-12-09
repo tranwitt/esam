@@ -1526,6 +1526,9 @@ function decisionCard(r) {
     h("h3", {}, r.document || r.run_id),
     h("div.meta", {}, "Reviewed ", stamp(r.created), " · SE Reviewer recommends ", h("strong", {}, r.recommendation || "—"), " · run ", h("span.mono", {}, r.run_id)),
     fileLinks(r),
+    r.refusal ? h("p.note", {}, h("strong", {}, "The last ingest was refused: "), r.refusal.reason, ". ",
+      r.refusal.undone ? "It was undone: the document is not in the baseline. Fix the cause, then approve again."
+                       : "It could NOT be fully undone: " + r.refusal.left.join("; ")) : null,
     disabled ? h("p.note", {}, "Snapshot: decide in the live Cockpit or with crew.main approve / reject.") : [
       h("div.form", {}, note,
         recommended ? null : h("label", { style: "display:flex;gap:6px;align-items:center" }, against, "Approve against the recommendation (needs a note)")),
@@ -1543,7 +1546,7 @@ function renderTasks() {
     banner.replaceChildren(h("strong", {}, "The task list is not available. "), String(T.queue || ""), " Runs below still show.");
     banner.hidden = false;
   }
-  const waiting = T.runs.filter((r) => r.state === "awaiting_approval");
+  const waiting = T.runs.filter((r) => r.awaits_decision ?? r.state === "awaiting_approval");
   const count = $("#tasks-count");
   count.textContent = String(waiting.length); count.hidden = !waiting.length;
   count.title = `${waiting.length} awaiting your decision`;
@@ -1590,7 +1593,9 @@ function renderTasks() {
     h("tbody", {}, T.runs.slice(0, 25).map((r) => h("tr", {},
       h("td", {}, h("div.who", {}, stamp(r.created), h("small.mono", {}, r.run_id))),
       h("td", {}, KIND_NAME[r.kind] || r.kind),
-      h("td", {}, r.state ? st(r.state) : "", twoResults(r), r.verdict ? h("div.note", {}, "reviewer: " + r.verdict) : null,
+      h("td", {}, r.state ? st(r.state) : "", twoResults(r),
+        r.undone && r.state !== "undone" ? h("div.note", {}, "undone automatically: not in the baseline") : null,
+        r.refusal ? h("div.note", { title: r.refusal.reason }, r.refusal.undone ? "undone: not in the baseline" : "NOT fully undone") : null, r.verdict ? h("div.note", {}, "reviewer: " + r.verdict) : null,
         r.lint ? h("div.note", {}, `lint ${r.lint.errors} errors / ${r.lint.warnings} warnings`) : null,
         r.approval ? h("div.note", {}, `${r.approval.decision} by ${r.approval.by}`) : null),
       h("td.mono", {}, r.document || ""),

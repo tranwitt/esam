@@ -36,8 +36,43 @@ def _kind(name: str) -> str:
     return {"environment": "env"}.get(rest.split("_")[0], rest.split("_")[0])
 
 
+def verification_lines(state: dict) -> list[str]:
+    """The two results of an approved run, computed by the tools (not the agents' words):
+    was the document ingested, and does the baseline's health check pass with it in."""
+    if (state.get("verification") or {}).get("summary"):
+        lines = list(state["verification"]["summary"])
+        if state.get("undo"):
+            lines.append("Undone:              YES        automatically: the document is not in the baseline YAML, the "
+                         "documents folder, the search index or the graph"
+                         + (" (the previous revision is back)" if state["undo"].get("previous_revision_restored") else ""))
+        elif state.get("undo_failed"):
+            lines.append(f"Undone:              NO         the automatic undo failed ({state['undo_failed']}); run "
+                         f"python -m crew.main undo {state['run_id']}")
+        return lines
+    if state["state"] == "ingest_refused":
+        refusal = state.get("ingest_refusal")
+        if not refusal:
+            return ["Ingestion:           REFUSED    nothing was ingested (see the report)",
+                    "Health verification: NOT RUN    there is nothing to verify"]
+        return ([f"Ingestion:           REFUSED    {refusal['reason']}",
+                 "Undone:              " + ("YES        " if refusal["clean"] else "PARTLY     ") + "; ".join(refusal["did"])]
+                + [f"Left to do by hand:  {x}" for x in refusal["left"]]
+                + ["Health verification: NOT RUN    there is nothing to verify",
+                   f"Fix the cause, then approve again:  python -m crew.main approve {state['run_id']} --by <you>"])
+    return ["Ingestion:           NOT VERIFIED  the verification step did not run (see the report)",
+            "Health verification: NOT RUN"]
+
+
+def awaits_decision(folder: Path, state: dict) -> bool:
+    """Can an SE approve or reject this run? Yes while it awaits approval, and again after an ingest that was
+    refused and undone (nothing of it is in the baseline, so approving runs the ingest afresh)."""
+    return state.get("state") == "awaiting_approval" or (
+        state.get("state") == "ingest_refused" and not (folder / "manifest.json").exists())
+
+
 def summary(folder: Path) -> dict:
     s = read_state(folder)
+    refusal = s.get("ingest_refusal") if s.get("state") == "ingest_refused" else None
     files = sorted(f.name for f in folder.iterdir() if f.is_file() and f.suffix in SHOWN and f.name != "state.json")
     pack = (s.get("evidence_pack") or {}).get("evidence_pack")
     return {"run_id": folder.name, "kind": s.get("kind") or _kind(folder.name), "state": s.get("state", ""),
@@ -45,6 +80,9 @@ def summary(folder: Path) -> dict:
             "verdict": s.get("verdict", ""), "lint": s.get("final_lint"), "approval": s.get("approval"),
             "ingestion": ((s.get("verification") or {}).get("ingestion") or {}).get("ok"),      # None: not verified (yet)
             "health": ((s.get("verification") or {}).get("health") or {}).get("ok"),
+            "awaits_decision": awaits_decision(folder, s),
+            "refusal": {"reason": refusal["reason"], "undone": refusal["clean"], "left": refusal["left"]} if refusal else None,
+            "undone": bool(s.get("undo")) or s.get("state") == "undone",
             "created": s.get("created") or datetime.fromtimestamp(folder.stat().st_mtime, timezone.utc).isoformat(timespec="seconds"),
             "files": files, "has_error": any(f.startswith("error") for f in files),
             "evidence_pack": str(Path(pack).relative_to(PROJECT_ROOT)) if pack and Path(pack).is_relative_to(PROJECT_ROOT) else None}
@@ -65,7 +103,7 @@ def reject(run_id: str, by: str, note: str) -> dict:
         raise ValueError("a rejection needs who rejects it and why")
     folder = RUNS / run_id
     state = read_state(folder)
-    if state.get("state") != "awaiting_approval":
+    if not awaits_decision(folder, state):
         raise ValueError(f"{run_id} is {state.get('state') or 'not a pipeline run'}, not awaiting approval")
     state.update(state="rejected", approval={"decision": "rejected", "by": by.strip(), "note": note.strip(),
                                              "at": datetime.now(timezone.utc).isoformat(timespec="seconds")})

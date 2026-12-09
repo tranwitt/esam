@@ -319,6 +319,10 @@ def cmd_approve(args) -> int:
     folder = find_run(args.run)
     LAST_RUN.update(run_id=folder.name, folder=folder)
     state = json.loads((folder / "state.json").read_text())
+    from esamkit.runs import awaits_decision
+    if state["state"] == "ingest_refused" and awaits_decision(folder, state):
+        state["state"] = "awaiting_approval"            # a refused ingest was undone, so it can be approved again
+        state.pop("ingest_refusal", None)
     if state["state"] != "awaiting_approval":
         sys.exit(f"{state['run_id']} is {state['state']}, not awaiting approval.")
     if state.get("recommendation") != "INGEST" and not args.against_recommendation:
@@ -348,6 +352,7 @@ def cmd_approve(args) -> int:
                    "request": f"ingest and verify {entry['id']}", "environment": profile["name"]})
     if state["state"] == "awaiting_approval":           # the ingest tool refused
         state["state"] = "ingest_refused"
+    _undo_a_failed_ingestion(wb, folder, state)
     lines = _verification_lines(state)
     (folder / "verification_report.md").write_text("```\n" + "\n".join(lines) + "\n```\n\n" + out)
     wb.save()
@@ -356,16 +361,14 @@ def cmd_approve(args) -> int:
     return 0 if state["state"] == "verified" else 1
 
 
+def _undo_a_failed_ingestion(wb, folder: Path, state: dict) -> None:
+    from esamkit.intake import undo_failed_ingestion
+    undo_failed_ingestion(state, folder, wb.store, wb.graph, wb.emb, wb.s)
+
+
 def _verification_lines(state: dict) -> list[str]:
-    """The two results of an approved run, computed by the tools (not the agents' words):
-    was the document ingested, and does the baseline's health check pass with it in."""
-    if (state.get("verification") or {}).get("summary"):
-        return state["verification"]["summary"]
-    if state["state"] == "ingest_refused":
-        return ["Ingestion:           REFUSED    nothing was ingested (see the report)",
-                "Health verification: NOT RUN    there is nothing to verify"]
-    return ["Ingestion:           NOT VERIFIED  the verification step did not run (see the report)",
-            "Health verification: NOT RUN"]
+    from esamkit.runs import verification_lines
+    return verification_lines(state)
 
 
 def new_run_ledger(state: dict, profile: dict) -> UsageLedger:
@@ -392,7 +395,7 @@ def cmd_undo(args) -> int:
     folder = find_run(args.run)
     LAST_RUN.update(run_id=folder.name, folder=folder)
     state = json.loads((folder / "state.json").read_text())
-    if not (folder / "manifest.json").exists() or state["state"] == "undone":
+    if not (folder / "manifest.json").exists() or state["state"] == "undone" or state.get("undo"):
         sys.exit(f"{state['run_id']} is {state['state']}: nothing to undo.")
     profile = load_profile(args.env or state["environment"])
     wb = _workbench(profile, folder, state)
@@ -535,7 +538,12 @@ def _outcome(rc: int) -> dict:
     elif s in ("verified", "ingested_health_blocked", "ingestion_failed"):
         line = {"verified": "ingested; health verification passed",
                 "ingested_health_blocked": f"ingested; health verification BLOCKED: crew.main undo {run_id} reverses the ingest",
-                "ingestion_failed": f"ingestion FAILED: crew.main undo {run_id}"}[s]
+                "ingestion_failed": "ingestion FAILED and was undone: the document is not in the baseline" if state.get("undo")
+                                    else f"ingestion FAILED: crew.main undo {run_id}"}[s]
+    elif s == "ingest_refused" and state.get("ingest_refusal"):
+        r = state["ingest_refusal"]
+        line = (f"ingest REFUSED ({r['reason'][:160]}); " + ("undone: the document is not in the baseline. " if r["clean"]
+                else "NOT fully undone, see the verification report. ") + f"Fix the cause, then: crew.main approve {run_id}")
     elif s in ("verification_failed", "ingest_refused", "rejected", "undone"):
         line = s.replace("_", " ")
     elif s == "candidate":

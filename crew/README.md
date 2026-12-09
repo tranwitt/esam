@@ -395,7 +395,24 @@ Health verification: PASSED     the integrity check passes; findings closed: 1, 
 ```
 
 The run's state follows: `verified` (both), `ingested_health_blocked` (the document is in, health is blocked) or
-`ingestion_failed`. `python -m crew.main undo <run>` reverses the ingest in either of the last two.
+`ingestion_failed`. `python -m crew.main undo <run>` reverses an ingest whose health is blocked.
+
+**An ingest that does not go through leaves nothing behind.** The ingest is all or nothing: if a step fails (the
+embeddings endpoint refuses the text, the database is gone), everything done so far is put back, the baseline
+YAML first, then the document file and its Word original, then the chunks and the graph if they were touched.
+A new document is then not in the baseline YAML; a new revision leaves the previous one where it was. The run
+becomes `ingest_refused`, and the report says why, what was put back and anything that could not be:
+
+```
+Ingestion:           REFUSED    reading and embedding the document failed (EndpointError: ... max input length is 8192 tokens)
+Undone:              YES        the baseline YAML is as it was before (STD-BRK-001 is not in it); the document file was removed; ...
+Health verification: NOT RUN    there is nothing to verify
+Fix the cause, then approve again:  python -m crew.main approve <run> --by <you>
+```
+
+Such a run can be approved again (or rejected), from the command line or the Cockpit. An ingest that runs but
+fails its verification (`ingestion_failed`) is undone automatically in the same way, and the report adds an
+`Undone:` line.
 
 **Every document type is reviewed, not only test descriptions.** Whatever arrives in `work/inbox/` is found, read,
 classified by its id and header, checked against the ontology and then reviewed. `review_document` reads the text

@@ -19,6 +19,7 @@ kept in data/documents/originals/.
 import json
 import re
 import shutil
+from datetime import datetime, timezone
 from pathlib import Path
 
 import yaml
@@ -698,6 +699,15 @@ def _original_files(s: Settings, doc_id: str) -> list[Path]:
     return sorted(p for p in folder.glob(f"{doc_id}.*") if p.is_file()) if folder.is_dir() else []
 
 
+class IngestRefused(RuntimeError):
+    """The ingest failed part-way and was undone. `undone` says what was put back and whether all of it was."""
+
+    def __init__(self, reason: str, undone: dict):
+        super().__init__(f"{reason}. The ingest was undone: " + "; ".join(undone["did"])
+                         + ("" if undone["clean"] else ". NOT everything could be put back: " + "; ".join(undone["left"])))
+        self.reason, self.undone = reason, undone
+
+
 def ingest(source: Path, entry: dict, emb: Embedder, store: VectorStore, graph: GraphStore,
            backup_dir: Path, s: Settings = default_settings, original: Path | None = None,
            baseline_proposal: dict | None = None) -> dict:
@@ -706,40 +716,107 @@ def ingest(source: Path, entry: dict, emb: Embedder, store: VectorStore, graph: 
     `backup_dir`). `source` is the markdown; `original` is the Word or picture
     file it came from, if any. `baseline_proposal` adds what its diagrams show
     to the baseline as candidates; if that fails the document is still ingested
-    and the manifest says why."""
+    and the manifest says why.
+
+    All or nothing: if any step fails (the embedding endpoint refuses the text, the
+    database is gone), everything done so far is put back, the baseline YAML first,
+    and IngestRefused is raised."""
     target = s.documents_dir / entry["file"]
     manifest: dict = {"entry": entry, "file": str(target), "line": baseline_line(entry),
                       "previous_file": None, "previous_line": None, "original": None, "previous_originals": [],
                       "baseline_additions": None}
-    backup_dir.mkdir(parents=True, exist_ok=True)
-    if target.exists():
-        manifest["previous_file"] = str(backup_dir / target.name)
-        shutil.copy2(target, manifest["previous_file"])
-    for old_original in _original_files(s, entry["id"]):       # the previous revision's Word / picture file
-        (backup_dir / ORIGINALS).mkdir(exist_ok=True)
-        shutil.move(str(old_original), backup_dir / ORIGINALS / old_original.name)
-        manifest["previous_originals"].append(str(backup_dir / ORIGINALS / old_original.name))
-    if original is not None:
-        kept = s.documents_dir / ORIGINALS / f"{entry['id']}{original.suffix.lower()}"
-        kept.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(original, kept)
-        manifest["original"] = str(kept)
-    old = next((ln for ln in s.baseline_yaml.read_text().splitlines()
-                if re.match(rf"^\s*- \{{\s*id:\s*{re.escape(entry['id'])}\s*,", ln)), None)
-    if old:
-        manifest["previous_line"] = old
-        _remove_line(s.baseline_yaml, old)
-    _append_artifact(s.baseline_yaml, manifest["line"])
-    if baseline_proposal and baseline_proposal.get("additions"):
-        try:
-            manifest["baseline_additions"] = apply_baseline_proposal(baseline_proposal, s.baseline_yaml)
-        except DiagramBaselineError as e:
-            manifest["baseline_additions"] = {"applied": [], "blocks": [], "error": str(e)}
-    shutil.copy2(source, target)
-    facts = load_baseline(s.baseline_yaml).artifact_index()[entry["file"]]
-    manifest["chunks"], manifest["chunks_replaced"] = ingest_file(target, entry["file"], facts, emb, store, s)
-    manifest["traceability"] = reload_graph(graph, s)
+    baseline_before = s.baseline_yaml.read_text()
+    stage = {"at": "baseline"}
+    try:
+        backup_dir.mkdir(parents=True, exist_ok=True)
+        if target.exists():
+            manifest["previous_file"] = str(backup_dir / target.name)
+            shutil.copy2(target, manifest["previous_file"])
+        for old_original in _original_files(s, entry["id"]):       # the previous revision's Word / picture file
+            (backup_dir / ORIGINALS).mkdir(exist_ok=True)
+            shutil.move(str(old_original), backup_dir / ORIGINALS / old_original.name)
+            manifest["previous_originals"].append(str(backup_dir / ORIGINALS / old_original.name))
+        if original is not None:
+            kept = s.documents_dir / ORIGINALS / f"{entry['id']}{original.suffix.lower()}"
+            kept.parent.mkdir(parents=True, exist_ok=True)
+            manifest["original"] = str(kept)
+            shutil.copy2(original, kept)
+        old = next((ln for ln in baseline_before.splitlines()
+                    if re.match(rf"^\s*- \{{\s*id:\s*{re.escape(entry['id'])}\s*,", ln)), None)
+        if old:
+            manifest["previous_line"] = old
+            _remove_line(s.baseline_yaml, old)
+        _append_artifact(s.baseline_yaml, manifest["line"])
+        if baseline_proposal and baseline_proposal.get("additions"):
+            try:
+                manifest["baseline_additions"] = apply_baseline_proposal(baseline_proposal, s.baseline_yaml)
+            except DiagramBaselineError as e:
+                manifest["baseline_additions"] = {"applied": [], "blocks": [], "error": str(e)}
+        shutil.copy2(source, target)
+        facts = load_baseline(s.baseline_yaml).artifact_index()[entry["file"]]
+        manifest["chunks"], manifest["chunks_replaced"] = ingest_file(target, entry["file"], facts, emb, store, s, stage)
+        stage["at"] = "graph"
+        manifest["traceability"] = reload_graph(graph, s)
+    except Exception as e:
+        undone = _put_back(manifest, baseline_before, stage["at"], emb, store, graph, s)
+        raise IngestRefused(f"{STAGES[stage['at']]} failed ({type(e).__name__}: {e})", undone) from e
     return manifest
+
+
+STAGES = {"baseline": "adding the document to the baseline", "embedding": "reading and embedding the document",
+          "storing": "storing its chunks", "stored": "storing its chunks", "graph": "reloading the graph"}
+
+
+def _put_back(manifest: dict, baseline_before: str, at: str, emb: Embedder, store: VectorStore, graph: GraphStore,
+              s: Settings) -> dict:
+    """Undo an ingest that stopped at stage `at`. Each step is tried on its own, so one that
+    cannot be done (the database that failed is still gone) does not stop the others."""
+    entry, target = manifest["entry"], Path(manifest["file"])
+    did, left = [], []
+
+    def step(what: str, fn) -> None:
+        try:
+            if fn() is not False:
+                did.append(what)
+        except Exception as e:
+            left.append(f"{what}: {type(e).__name__}: {e}")
+
+    def baseline():
+        if s.baseline_yaml.read_text() != baseline_before:
+            s.baseline_yaml.write_text(baseline_before)
+    step("the baseline YAML is as it was before" + (f" ({entry['id']} is still on its previous line)"
+                                                    if manifest.get("previous_line") else f" ({entry['id']} is not in it)"), baseline)
+
+    def files():
+        if manifest.get("previous_file") and Path(manifest["previous_file"]).exists():
+            shutil.copy2(manifest["previous_file"], target)
+        else:
+            target.unlink(missing_ok=True)
+        if manifest.get("original"):
+            Path(manifest["original"]).unlink(missing_ok=True)
+        for kept in manifest.get("previous_originals") or []:
+            (s.documents_dir / ORIGINALS).mkdir(parents=True, exist_ok=True)
+            shutil.move(kept, s.documents_dir / ORIGINALS / Path(kept).name)
+    step("the previous revision's file is back" if manifest.get("previous_file") else "the document file was removed", files)
+
+    if at in ("storing", "stored", "graph"):            # the store was touched; before that the old chunks are still there
+        def chunks():
+            store.delete_source(entry["file"])
+            if manifest.get("previous_file"):
+                facts = load_baseline(s.baseline_yaml).artifact_index()[entry["file"]]
+                ingest_file(target, entry["file"], facts, emb, store, s)
+        step("the previous revision's chunks are back" if manifest.get("previous_file") else "its chunks were removed", chunks)
+        step("the graph was reloaded from the baseline", lambda: reload_graph(graph, s))
+    else:
+        did.append("the search index and the graph were not touched")
+    still_in = _in_baseline(s.baseline_yaml, entry["id"]) and not manifest.get("previous_line")
+    if still_in:
+        left.append(f"{entry['id']} is still in {s.baseline_yaml}")
+    return {"did": did, "left": left, "clean": not left, "stopped_at": at}
+
+
+def _in_baseline(baseline_yaml: Path, doc_id: str) -> bool:
+    return any(re.match(rf"^\s*- \{{\s*id:\s*{re.escape(doc_id)}\s*,", ln) for ln in baseline_yaml.read_text().splitlines())
 
 
 def undo(manifest: dict, store: VectorStore, graph: GraphStore, emb: Embedder | None = None,
@@ -769,6 +846,22 @@ def undo(manifest: dict, store: VectorStore, graph: GraphStore, emb: Embedder | 
             **({"baseline_candidates_note": candidates["why"]} if candidates.get("why") else {}),
             "previous_revision_restored": bool(manifest.get("previous_file")),
             "traceability": reload_graph(graph, s)}
+
+
+def undo_failed_ingestion(state: dict, folder: Path, store: VectorStore, graph: GraphStore, emb: Embedder,
+                          s: Settings = default_settings) -> None:
+    """An ingest that ran but did not put the document in properly (verification: ingestion FAILED) is undone
+    at once, so the baseline never keeps a document that is not really there. A blocked health check is a
+    different result: the document is in, and it stays. Records what it did in `state`."""
+    if state["state"] != "ingestion_failed" or not (folder / "manifest.json").exists() or state.get("undo"):
+        return
+    manifest = json.loads((folder / "manifest.json").read_text())
+    try:
+        res = undo(manifest, store, graph, emb if manifest.get("previous_file") else None, s)
+        state["undo"] = {"by": "automatic: the ingestion failed its verification",
+                         "at": datetime.now(timezone.utc).isoformat(timespec="seconds"), **res}
+    except Exception as e:
+        state["undo_failed"] = f"{type(e).__name__}: {e}"
 
 
 # ── A4 ───────────────────────────────────────────────────────────────────────

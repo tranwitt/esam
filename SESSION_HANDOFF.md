@@ -33,6 +33,14 @@ Branch `feature/word-diagrams-endpoint-failover` (not merged).
   `paged()` for long lists, `kinds()` groups health findings, `find()` + `#finder` search, link indexes on `M`
   (`tracesTo`, `tracedBy`, `verifiedBy`, `verifiesOf`), flow-down per-SSDD `<tbody>` opened on demand. Checked in Chrome with
   a 10,296-vertex snapshot: load 0.7 s (was 2.6 s), 1,900 DOM nodes (was 102,780), no console errors.
+- **Ingest is all or nothing** (`intake.ingest`): any failure after the first change raises `IngestRefused` after
+  `_put_back` (baseline YAML restored from a snapshot first; file and Word original; chunks and graph only if the
+  store was touched, per `ingest_file(..., stage=)`). The tool records `state["ingest_refusal"]` and returns
+  `REFUSED: …`; the run is `ingest_refused` and `runs.awaits_decision` lets it be approved or rejected again (CLI,
+  Cockpit API, decisions list). `intake.undo_failed_ingestion` undoes an `ingestion_failed` run automatically
+  (`state["undo"]`, by "automatic…"); health-blocked runs stay ingested. `runs.verification_lines` holds the
+  report lines. Tests: `tests/test_ingest_all_or_nothing.py`. Before this, a refused embedding left the
+  document's line in the baseline YAML and its file in the documents folder.
 - **"max input length is 8192 tokens" from the embeddings endpoint**: `chunk_markdown` no longer emits a chunk far
   over the size (a table row was kept whole whatever its length; a document laid out in one table cell became one
   120 000-character chunk): anything over `max(4*size, 2000)` characters is cut (`_cut`). `OpenAICompatEmbedder`

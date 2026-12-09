@@ -777,7 +777,7 @@ The last column is what the document belongs to: a subsystem, or for a system-le
 | **Reject**, with a note saying why | Recorded with your name; nothing is ingested. Fix the document and queue it again. |
 | Approve when the recommendation was *DO NOT INGEST* | Tick *Approve against the recommendation* and say why in the note. Both are recorded. An **ontology error can't be approved past**: fix the document instead. |
 
-Approving changes the baseline file (one line is added under `artifacts:`, and its comments and layout are kept) and copies the document into the documents folder. Review it with the baseline owner and put it under configuration control as usual. If an ingest has to be reversed, whoever runs ESAM can undo exactly that ingest (`crew.main undo <run>`).
+Approving changes the baseline file (one line is added under `artifacts:`, and its comments and layout are kept) and copies the document into the documents folder. If the ingest cannot be completed, or fails its verification, it is undone automatically: the baseline file and the documents folder are as they were, the report says why, and the run can be approved again once the cause is fixed. Review it with the baseline owner and put it under configuration control as usual. If an ingest has to be reversed, whoever runs ESAM can undo exactly that ingest (`crew.main undo <run>`).
 
 **Read the verification report** after an approval. "Findings closed" is the point: for example, *"Brake Control ECU has no STD"* and *"SW-SRS-BRK-011: no test case verifies it"* disappear once the test description is in.
 
