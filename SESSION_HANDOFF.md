@@ -70,6 +70,8 @@ Branch `feature/word-diagrams-endpoint-failover` (not merged).
   `health` (integrity check 5 with it in, plus closed/opened/rollup; `health_verification`). States: `verified`,
   `ingested_health_blocked`, `ingestion_failed` (`verification_failed` is only in older run folders).
   `verification_summary` gives the two lines printed by `approve` and put at the top of `verification_report.md`.
+- **`tasks clear --reset-numbers`** / `TaskQueue.reset_numbers()` / `POST /api/tasks/clear {reset_numbers: true}`: next
+  task id = highest remaining + 1 (1 when the list is empty), via `setval` under a table lock. DB tests not run here.
 - **`tasks clear [--status S] [--older-than DAYS] --yes`** removes finished tasks (`TaskQueue.clear`, never queued or
   running; run folders stay). Cockpit: `POST /api/tasks/clear`, button "Clear history…". DB tests written, not run here.
 - **The top-level SSDD belongs to the VARIANT, not the vehicle** (ontology v0.19; v0.20 adds "variant" to the words that mark a system requirement; supersedes the "SSDD on the

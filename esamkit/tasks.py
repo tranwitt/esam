@@ -21,6 +21,7 @@ anything: an `approve` task is the SE's own decision.
     python -m crew.main tasks add review work/inbox/STD-BRK-001.md
     python -m crew.main tasks list
     python -m crew.main tasks clear --yes # remove finished tasks (the history); queued and running ones stay
+    python -m crew.main tasks clear --yes --reset-numbers   # ... and start the task numbers again at 1
     python -m crew.main worker            # loop;  --once: one task and stop
 """
 
@@ -125,6 +126,16 @@ class TaskQueue:
                 return c.execute(f"SELECT count(*) AS n FROM esam_tasks WHERE {where}", params).fetchone()["n"]
             return c.execute(f"DELETE FROM esam_tasks WHERE {where}", params).rowcount
 
+    def reset_numbers(self) -> dict:
+        """Start task numbers again: the next task gets 1 when the list is empty. Tasks still in the
+        list keep their numbers, so with any left the next number is the one after the highest
+        (a number is never given twice). Returns {"next": the next task's number, "kept": tasks left}."""
+        with self._conn() as c, c.transaction():
+            c.execute("LOCK TABLE esam_tasks IN EXCLUSIVE MODE")      # no task is added between reading the highest and setting the next
+            row = c.execute("SELECT count(*) AS kept, COALESCE(max(id), 0) + 1 AS next FROM esam_tasks").fetchone()
+            c.execute("SELECT setval(pg_get_serial_sequence('esam_tasks', 'id'), %s, false)", (row["next"],))
+        return {"next": row["next"], "kept": row["kept"]}
+
     def get(self, task_id: int) -> dict | None:
         with self._conn() as c:
             row = c.execute(f"SELECT {', '.join(_COLS)} FROM esam_tasks WHERE id = %s", (task_id,)).fetchone()
@@ -138,9 +149,19 @@ class TaskQueue:
         return [dict(r) for r in rows]
 
 
-def clear_history(queue, status: str | None = None, older_than_days: float | None = None, yes: bool = False) -> tuple[str, int]:
+def numbering_line(reset: dict) -> str:
+    """What reset_numbers did, in words."""
+    if reset["kept"]:
+        return (f"Task numbers continue at {reset['next']}: {reset['kept']} queued or running task(s) keep their numbers, "
+                "and a number is never given twice.")
+    return "Task numbers start again: the next task is number 1."
+
+
+def clear_history(queue, status: str | None = None, older_than_days: float | None = None, yes: bool = False,
+                  reset_numbers: bool = False) -> tuple[str, int]:
     """`tasks clear`: (what to print, exit code). Without `yes` nothing is removed:
-    the count is shown, and the exit code is 1 when there was something to remove."""
+    the count is shown, and the exit code is 1 when there was something to remove.
+    `reset_numbers` also starts the task numbers again (see TaskQueue.reset_numbers)."""
     if status and status not in FINISHED:
         raise ValueError(f"--status is one of {', '.join(FINISHED)}; queued and running tasks are never cleared")
     statuses = (status,) if status else FINISHED
@@ -148,10 +169,14 @@ def clear_history(queue, status: str | None = None, older_than_days: float | Non
         f" older than {older_than_days:g} days" if older_than_days is not None else "")
     if not yes:
         n = queue.clear(statuses, older_than_days, dry_run=True)
-        return f"{n} {what} would be removed from the task list. Nothing was removed: add --yes to remove them.", 1 if n else 0
+        return (f"{n} {what} would be removed from the task list" + (", and the task numbers would start again" if reset_numbers else "")
+                + ". Nothing was changed: add --yes to do it."), 1 if n or reset_numbers else 0
     n = queue.clear(statuses, older_than_days)
-    return (f"Removed {n} {what} from the task list. Queued and running tasks, and the run folders in "
-            "work/runs/, are untouched."), 0
+    text = (f"Removed {n} {what} from the task list. Queued and running tasks, and the run folders in "
+            "work/runs/, are untouched.")
+    if reset_numbers:
+        text += " " + numbering_line(queue.reset_numbers())
+    return text, 0
 
 
 def worker_name() -> str:

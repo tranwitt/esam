@@ -1567,15 +1567,23 @@ function renderTasks() {
   // Clear the history: finished tasks only, after a second click.
   const finished = T.tasks.filter((t) => ["done", "failed", "cancelled"].includes(t.status)).length;
   const clearBox = $("#task-clear"), clearMsg = h("span.msg", { role: "status" });
+  const open = T.tasks.length - finished;
+  const renumber = h("input", { type: "checkbox", id: "task-renumber" });
   const askClear = () => clearBox.replaceChildren(
     h("span", {}, "Remove every finished task (done, failed, cancelled) from the list? Queued and running tasks and the run folders stay."),
+    h("label.note", { title: open ? "Tasks still in the list keep their numbers, so numbering continues after the highest of them" : "The next task added will be number 1" },
+      renumber, open ? " also restart task numbers (after the highest still in the list)" : " also restart task numbers at 1"),
     h("button.btn.danger", { type: "button", on: { click: async () => {
-      try { const r = await post("api/tasks/clear", {}); await refreshTasks(); $("#task-clear").append(h("span.msg.good", { role: "status" }, `Removed ${r.removed} finished task(s).`)); }
-      catch (e) { clearMsg.className = "msg bad"; clearMsg.textContent = e.message; clearBox.append(clearMsg); } } } }, "Yes, clear"),
+      try {
+        const r = await post("api/tasks/clear", { older_than_days: null, reset_numbers: renumber.checked });
+        await refreshTasks();
+        $("#task-clear").append(h("span.msg.good", { role: "status" }, `Removed ${r.removed} finished task(s).`
+          + (r.numbers ? (r.numbers.kept ? ` Task numbers continue at ${r.numbers.next}.` : " The next task is number 1.") : "")));
+      } catch (e) { clearMsg.className = "msg bad"; clearMsg.textContent = e.message; clearBox.append(clearMsg); } } } }, "Yes, clear"),
     h("button.btn", { type: "button", on: { click: renderTasks } }, "Keep"));
-  clearBox.replaceChildren(...(finished && !SNAPSHOT && T.queue === "ok"
+  clearBox.replaceChildren(...(!SNAPSHOT && T.queue === "ok"
     ? [h("button.btn", { type: "button", id: "task-clear-btn", on: { click: askClear } }, "Clear history…"),
-       h("span.note", {}, `${finished} finished task(s) shown`)] : []));
+       h("span.note", {}, finished ? `${finished} finished task(s) shown` : "no finished task in the list; task numbers can still be restarted")] : []));
 
   $("#run-table").replaceChildren(
     h("thead", {}, h("tr", {}, ...["Run", "Kind", "State", "Document", "Files"].map((c) => h("th", {}, c)))),

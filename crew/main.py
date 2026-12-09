@@ -26,7 +26,7 @@ ESAM crew runner. (Full guide: crew/README.md.)
     # The task list and its worker
     python -m crew.main tasks add review|approve|author|ask ...
     python -m crew.main tasks list | show <id> | cancel <id> | requeue <id>
-    python -m crew.main tasks clear [--status failed] [--older-than DAYS] --yes   # remove finished tasks
+    python -m crew.main tasks clear [--status failed] [--older-than DAYS] [--reset-numbers] --yes   # remove finished tasks
     python -m crew.main worker [--once]
 
     # Admin commands: no agent, no model
@@ -605,7 +605,7 @@ def cmd_tasks(args) -> int:
     if args.action == "clear":
         from esamkit.tasks import clear_history
         try:
-            text, rc = clear_history(q, args.status, args.older_than, args.yes)
+            text, rc = clear_history(q, args.status, args.older_than, args.yes, args.reset_numbers)
         except ValueError as e:
             sys.exit(f"tasks clear: {e}")
         print(text)
@@ -699,6 +699,8 @@ def main() -> None:
     tk.add_argument("--status", default=None, help="list: only this status;  clear: only done, failed or cancelled")
     tk.add_argument("--older-than", type=float, default=None, metavar="DAYS", help="clear: only tasks finished more than DAYS ago")
     tk.add_argument("--yes", action="store_true", help="clear: remove them (without it, only the count is shown)")
+    tk.add_argument("--reset-numbers", action="store_true",
+                    help="clear: also start task numbers again (the next task is 1 when none is left in the list)")
     tk.add_argument("--set", action="append", metavar="KEY=VALUE")
     tk.add_argument("--against-recommendation", action="store_true")
     w = add("worker", cmd_worker, "process the task list")

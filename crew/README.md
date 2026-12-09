@@ -844,11 +844,16 @@ python -m crew.main tasks clear                      # how many would be removed
 python -m crew.main tasks clear --yes                # remove every finished task
 python -m crew.main tasks clear --status failed --yes
 python -m crew.main tasks clear --older-than 30 --yes    # only those finished more than 30 days ago
+python -m crew.main tasks clear --yes --reset-numbers    # and start the task numbers again
 ```
+
+`--reset-numbers` restarts the numbering: with no task left in the list, the next task is number 1. Tasks that
+are still queued or running keep their numbers, so with any left the numbering continues after the highest of
+them; a number is never given twice. Without the option, numbers keep counting up after a clear.
 
 Queued and running tasks are never removed, and the run folders in `work/runs/` (reports, logs) are not touched,
 so *Recent runs* in the Cockpit still shows them. The Cockpit's Tasks tab has the same thing as **Clear history…**
-under the task list. A cleared task cannot be brought back.
+under the task list, with a box to tick for restarting the numbers. A cleared task cannot be brought back.
 
 ## Run logs (same mechanism as the aidev RTOS crew)
 

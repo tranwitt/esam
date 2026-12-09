@@ -176,6 +176,12 @@ def test_clear_history_removes_finished_tasks_only(client, runs_dir, pg_dsn):
     assert client.post("/api/tasks/clear", json={}).json() == {"removed": 2}
     assert [(t["id"], t["status"]) for t in client.get("/api/tasks").json()["tasks"]] == [(ids[2], "queued")]
     assert client.post("/api/tasks/clear", json={"older_than_days": -1}).status_code == 422
+    # with the numbers restarted: one task is still queued, so numbering continues after it
+    got = client.post("/api/tasks/clear", json={"reset_numbers": True}).json()
+    assert got == {"removed": 0, "numbers": {"next": ids[2] + 1, "kept": 1}}
+    client.post(f"/api/tasks/{ids[2]}/cancel")
+    assert client.post("/api/tasks/clear", json={"reset_numbers": True}).json() == {"removed": 1, "numbers": {"next": 1, "kept": 0}}
+    assert client.post("/api/tasks", json={"kind": "ask", "arg": "again", "by": "A. Engineer"}).json()["id"] == 1
 
 
 def test_page_has_the_tasks_tab():

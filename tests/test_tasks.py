@@ -112,3 +112,24 @@ def test_clear_refuses_queued_and_running(q):
         with pytest.raises(ValueError):
             q.clear(bad)
     assert len(q.list()) == 5
+
+
+def test_task_numbers_can_start_again(q):
+    first = [q.add("ask", {"question": str(i)}) for i in range(3)]
+    for _ in first:
+        q.finish(q.claim("w")["id"], True)
+    assert q.clear() == 3
+    assert q.add("ask", {"question": "next"}) == first[-1] + 1               # clearing alone does not restart the numbers
+    q.cancel(first[-1] + 1)
+    q.clear()
+    assert q.reset_numbers() == {"next": 1, "kept": 0}
+    assert q.add("ask", {"question": "a"}) == 1 and q.add("ask", {"question": "b"}) == 2
+
+
+def test_numbers_never_repeat_while_tasks_remain(q):
+    q.reset_numbers()
+    ids = [q.add("ask", {"question": str(i)}) for i in range(4)]             # 1..4
+    q.finish(q.claim("w")["id"], True)                                       # 1 done; 2..4 queued
+    q.clear()
+    assert q.reset_numbers() == {"next": ids[-1] + 1, "kept": 3}             # after the highest still in the list
+    assert q.add("ask", {"question": "new"}) == ids[-1] + 1
