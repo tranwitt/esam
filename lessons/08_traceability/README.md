@@ -49,7 +49,7 @@ python lessons/06_missing_document/run_test.py --only brake-std           # runs
   `unresolved` entry (printed by `load_graph.py`) and stays in the test case's `verifies` property.
 - **Separate from the baseline counts.** The baseline still loads to exactly 22 vertices / 24 edges (the
   idempotency check); traceability adds 21 requirements (5 system, read from the SSDD; 16 software, read from the two SRSs) and 57
-  edges on top. A software requirement hangs one level below a system requirement by a `DERIVED_FROM` link: 12 of
+  edges on top. A software requirement hangs one level below a system requirement by a `TRACES_TO` link: 12 of
   them, leaving five cluster requirements with no system requirement (their system has no SSDD).
 
 `tests/test_traceability.py` covers parsing, loading, revision replacement, the typo report and the prompt.

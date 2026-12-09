@@ -27,7 +27,7 @@
 
 metadata:
   name: "ESAM ontology"
-  version: "0.22"
+  version: "0.23"
   owner: "SE team"
   standards:
     - "MIL-STD-881F Appendix G: WBS structure and codes"
@@ -226,7 +226,7 @@ classes:
       verification: { type: text_list, values: verification_method, description: "Verification: I, A, D or T (DI-IPSC-81433A 4)" }
       safety: { type: enum, values: software_criticality, description: "Safety: the SwCI, MIL-STD-882E Table V" }
       timing: { type: text, description: "Timing: a value with units, e.g. '20 ms max'" }
-      traces_to: { type: text_list, description: "Traces to: parent ids (DI-IPSC-81433A 5.a). A parent that is a requirement (the system requirement a software requirement derives from) becomes a DERIVED_FROM link; a parent that is a document ('SSDD-LTV-001 §4') becomes a SOURCED_FROM link to it" }
+      traces_to: { type: text_list, description: "Traces to: parent ids (DI-IPSC-81433A 5.a). A parent that is a requirement (the system requirement a software requirement traces to) becomes a TRACES_TO link; a parent that is a document ('SSDD-LTV-001 §4') becomes a SOURCED_FROM link to it" }
       basis: { type: text_list, description: "Basis: standard clauses from the standards library" }
   TestCase:
     description: "One test case in an STD, read from its 'TC-…' heading and fixed fields."
@@ -264,7 +264,7 @@ relationships:
   SPECIFIED_IN:  { from: [Requirement, TestCase], to: [DesignArtifact], meaning: "item is stated in document" }
   ALLOCATED_TO:  { from: [Requirement], to: [Subsystem, System, Variant], meaning: "requirement is met by what its document is attached to: a software requirement by the SRS's subsystem, a system requirement by the SSDD's system or variant" }
   SOURCED_FROM:  { from: [Requirement], to: [DesignArtifact], meaning: "requirement cites that document as its source (a document on its Traces to: line, e.g. 'SSDD-LTV-001 §4'); the link carries the sections cited" }
-  DERIVED_FROM:  { from: [Requirement], to: [Requirement], meaning: "a software requirement (SRS) is derived from a system requirement (SSDD) and sits one level below it; stated on the Traces to: (or Derived from:) line of either, stored software requirement -> system requirement" }
+  TRACES_TO:     { from: [Requirement], to: [Requirement], meaning: "a software requirement (SRS) traces to a system requirement (SSDD) and sits one level below it; stated on the Traces to: line of either, stored software requirement -> system requirement" }
 
 # ── Kinds of documents ───────────────────────────────────────────────────────
 # standard:  where the name comes from.
@@ -367,8 +367,8 @@ placement:
 #     ("the ECU software shall"). Add your programme's own words below.
 requirement_classification:
   # The levels, highest first. A requirement sits ONE LEVEL BELOW a requirement of the level before
-  # its own: every software requirement is joined to the system requirement it derives from by a
-  # DERIVED_FROM link (software -> system). Either document may state the link on a `Traces to:` line:
+  # its own: every software requirement is joined to the system requirement it traces to by a
+  # TRACES_TO link (software -> system). Either document may state the link on a `Traces to:` line:
   # the software requirement names its system requirement, or the system requirement names the SRS
   # requirements that implement it. A software requirement joined to none is reported by the document
   # review, by the check of a drafted SRS (an error) and by the health report.

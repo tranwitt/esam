@@ -406,7 +406,7 @@ judges the wording. A type the ontology does not have (say `OCD-…`) is stopped
 | Type | What the review sets against the baseline and the graph |
 |---|---|
 | every type | Has it sections and text? Every system, subsystem and function id it names is in the baseline; every document and requirement it cites exists. Requirements already derived from it (`SOURCED_FROM`) with the sections they cite: a new revision that no longer has a cited section is an issue |
-| `srs` | Every requirement with its level (system / software), what it traces to and derives from, duplicates, missing "shall" |
+| `srs` | Every requirement with its level (system / software), what it traces to and the documents it cites, duplicates, missing "shall" |
 | `std` | Every test case with its method and pass criteria beside the text of each requirement it verifies; what stays untested |
 | `icd` | The owner's interfaces in the baseline and whether the text defines each message; messages (PGNs) it defines that the baseline has no interface for. An interface the baseline says this document defines, and it does not mention, is an issue |
 | `sdd` | The subsystem's functions the design mentions and does not; which of the subsystem's requirements it cites |
@@ -660,10 +660,10 @@ in SRS-BRK-001:
   Traces to: SYS-SSDD-SUSP-040
 ```
 
-**A software requirement is derived from a system requirement** and sits one level below it. The ontology gives
+**A software requirement traces to a system requirement** and sits one level below it. The ontology gives
 the order (`requirement_classification.order: [system, software]`; `tier` 1 and 2). The two are joined by one
-`DERIVED_FROM` link, software requirement → system requirement (`SW-SRS-BRK-012 —DERIVED_FROM→ SYS-SSDD-SUSP-040`),
-and **either document may state it** on a `Traces to:` line (`Derived from:` is read the same way): the software
+`TRACES_TO` link, software requirement → system requirement (`SW-SRS-BRK-012 —TRACES_TO→ SYS-SSDD-SUSP-040`),
+and **either document may state it** on a `Traces to:` line: the software
 requirement names its system requirement, or the system requirement names the SRS requirements that implement
 it (both shown above). A document reloaded on its own gets back the links the other document states.
 
@@ -697,9 +697,9 @@ system requirement at the ICD it was derived from:
   Traces to: SYS-SSDD-SUSP-042, SSDD-SUSP-001 §4
 ```
 
-gives `SW-SRS-BRK-031 —DERIVED_FROM→ SYS-SSDD-SUSP-042` and `—SOURCED_FROM→ SSDD-SUSP-001` (§4), beside its
+gives `SW-SRS-BRK-031 —TRACES_TO→ SYS-SSDD-SUSP-042` and `—SOURCED_FROM→ SSDD-SUSP-001` (§4), beside its
 `ALLOCATED_TO → SUB-BRK-ECU`. `verified_by SSDD-SUSP-001` (the crew tool) lists the requirements derived from a
-document, and the Cockpit shows "Derived from" on the requirement and "Requirements derived from it" on the
+document, and the Cockpit shows "Source documents" on the requirement and "Requirements that cite it as a source" on the
 document.
 
 - A link is made only to a document the baseline lists; one cited but not ingested yet is reported by the review

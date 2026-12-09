@@ -8,7 +8,7 @@ graph and vector stores) rather than its own SQL, and is grown one tab at a time
 |---|---|---|
 | **Dashboard** | Node/link counts; document coverage per subsystem (every document of a type is listed, with its part and any missing parts for a multi-part document), using the **ontology's rules** for what each subsystem must have (missing documents on safety-critical subsystems in red; "not required" where no rule applies); **system-level documents**: those attached to a variant or to one system (an SSDD; which types may is the ontology's `attaches_to`, shown on the Ontology tab), with what they are attached to and its WBS code; interfaces with confirmed/candidate status; **Checks**: the latest run of each automated check (lesson 06's missing-document test), with before/after answers | ✅ |
 | **Graph** | The baseline three ways: **Tree** (collapsible outline), **Tree + interfaces** (left-to-right tree with the J1939 links drawn as arcs across it), **Network** (force-directed, draggable). Click any node for where it sits, its properties, what it contains, its interfaces and its document gaps. | ✅ |
-| **Requirements** (Dashboard) | Five headline numbers, then the **flow-down table**: each SSDD, each system requirement it states, and beside it the software requirements (from the SRSs) derived from it, with their subsystem and whether a test case verifies them. A system requirement with nothing derived from it is marked, and software requirements derived from nothing are boxed underneath, by SRS, with the likely reason ("Vehicle Electronics has no SSDD that states system requirements"). Below: per system, variant or subsystem how many requirements a test case verifies, and the untested list | ✅ |
+| **Requirements** (Dashboard) | Five headline numbers, then the **flow-down table**: each SSDD, each system requirement it states, and beside it the software requirements (from the SRSs) that trace to it, with their subsystem and whether a test case verifies them. A system requirement with nothing tracing to it is marked, and software requirements that trace to nothing are boxed underneath, by SRS, with the likely reason ("Vehicle Electronics has no SSDD that states system requirements"). Below: per system, variant or subsystem how many requirements a test case verifies, and the untested list | ✅ |
 | **Ontology** | The SE vocabulary file: its path (with a copy button), version, owner, whether the baseline passes it, and its document types, rules, classes, links, allowed values and placement. Warns when the file has changed since the Cockpit loaded it | ✅ |
 | **Health report** (Dashboard, top) | The six checks in SE manual §5.2: required documents (rules), interfaces, awaiting review, traceability, integrity (blocks approval), roll-up up the tree | ✅ |
 | Query | Natural-language questions via the lesson 05 hybrid | planned |
@@ -71,7 +71,7 @@ test cases (a 10,000-vertex graph opens in under a second, with about 2,000 page
 
 - *Graph.* A document with more than 12 requirements or test cases is drawn as its document plus one stack
   ("+ 4,988 more software requirements"). Select a requirement or a test case and it is drawn with what it is
-  linked to: the system requirement it derives from, the software requirements derived from it, its test
+  linked to: the system requirement it traces to, the software requirements that trace to it, its test
   cases. Click a stack to list its entries in the panel. A document of up to 400 entries can be drawn in full
   from its panel ("Draw all 137").
 - *Find.* The box beside the view switch finds any node, folded or not, by id or by words in its text, and
@@ -81,8 +81,8 @@ test cases (a 10,000-vertex graph opens in under a second, with about 2,000 page
 - *Health report.* A check with more than 30 findings shows them by kind, with a count ("500 × system
   requirement: no test case verifies it"); open a kind to page through its findings.
 - *Flow-down.* With more than 60 system requirements, each SSDD is one row saying how many it states and how
-  many have no software requirement derived; **Show** opens it 25 at a time, and a checkbox keeps only the
-  ones with nothing derived.
+  many have no software requirement tracing to them; **Show** opens it 25 at a time, and a checkbox keeps only the
+  ones with nothing tracing to them.
 
 **Clear history…** under the task list removes every finished task (done, failed, cancelled) after a second
 click; queued and running tasks and the run folders stay.
@@ -92,9 +92,9 @@ verification** (does the integrity check pass with it in). The state reads *inge
 *ingested · health blocked* or *ingestion failed*.
 
 **Requirements on the Graph tab.** System requirements hang under their SSDD and software requirements under
-their SRS. In *Tree + interfaces* a brown curve joins each software requirement to the system requirement it is
-derived from; click a requirement and its links and the requirements at their other end stand out. In *Tree*
-each requirement row says `← SYS-SSDD-…` (what it is derived from), `→ N software requirements`, or that it has
-none. The details panel lists "Derived from system requirement" / "Software requirements derived from it", and
-for a document the system requirements it states with how many are derived from each. The Ontology tab has a
+their SRS. In *Tree + interfaces* a brown curve joins each software requirement to the system requirement it
+traces to; click a requirement and its links and the requirements at their other end stand out. In *Tree*
+each requirement row says `← SYS-SSDD-…` (what it traces to), `→ N software requirements`, or that it has
+none. The details panel lists "Traces to system requirement" / "Software requirements that trace to it", and
+for a document the system requirements it states with how many trace to each. The Ontology tab has a
 *Requirement levels* section: which document states which level, the id form, and how the two are joined.

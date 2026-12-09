@@ -266,7 +266,7 @@ b2_draft_srs:
        those stated for what this subsystem is part of first. A software
        requirement sits ONE LEVEL BELOW a system requirement: every software
        requirement lists, in its Traces to, the id of the system requirement it
-       derives from, chosen from that list by what the two say. A draft where a
+       traces to, chosen from that list by what the two say. A draft where a
        software requirement names none is in error. If no listed system
        requirement supports a software requirement the sources call for, do not
        invent one and do not pick an unrelated one: write the software

@@ -62,7 +62,7 @@ def test_ids_run_to_five_digits():
             "## TC-BRK-10011 — A test\n\nVerifies: SW-SRS-BRK-12345.\n")
     reqs = trace.read_requirements(text, "SRS-BRK-001", "SUB-BRK-ECU")
     assert reqs.vertices[0].props["id"] == "SW-SRS-BRK-12345"
-    assert ("SW-SRS-BRK-12345", "SYS-SSDD-SUSP-1040", "DERIVED_FROM") in {(e.from_eid, e.to_eid, e.type) for e in reqs.edges}
+    assert ("SW-SRS-BRK-12345", "SYS-SSDD-SUSP-1040", "TRACES_TO") in {(e.from_eid, e.to_eid, e.type) for e in reqs.edges}
     cases = trace.read_test_cases(text, "STD-BRK-001")
     assert cases.vertices[0].props["id"] == "TC-BRK-10011"
     assert ("TC-BRK-10011", "SW-SRS-BRK-12345", "VERIFIES") in {(e.from_eid, e.to_eid, e.type) for e in cases.edges}
@@ -78,7 +78,7 @@ def test_thousands_of_requirements_load_and_link(big):
     reqs = [v for v in snap["vertices"] if v["label"] == "Requirement"]
     assert sum(v["props"]["source_artifact"] == "SRS-BIG-001" for v in reqs) == N
     assert sum(v["props"]["source_artifact"] == "SSDD-BIG-001" for v in reqs) == N // 10
-    derived = [e for e in snap["edges"] if e["type"] == "DERIVED_FROM" and e["from_eid"].startswith("SW-SRS-BIG-")]
+    derived = [e for e in snap["edges"] if e["type"] == "TRACES_TO" and e["from_eid"].startswith("SW-SRS-BIG-")]
     verifies = [e for e in snap["edges"] if e["type"] == "VERIFIES" and e["to_eid"].startswith("SW-SRS-BIG-")]
     assert len(derived) == N and len(verifies) == N - N // 20
     assert f"SW-SRS-BIG-{N + 9}" in {v["eid"] for v in reqs}                 # a four-digit id

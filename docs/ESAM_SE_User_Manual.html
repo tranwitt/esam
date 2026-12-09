@@ -1507,7 +1507,7 @@ Pass criteria: …
 <tr>
 <td data-label="Item"><strong>Requirement</strong></td>
 <td data-label="Read from">Each requirement line in an SRS (a <strong>software</strong> requirement, <code>SW-SRS-…</code>) or in an SSDD (a <strong>system</strong> requirement, <code>SYS-SSDD-…</code>). The document decides which: a system requirement is made only from an SSDD, and an SRS holds software requirements only; one written in the wrong document is reported (<a class="xref" href="#94-in-an-srs-an-attribute-line-under-each-requirement" data-tip="§9.4 In an SRS: an attribute line under each requirement">§9.4</a>)</td>
-<td data-label="Linked to"><em>specified in</em> its document; <em>allocated to</em> what the document is attached to (the SRS's subsystem; the SSDD's system or variant); a software requirement is <strong>derived from</strong> a system requirement and sits one level below it: one <em>derived from</em> link joins them, written on the <code>Traces to:</code> (or <code>Derived from:</code>) line of either, and a software requirement joined to none is reported by the review, the draft check (an error) and the health report</td>
+<td data-label="Linked to"><em>specified in</em> its document; <em>allocated to</em> what the document is attached to (the SRS's subsystem; the SSDD's system or variant); a software requirement <strong>traces to</strong> a system requirement and sits one level below it: one <em>traces to</em> link joins them, written on the <code>Traces to:</code> line of either, and a software requirement joined to none is reported by the review, the draft check (an error) and the health report</td>
 </tr>
 <tr>
 <td data-label="Item"><strong>Test case</strong></td>
@@ -1546,7 +1546,7 @@ Pass criteria: …
 </table></div>
 </div><div class="sub"><h3 id="103-where-you-see-it">10.3 Where you see it<a class="hlink" href="#103-where-you-see-it" aria-label="Link to this section">#</a></h3>
 <ul>
-<li><strong>SE Cockpit Dashboard, Requirements:</strong> the flow-down table (each system requirement of an SSDD with the software requirements derived from it, and the software requirements derived from nothing), then per system or subsystem how many requirements are verified, plus the list of untested requirements. For SYNTH-LTV today: <strong>0 of 21 verified</strong> (5 system, 16 software), because no test description exists yet. When the Brake ECU's STD is added, four of its nine software requirements become verified.</li>
+<li><strong>SE Cockpit Dashboard, Requirements:</strong> the flow-down table (each system requirement of an SSDD with the software requirements that trace to it, and the software requirements that trace to nothing), then per system or subsystem how many requirements are verified, plus the list of untested requirements. For SYNTH-LTV today: <strong>0 of 21 verified</strong> (5 system, 16 software), because no test description exists yet. When the Brake ECU's STD is added, four of its nine software requirements become verified.</li>
 <li><strong>SE Cockpit Graph tab:</strong> requirements sit under their SRS and test cases under their STD. Selecting a requirement shows what verifies it, or &quot;no test case verifies this&quot;.</li>
 <li><strong>Answers to questions:</strong> asked &quot;How is SW-SRS-BRK-011 verified?&quot;, ESAM now checks the requirement itself, not just whether an STD exists, and reports <em>&quot;no test case verifies SW-SRS-BRK-011&quot;</em> when that is the case. Once the STD exists, it names TC-BRK-011 and its document.</li>
 </ul>

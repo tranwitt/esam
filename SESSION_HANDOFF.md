@@ -31,7 +31,7 @@ Branch `feature/word-diagrams-endpoint-failover` (not merged).
   cases into a `Stack` pseudo-node when it has more than `BIG` (12), keeping the selection and what it links to
   (`inFocus`); tree, combined and network draw from `V` (network from an unfocused model, links re-pointed at stacks).
   `paged()` for long lists, `kinds()` groups health findings, `find()` + `#finder` search, link indexes on `M`
-  (`derivedFrom/To`, `verifiedBy`, `verifiesOf`), flow-down per-SSDD `<tbody>` opened on demand. Checked in Chrome with
+  (`tracesTo`, `tracedBy`, `verifiedBy`, `verifiesOf`), flow-down per-SSDD `<tbody>` opened on demand. Checked in Chrome with
   a 10,296-vertex snapshot: load 0.7 s (was 2.6 s), 1,900 DOM nodes (was 102,780), no console errors.
 - **Scale (thousands of requirements per document)**: requirement and test-case numbers are 3–5 digits (010–99999;
   `ID_FORM`, `_REQUIREMENT`, `_TC_HEAD`, `DOC_ID`, ontology v0.22). `esamkit/compact.py` cuts what tools hand to agents
@@ -185,17 +185,18 @@ Branch `feature/word-diagrams-endpoint-failover` (not merged).
   run gives but NOT run against a database. Sample corpus now reports V-001 and SYS-VETR as missing an SSDD.
 - **Cockpit reworked for the SSDD/SRS split** (`cockpit/static/index.html` only; payload unchanged): Dashboard
   "Requirements" panel (`#reqstats`, `#flowtable`, `#flowloose`, `renderFlowDown`), captions and a "System
-  requirements it states" column on the system-level tables, Graph: per-line column heads, `path.derived`
+  requirements it states" column on the system-level tables, Graph: per-line column heads, `path.traced`
   curves with `is-rel` highlighting on select, `flowNote` on outline rows, tidier details (`HIDE`, `LABEL`),
   Ontology "Requirement levels" section. CHECKED IN A REAL BROWSER this time: google-chrome + Playwright are
   in the sandbox; a page with the sample corpus baked in was built with an in-memory graph (no database) and
   screenshotted on every tab, with older snapshots too, console clean. The live `/api/cockpit` path (FastAPI +
   PostgreSQL) was NOT run.
-- **The software -> system link is `DERIVED_FROM`** (ontology v0.18; it was `TRACES_TO`, which older bullets
-  still say). Same direction and rules; `Derived from:` on an attribute line is read as `Traces to:`. Cockpit
-  headings: "Derived from system requirement", "Software requirements derived from it", and "Source documents"
-  for SOURCED_FROM. The crew `verified_by` tool returns `derived_from_system_requirements` /
-  `software_requirements_derived_from_it`. A database loaded before this still holds `TRACES_TO` edges until
+- **The software -> system link is `TRACES_TO`** (ontology v0.23). It was called `DERIVED_FROM` from v0.18 to
+  v0.22 and was renamed back; same direction and rules. `Derived from:` on an attribute line is still read as
+  `Traces to:` but is no longer documented. Cockpit headings: "Traces to system requirement", "Software
+  requirements that trace to it", and "Source documents" for SOURCED_FROM. The crew `verified_by` tool returns
+  `traces_to` / `traced_by`; `load_traceability` returns the count as `traces` (the `derived` key is gone). A
+  database loaded while the link was `DERIVED_FROM` holds edges under that name until
   `python -m crew.main graph reload`.
 - **System requirements come only from an SSDD; an SRS holds software requirements only** (ontology v0.17;
   this SUPERSEDES the `SYS-SRS-…` layout described in older bullets below). `requirement_classification.stated_in:

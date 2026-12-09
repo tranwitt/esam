@@ -23,7 +23,7 @@ def test_requirements_read_from_srs():
         ("SPECIFIED_IN", "SRS-BRK-001"), ("ALLOCATED_TO", "SUB-BRK-ECU")}      # its system requirement names it, in the SSDD
     r012 = next(v.props for v in ex.vertices if v.eid == "SW-SRS-BRK-012")
     assert r012["traces_to"] == ["SYS-SSDD-SUSP-040"] and "Traces to" not in r012["text"]
-    assert ("SW-SRS-BRK-012", "SYS-SSDD-SUSP-040", "DERIVED_FROM") in {(e.from_eid, e.to_eid, e.type) for e in ex.edges}
+    assert ("SW-SRS-BRK-012", "SYS-SSDD-SUSP-040", "TRACES_TO") in {(e.from_eid, e.to_eid, e.type) for e in ex.edges}
 
 
 def test_test_cases_read_from_std():

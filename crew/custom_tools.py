@@ -263,8 +263,8 @@ class RequirementInput(BaseModel):
 class VerifiedByTool(WorkbenchTool):
     name: str = "verified_by"
     description: str = ("The requirement's text, its level (system or software), the test cases that verify it "
-                        "(none = untested), and its trace: the system requirements it derives from, the "
-                        "software requirements that derive from it, and the documents it was derived from "
+                        "(none = untested), and its trace: the system requirements it traces to, the "
+                        "software requirements that trace to it, and the documents it was derived from "
                         "(e.g. a system or variant SSDD section). Given a DOCUMENT id instead (SSDD-LTV-001), "
                         "the requirements derived from that document and the subsystem each is allocated to.")
     args_schema: type[BaseModel] = RequirementInput
@@ -280,14 +280,14 @@ class VerifiedByTool(WorkbenchTool):
                           "note": None if found else "no requirement names this document on its Traces to: line"})
         if not req:
             return f"{requirement_id} is not a requirement in the graph."
-        edges = [e for e in g.snapshot()["edges"] if e["type"] == "DERIVED_FROM"]
+        edges = [e for e in g.snapshot()["edges"] if e["type"] == "TRACES_TO"]
         return _dump({"requirement": requirement_id, "level": req["props"].get("level") or level_of_id(requirement_id) or "system",
                       "level_decided_by": req["props"].get("level_source"),
                       "text": req["props"].get("text"), "allocated_to": req["props"].get("subsystem"),
                       "document": req["props"].get("source_artifact"), "verified_by": g.verified_by(requirement_id),
-                      # DERIVED_FROM links run software -> system
-                      "derived_from_system_requirements": sorted(e["to_eid"] for e in edges if e["from_eid"] == requirement_id),
-                      "software_requirements_derived_from_it": sorted(e["from_eid"] for e in edges if e["to_eid"] == requirement_id),
+                      # TRACES_TO links run software -> system
+                      "traces_to": sorted(e["to_eid"] for e in edges if e["from_eid"] == requirement_id),
+                      "traced_by": sorted(e["from_eid"] for e in edges if e["to_eid"] == requirement_id),
                       # the documents on its Traces to: line
                       "derived_from_documents": sources_of(g.snapshot(), requirement_id)})
 

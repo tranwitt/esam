@@ -6,7 +6,7 @@ SRS and SSDD and the test cases out of each STD (no AI), and adds:
 
     Requirement ──SPECIFIED_IN──► its document (SRS or SSDD)
     Requirement ──ALLOCATED_TO──► what that document is attached to
-    Requirement ──DERIVED_FROM──► Requirement   (software -> system)
+    Requirement ──TRACES_TO──► Requirement   (software -> system)
     Requirement ──SOURCED_FROM──► a document named on its `Traces to:` line
     TestCase    ──SPECIFIED_IN──► its STD
     TestCase    ──VERIFIES──────► Requirement
@@ -20,7 +20,7 @@ The id, a `Level:` attribute and the wording ("the software shall") are
 cross-checks. When one disagrees with the document it is kept as
 `level_expected`, and the review reports a requirement in the wrong document.
 
-Derivation. A software requirement sits one level below a system requirement.
+Tracing. A software requirement sits one level below a system requirement.
 The link is written on the `Traces to:` line of either one and always stored
 software -> system.
 
@@ -69,7 +69,7 @@ _REQUIREMENT = re.compile(r"^((SYS|SW)-)?(SRS|SSDD)-[A-Z0-9]+-(?:0[1-9]\d|[1-9]\
 _DOC_REF = re.compile(rf"(?P<doc>{ID_FORM})(?:\s*§\s*(?P<sec>\d+(?:\.\d+)*))?")
 # The attribute line under a requirement:
 #   Safety: SwCI 2 | Timing: 20 ms max | Verification: T | Traces to: SSF-ENG-01 | Basis: MIL-STD-882E 4.4.2
-# `Derived from:` means the same as `Traces to:`. `Original id:` is the id the source document gave it (esamkit/restructure.py).
+# `Derived from:` is still read as `Traces to:`. `Original id:` is the id the source document gave it (esamkit/restructure.py).
 _ATTR = re.compile(r"^(?P<key>Safety|Timing|Verification|Traces to|Derived from|Basis|Level|Original id):\s*(?P<value>.*)$", re.I)
 _LISTS = {"traces_to", "basis", "verification"}
 _SAME_AS = {"derived_from": "traces_to"}
@@ -271,9 +271,9 @@ def read_requirements(text: str, artifact_id: str, subsystem: str, rules: dict |
             named = [p for p in dict.fromkeys(p for ref in cur["attrs"].get("traces_to", []) for p in _ID.findall(ref))
                      if p != cur["id"]]
             if level_above(level, rules):
-                out.edges += [Edge(cur["id"], p, "DERIVED_FROM") for p in named]
+                out.edges += [Edge(cur["id"], p, "TRACES_TO") for p in named]
             else:
-                out.edges += [Edge(p, cur["id"], "DERIVED_FROM") for p in named
+                out.edges += [Edge(p, cur["id"], "TRACES_TO") for p in named
                               if _REQUIREMENT.match(p) and level_above(level_of_id(p, rules), rules) == level]
             # Documents on the Traces to: line, with the sections cited.
             cited: dict[str, list[str]] = {}
@@ -357,10 +357,10 @@ def extract(baseline: Baseline, documents_dir: Path, only: set[str] | None = Non
 
 
 def kept_links(edges: list[Edge], known: set[str], requirement_ids: set[str], document_ids: set[str]) -> list[Edge]:
-    """The links that go into the graph, each once: both ends exist, a DERIVED_FROM
+    """The links that go into the graph, each once: both ends exist, a TRACES_TO
     joins two requirements and a SOURCED_FROM ends at a document."""
     kept = [e for e in edges if e.to_eid in known and e.from_eid in known
-            and (e.type != "DERIVED_FROM" or (e.to_eid in requirement_ids and e.from_eid in requirement_ids))
+            and (e.type != "TRACES_TO" or (e.to_eid in requirement_ids and e.from_eid in requirement_ids))
             and (e.type != "SOURCED_FROM" or e.to_eid in document_ids)]
     seen: set = set()
     return [e for e in kept if not ((key := (e.from_eid, e.type, e.to_eid)) in seen or seen.add(key))]
@@ -376,7 +376,7 @@ def load_traceability(graph: GraphStore, baseline: Baseline, documents_dir: Path
         # A link to one of these requirements may be written in a document that is not being reloaded: read those too.
         mine = {v.eid for v in ex.vertices}
         have = {(e.from_eid, e.type, e.to_eid) for e in ex.edges}
-        ex.edges += [e for e in extract(baseline, documents_dir).edges if e.type in ("DERIVED_FROM", "VERIFIES")
+        ex.edges += [e for e in extract(baseline, documents_dir).edges if e.type in ("TRACES_TO", "VERIFIES")
                      and (e.from_eid in mine or e.to_eid in mine) and (e.from_eid, e.type, e.to_eid) not in have]
     sources = {v.props["source_artifact"] for v in ex.vertices} | (only or set())
     for src in sources:
@@ -395,8 +395,7 @@ def load_traceability(graph: GraphStore, baseline: Baseline, documents_dir: Path
     by_level = lambda level: sum(v.label == "Requirement" and v.props.get("level") == level for v in ex.vertices)  # noqa: E731
     return {"requirements": sum(v.label == "Requirement" for v in ex.vertices),
             "system_requirements": by_level("system"), "software_requirements": by_level("software"),
-            "traces": sum(e.type == "DERIVED_FROM" for e in edges),  # same number as `derived`; older name
-            "derived": sum(e.type == "DERIVED_FROM" for e in edges),
+            "traces": sum(e.type == "TRACES_TO" for e in edges),
             "sourced": sum(e.type == "SOURCED_FROM" for e in edges), "sources_not_in_graph": not_in_graph,
             "test_cases": sum(v.label == "TestCase" for v in ex.vertices),
             "verifies": sum(e.type == "VERIFIES" for e in edges), "unresolved": unresolved}

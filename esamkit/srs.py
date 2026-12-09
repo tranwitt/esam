@@ -173,7 +173,7 @@ def system_requirements_for(graph, owner: str) -> list[dict]:
         above.append(cur)
     under: dict[str, list[str]] = {}
     for e in snap["edges"]:
-        if e["type"] == "DERIVED_FROM":
+        if e["type"] == "TRACES_TO":
             under.setdefault(e["to_eid"], []).append(e["from_eid"])
     rows = [{"id": v["eid"], "text": v["props"].get("text", ""), "document": v["props"].get("source_artifact"),
              "allocated_to": v["props"].get("subsystem"), "traced_by": sorted(under.get(v["eid"], []))}
