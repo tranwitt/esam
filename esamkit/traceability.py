@@ -69,33 +69,104 @@ _REQUIREMENT = re.compile(r"^((SYS|SW)-)?(SRS|SSDD)-[A-Z0-9]+-(?:0[1-9]\d|[1-9]\
 _DOC_REF = re.compile(rf"(?P<doc>{ID_FORM})(?:\s*§\s*(?P<sec>\d+(?:\.\d+)*))?")
 # The attribute line under a requirement:
 #   Safety: SwCI 2 | Timing: 20 ms max | Verification: T | Traces to: SSF-ENG-01 | Basis: MIL-STD-882E 4.4.2
-# `Derived from:` is still read as `Traces to:`. `Original id:` is the id the source document gave it (esamkit/restructure.py).
-_ATTR = re.compile(r"^(?P<key>Safety|Timing|Verification|Traces to|Derived from|Basis|Level|Original id):\s*(?P<value>.*)$", re.I)
+# `Original id:` is the id the source document gave it (esamkit/restructure.py). Other names a document may
+# use for the same thing are read too ("Parent:", "Verification method:", "Derived from:").
+_KEYS = {"safety": "safety", "swci": "safety", "criticality": "safety", "timing": "timing",
+         "verification": "verification", "verification method": "verification", "qualification method": "verification",
+         "traces to": "traces_to", "trace to": "traces_to", "traced to": "traces_to", "trace": "traces_to",
+         "traceability": "traces_to", "parent": "traces_to", "parent requirement": "traces_to", "derived from": "traces_to",
+         "basis": "basis", "level": "level", "original id": "original_id"}
+_KEY = "(?:" + "|".join(k.replace(" ", r"\s+") for k in sorted(_KEYS, key=len, reverse=True)) + ")"
+_EXACT_KEYS = {"safety", "timing", "verification", "traces to", "basis", "level", "original id"}
+_B = r"(?:\*\*|__)?"                                                 # a bold marker, or none
+# Key, then ":" (or "=", or a dash with spaces round it), then the value. Bold keys are accepted.
+_ATTR = re.compile(rf"^{_B}(?P<key>{_KEY})\s*{_B}\s*(?P<sep>:|=|\s[-–—]\s)\s*{_B}\s*(?P<value>.*)$", re.I)
+_NEXT_ATTR = re.compile(rf"\s*[;,]\s*(?={_B}{_KEY}\s*{_B}\s*[:=])", re.I)     # "Verification: T; Traces to: …"
+_ATTR_START = re.compile(rf"(?:(?<=[.;|)])|^)\s*{_B}{_KEY}\s*{_B}\s*[:=]", re.I)
 _LISTS = {"traces_to", "basis", "verification"}
-_SAME_AS = {"derived_from": "traces_to"}
 
 
 def read_attributes(line: str) -> dict | None:
     """The attributes on one attribute line, or None if it isn't one."""
-    parts = [p.strip() for p in line.strip().split("|")]
+    parts = [q.strip() for p in line.strip().split("|") for q in _NEXT_ATTR.split(p.strip())]
     found = [_ATTR.match(p) for p in parts]
     if not parts or not all(found):
         return None
     out = {}
     for m in found:
-        key, value = m["key"].lower().replace(" ", "_"), m["value"].strip().rstrip(".")
-        key = _SAME_AS.get(key, key)
+        key, value = _KEYS[" ".join(m["key"].lower().split())], m["value"].strip().rstrip(".")
         if key in _LISTS:           # both lines on one requirement add up
-            out[key] = out.get(key, []) + [v.strip() for v in re.split(r"[,;]", value) if v.strip() and v.strip() not in out.get(key, [])]
+            values = [v.strip() for v in re.split(r"[,;/]" if key == "verification" else r"[,;]", value) if v.strip()]
+            if key == "verification":   # "Test" is T
+                values = [_METHOD_WORDS.get(v.lower(), v) for v in values]
+            out[key] = out.get(key, []) + [v for v in dict.fromkeys(values) if v not in out.get(key, [])]
         else:
             out[key] = value
     return out
+
+
+_METHOD_WORDS = {"test": "T", "analysis": "A", "inspection": "I", "demonstration": "D"}
+_PLAUSIBLE = {"verification": re.compile(r"^(?:[IADT]|test|analysis|inspection|demonstration)$", re.I),
+              "traces_to": re.compile(r"\d"), "basis": re.compile(r"\d"), "timing": re.compile(r"\d"),
+              "safety": re.compile(r"\d|swci|none|n/a", re.I), "level": re.compile(r"^(system|software)\b", re.I)}
+
+
+def _plausible(attrs: dict) -> bool:
+    """Do the values look like attribute values? Asked of a line that is not indented under its requirement,
+    so that a paragraph such as "Verification: see section 4" is not taken for one."""
+    return all(all(rule.search(v) for v in (value if isinstance(value, list) else [value]))
+               for key, value in attrs.items() if (rule := _PLAUSIBLE.get(key)))
+
+
+def _exact_attributes(line: str) -> bool:
+    """Is this attribute line in the documented form: two-space indent, `Key: value | Key: value`?"""
+    return line.startswith("  ") and all(
+        (m := re.match(r"^([A-Za-z ]+): ", p.strip())) and m[1].lower() in _EXACT_KEYS for p in line.split("|"))
+
+
+def _attributes_at_end(text: str) -> tuple[str, dict | None]:
+    """A requirement written with its attributes on the same line: (the text, the attributes or None)."""
+    for m in _ATTR_START.finditer(text):
+        if m.start() and (attrs := read_attributes(text[m.start():])) is not None:
+            return text[:m.start()].rstrip(" |;"), attrs
+    return text, None
+
+
+# A requirement line that is not exactly `- **ID** text` but plainly means it: another bullet (*, +, •, 1.),
+# no bullet, no bold or __bold__, the id in brackets, lower case, or with the dashes a word processor puts in
+# ("SW‑SRS‑BRK‑010", "SW_SRS_BRK_010"), a colon or dash after the id, extra indentation.
+_DASH = "-_‐‑‒–−"
+_LOOSE_ID = rf"(?:(?:SYS|SW)[{_DASH}])?(?:SRS|SSDD)[{_DASH}][A-Z0-9]+[{_DASH}]\d{{3,5}}"
+_LOOSE_LINE = re.compile(
+    rf"^\s*(?:(?P<bullet>[-*+•·▪◦‣○–—]|\(?\d{{1,4}}[.)]|\(?[a-z][.)])\s*)?(?P<open>\*\*|__)?\s*\[?(?P<id>{_LOOSE_ID})\]?\s*[:.]?\s*"
+    rf"(?P<close>\*\*|__)?\s*(?P<text>.*)$", re.I)
+_LEAD = re.compile(r"^[:.)—–-]+\s+")
+_MODAL = re.compile(r"\b(shall|must|will)\b", re.I)
+
+
+def requirement_line(line: str) -> tuple[str, str, bool] | None:
+    """(id, text, written exactly) when the line starts a requirement, else None.
+    A line without bold round its id counts only when it says shall, must or will."""
+    if m := _REQ_LINE.match(line):
+        text = _LEAD.sub("", m["text"])
+        return m["id"], text, text == m["text"]
+    m = _LOOSE_LINE.match(line)
+    if not m or _SECTION.match(line) or line.lstrip().startswith(("|", ">")):
+        return None
+    rid = re.sub(f"[{_DASH}]", "-", m["id"]).upper()
+    text = _LEAD.sub("", m["text"].strip())
+    if not _REQUIREMENT.match(rid) or not (m["open"] or _MODAL.search(text)):
+        return None
+    if m["open"] and not m["close"] and text.endswith(m["open"]):   # the whole line in bold
+        text = text[:-len(m["open"])].rstrip()
+    return rid, text, False
 
 
 @dataclass
 class Extracted:
     vertices: list[Vertex] = field(default_factory=list)
     edges: list[Edge] = field(default_factory=list)
+    loose: list[dict] = field(default_factory=list)   # requirements read from a line not in the exact form
 
 
 def _short(text: str, n: int = 90) -> str:
@@ -284,21 +355,42 @@ def read_requirements(text: str, artifact_id: str, subsystem: str, rules: dict |
                         cited[m["doc"]].append(m["sec"])
             out.edges += [Edge(cur["id"], doc, "SOURCED_FROM", {"sections": secs}) for doc, secs in cited.items()]
 
-    for line in text.splitlines():
+    def loose(what: str, n: int):
+        if not any(x["id"] == cur["id"] and x["what"] == what for x in out.loose):
+            out.loose.append({"id": cur["id"], "line": n, "what": what})
+
+    lines = text.splitlines()
+    for n, line in enumerate(lines, 1):
         if m := _SECTION.match(line):
             close(); cur = None
             section = m["title"].strip()
-        elif m := _REQ_LINE.match(line):
+        elif found := requirement_line(line):
             close()
-            cur = {"id": m["id"], "lines": [m["text"]], "section": section, "attrs": {}}
-        elif cur and line.startswith("  ") and line.strip():
-            attrs = read_attributes(line)
-            if attrs is not None:
-                cur["attrs"].update(attrs)
-            else:
-                cur["lines"].append(line.strip())
+            rid, body, exact = found
+            body, inline = _attributes_at_end(body)
+            cur = {"id": rid, "lines": [body], "section": section, "attrs": dict(inline or {})}
+            if not exact:
+                loose("requirement line", n)
+            if inline:
+                loose("attributes on the requirement's own line", n)
+        elif cur and line.strip() and (attrs := read_attributes(line)) is not None \
+                and (line.startswith(("  ", "\t")) or _plausible(attrs)):               # however it is indented
+            for key, value in attrs.items():                                           # two lines of one requirement add up
+                cur["attrs"][key] = cur["attrs"].get(key, []) + [v for v in value if v not in cur["attrs"].get(key, [])] \
+                    if key in _LISTS else value
+            if not _exact_attributes(line):
+                loose("attribute line", n)
+        elif cur and line.startswith(("  ", "\t")) and line.strip():
+            body, inline = _attributes_at_end(line.strip())
+            cur["lines"].append(body)
+            if inline:
+                cur["attrs"].update(inline)
+                loose("attributes at the end of the text", n)
         elif cur and not line.strip():
-            close(); cur = None
+            # one blank line before the attribute line is still that requirement's
+            after = read_attributes(lines[n]) if n < len(lines) and lines[n].strip() else None
+            if after is None or cur["attrs"] or not _plausible(after):
+                close(); cur = None
     close()
     return out
 

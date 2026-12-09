@@ -126,9 +126,12 @@ def find(text: str) -> list[Statement]:
             i += 1
         elif not line.strip() or line.lstrip().startswith(">"):
             i += 1
-        elif trace._REQ_LINE.match(line):                           # already in ESAM's form: leave it and its attribute lines
+        elif trace.requirement_line(line):                          # ESAM reads it already: leave it and its attribute lines
             i += 1
-            while i < len(lines) and lines[i].startswith("  ") and lines[i].strip():
+            while i < len(lines) and ((lines[i].startswith(("  ", "\t")) and lines[i].strip())
+                                      or trace.read_attributes(lines[i]) is not None
+                                      or (not lines[i].strip() and i + 1 < len(lines) and lines[i + 1].strip()
+                                          and trace.read_attributes(lines[i + 1]) is not None)):
                 i += 1
         elif _cells(line) is not None:                              # a table
             start = i

@@ -660,6 +660,18 @@ in SRS-BRK-001:
   Traces to: SYS-SSDD-SUSP-040
 ```
 
+**The form does not have to be exact.** The lines above are how ESAM writes a requirement, and the reader
+accepts what a word processor or a person makes of them: another bullet (`*`, `+`, `•`, `1.`, `a)`) or none, the
+id not in bold or in `__bold__` or brackets, in lower case, or with underscores or non-breaking hyphens
+(`SW_SRS_BRK_010`), a colon or dash after the id, extra indentation. The attribute line may be unindented or
+follow a blank line, use `;` or `,` between attributes, `=` or ` - ` for the colon, bold keys, the method as a
+word (`Test`), or other names (`Parent:`, `Verification method:`, `Qualification method:`, `SwCI:`,
+`Derived from:`); it may also end the requirement's own line. A line without bold round its id is read only when
+it says shall, must or will, and an unindented attribute line only when its values look like values
+(`Verification: see table 4` stays a sentence). The review lists the requirements it read this way
+(`read_loosely`, and a note with the line numbers) so the SE can confirm them. Requirements in a table, under
+numbered paragraphs or with another id (`REQ-012`) are not read; `restructure` drafts those.
+
 **A software requirement traces to a system requirement** and sits one level below it. The ontology gives
 the order (`requirement_classification.order: [system, software]`; `tier` 1 and 2). The two are joined by one
 `TRACES_TO` link, software requirement → system requirement (`SW-SRS-BRK-012 —TRACES_TO→ SYS-SSDD-SUSP-040`),

@@ -543,6 +543,8 @@ In the markdown file, the attribute line sits directly under the requirement, in
   Safety: SwCI 1 | Timing: 20 ms max | Verification: T | Traces to: SYS-SSDD-SUSP-041 | Basis: MIL-STD-882E 4.4.2
 ```
 
+That is the form ESAM writes. A document that comes close is still read: another bullet or none, the id not in bold, in lower case or with the dashes a word processor substitutes, the attribute line unindented or after a blank line, `;` between attributes, or other names for them (`Parent:`, `Verification method:`). The review lists the requirements it read this way, with their line numbers, so you can confirm each one. Requirements written in a table, as numbered paragraphs or under another id (`REQ-012`) are not read; `python -m crew.main restructure` drafts those.
+
 | Field | What goes in it | Checked against |
 |---|---|---|
 | **Safety** | The SwCI (`SwCI 1` … `SwCI 5`), only on safety requirements | MIL-STD-882E Table V; must equal the SwCI of the safety function it implements |

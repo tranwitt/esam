@@ -361,7 +361,8 @@ def review_document(text: str, entry: dict, graph: GraphStore, s: Settings = def
         level = level_of_document(dtype, rules)
         other = next(lv for lv in LEVELS if lv != level)
         home = stated_in(rules)  # {level: document type}
-        found = read_requirements(text, aid, entry.get("attached_to", ""), rules, dtype).vertices
+        read = read_requirements(text, aid, entry.get("attached_to", ""), rules, dtype)
+        found = read.vertices
         documents = {v["eid"] for v in snap["vertices"] if v["label"] == "DesignArtifact"}
         base_data = yaml.safe_load(s.baseline_yaml.read_text())
         elsewhere = {r: p for r, p in reqs.items() if p.get("source_artifact") != aid}  # the graph, less this document
@@ -439,7 +440,18 @@ def review_document(text: str, entry: dict, graph: GraphStore, s: Settings = def
             # an SSDD with no requirement lines is still a design description: said, not an issue
             out["notes"] = [f"no system requirement lines ('- **{form}** The <system> shall …') in this document: "
                             "software requirements can only sit under system requirements an SSDD states"]
-        # Requirements the document states in another layout are not read as requirements: say how many, and how to get them.
+        # Requirements read from lines that are not exactly in ESAM's form: read, and said, so the SE can confirm.
+        if read.loose:
+            first = {}                                              # id -> the first line it was read from
+            for x in read.loose:
+                first.setdefault(x["id"], x["line"])
+            kinds = ", ".join(dict.fromkeys(x["what"] for x in read.loose))
+            out["read_loosely"] = read.loose
+            out["notes"] = out.get("notes", []) + [
+                f"{len(first)} requirement(s) are not written exactly as '- **{form}** text' with an indented "
+                f"'Key: value | Key: value' line ({kinds}) and were read anyway: "
+                + ", ".join(f"{rid} (line {n})" for rid, n in list(first.items())[:8])
+                + (" …" if len(first) > 8 else "") + ". Check each has the text and attributes you expect"]
         from .restructure import find as _stated_elsewhere
         if elsewhere_stated := _stated_elsewhere(text):
             out["unread_requirements"] = len(elsewhere_stated)

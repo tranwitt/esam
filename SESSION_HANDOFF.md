@@ -33,6 +33,14 @@ Branch `feature/word-diagrams-endpoint-failover` (not merged).
   `paged()` for long lists, `kinds()` groups health findings, `find()` + `#finder` search, link indexes on `M`
   (`tracesTo`, `tracedBy`, `verifiedBy`, `verifiesOf`), flow-down per-SSDD `<tbody>` opened on demand. Checked in Chrome with
   a 10,296-vertex snapshot: load 0.7 s (was 2.6 s), 1,900 DOM nodes (was 102,780), no console errors.
+- **Requirements written nearly in form are read** (`esamkit/traceability.py`): `requirement_line()` (strict
+  `_REQ_LINE` first, then `_LOOSE_LINE`: other bullets, no bold, `__bold__`, brackets, lower case, `_`/non-breaking
+  hyphens in the id; a line without bold needs shall/must/will), `read_attributes()` (aliases in `_KEYS`, `;`/`,`
+  between attributes, `=`/` - ` for the colon, bold keys, `Test` -> `T`), `_attributes_at_end()` (attributes on the
+  requirement's own line), unindented or after-one-blank-line attribute lines only when `_plausible()`. Two attribute
+  lines of one requirement now add up for list attributes. `Extracted.loose` -> review `read_loosely` + a note.
+  `restructure.find` skips what the reader reads. Tables, numbered paragraphs and foreign ids stay `restructure`'s.
+  Tests: `tests/test_loose_requirements.py`. Test cases (`## TC-…` headings in an STD) are still read strictly.
 - **Scale (thousands of requirements per document)**: requirement and test-case numbers are 3–5 digits (010–99999;
   `ID_FORM`, `_REQUIREMENT`, `_TC_HEAD`, `DOC_ID`, ontology v0.22). `esamkit/compact.py` cuts what tools hand to agents
   (`review_for_agent`: summary, grouped issues, lists cut to 40; `_dump` in crew/custom_tools.py does the same for every
