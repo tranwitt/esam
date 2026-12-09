@@ -33,6 +33,13 @@ Branch `feature/word-diagrams-endpoint-failover` (not merged).
   `paged()` for long lists, `kinds()` groups health findings, `find()` + `#finder` search, link indexes on `M`
   (`tracesTo`, `tracedBy`, `verifiedBy`, `verifiesOf`), flow-down per-SSDD `<tbody>` opened on demand. Checked in Chrome with
   a 10,296-vertex snapshot: load 0.7 s (was 2.6 s), 1,900 DOM nodes (was 102,780), no console errors.
+- **"max input length is 8192 tokens" from the embeddings endpoint**: `chunk_markdown` no longer emits a chunk far
+  over the size (a table row was kept whole whatever its length; a document laid out in one table cell became one
+  120 000-character chunk): anything over `max(4*size, 2000)` characters is cut (`_cut`). `OpenAICompatEmbedder`
+  on a 400/413/422 that speaks of tokens or length (`too_long`) halves the request (some endpoints count the whole
+  request), remembers the size that fits (`_batch`), and embeds a single over-long text in parts, averaged
+  (`_embed_long`); `emb.notes` says what it did. Tests: `tests/test_input_too_long.py`. Not handled: a chat model
+  with an 8k window refusing an agent's prompt.
 - **Requirements written nearly in form are read** (`esamkit/traceability.py`): `requirement_line()` (strict
   `_REQ_LINE` first, then `_LOOSE_LINE`: other bullets, no bold, `__bold__`, brackets, lower case, `_`/non-breaking
   hyphens in the id; a line without bold needs shall/must/will), `read_attributes()` (aliases in `_KEYS`, `;`/`,`

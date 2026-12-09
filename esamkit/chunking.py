@@ -158,7 +158,17 @@ def chunk_markdown(text: str, size: int = 600, overlap: int = 80, title: str | N
         cur_heading, cur_kind = h, kind
     if cur_body:
         chunks.append(_render(cur_heading, cur_body))
-    return chunks
+    # 3. Nothing leaves here far over the size. A table row is kept whole up to a point, but a "row" can be a
+    #    whole document laid out in one table cell, and an embedding model refuses a text beyond its limit.
+    limit = max(4 * size, 2000)
+    return [piece for chunk in chunks for piece in (_cut(chunk, size) if len(chunk) > limit else [chunk])]
+
+
+def _cut(chunk: str, size: int) -> list[str]:
+    """An oversized chunk as pieces of about `size`, each under the chunk's heading."""
+    label, _, body = chunk.partition("\n") if chunk.startswith("[") else ("", "", chunk)
+    label = label if len(label) <= 300 else label[:299] + "…]"
+    return [f"{label}\n{piece}" if label else piece for piece in _split_long(" ".join(body.split()), size) if piece]
 
 
 def _render(heading: str | None, body: str) -> str:

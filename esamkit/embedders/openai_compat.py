@@ -24,11 +24,22 @@ to mix models. This embedder's identity is "openai-compat:<model>", plus
 "@<dimensions>" when vectors are shortened.
 """
 
+import re
 import time
 
+from .. import proc
 from ..llm import EndpointError, post_json
 from .base import Embedder
 from .prefixes import doc_prefix, query_prefix
+
+
+SHORTEST_PART = 200      # characters; a text is not cut into parts shorter than this
+_TOO_LONG = re.compile(r"token|too (long|large|many)|context (length|size|window)|(input|sequence) length|exceeds", re.I)
+
+
+def too_long(e: EndpointError) -> bool:
+    """Did the endpoint refuse the request because the input is longer than the model takes?"""
+    return e.status in (400, 413, 422) and bool(_TOO_LONG.search(e.detail or ""))
 
 
 def base_of(url: str) -> str:
@@ -76,6 +87,8 @@ class OpenAICompatEmbedder(Embedder):
         self._doc_prefix = doc_prefix(model, doc_prefix_)
         self.model_id = identity(model, dimensions)
         self.client = self._choose_client(client)
+        self.notes: list[str] = []      # what had to be done differently because an input was too long
+        self._cut_a_text, self._fits = False, 0
         # Ask the server once for a vector so we learn the dimension instead
         # of hard-coding it (the old script hard-coded 768).
         self.dim = len(self._embed(["dimension probe"])[0])
@@ -103,15 +116,63 @@ class OpenAICompatEmbedder(Embedder):
 
     def _embed(self, texts: list[str]) -> list[list[float]]:
         out: list[list[float]] = []
-        for i in range(0, len(texts), self._batch):
+        i = 0
+        while i < len(texts):
             batch = texts[i:i + self._batch]
-            rows = self._embed_sdk(batch) if self._sdk is not None else self._embed_http(batch)
-            if len(rows) != len(batch):
-                raise EndpointError(self._url, None, f"expected {len(batch)} embeddings for model {self._model!r}, "
-                                                     f"got {len(rows)}")
-            # Answers carry an index; sort so output order matches input order.
-            out += [vector for _, vector in sorted(rows, key=lambda r: r[0])]
+            self._cut_a_text, self._fits = False, 0
+            out += self._embed_batch(batch, top=True)
+            i += len(batch)
         return out
+
+    def _embed_batch(self, batch: list[str], top: bool = False) -> list[list[float]]:
+        """One request. When the endpoint says the input is too long, the batch is halved and asked again
+        (some endpoints count the tokens of the whole request), down to one text; a single text that is
+        still too long is embedded in parts (_embed_long)."""
+        try:
+            rows = self._embed_sdk(batch) if self._sdk is not None else self._embed_http(batch)
+        except EndpointError as e:
+            if not too_long(e):
+                raise
+            if len(batch) == 1:
+                return [self._embed_long(batch[0], e)]
+            # halves, or as many as were just seen to fit
+            vectors, i = [], 0
+            while i < len(batch):
+                step = min((len(batch) + 1) // 2, self._fits or len(batch))
+                vectors += self._embed_batch(batch[i:i + step])
+                i += step
+            if top and not self._cut_a_text:      # the request as a whole was too large: send smaller ones from now on
+                self._batch = max(1, self._fits)
+                self._note(f"the embeddings endpoint refused {len(batch)} texts in one request as too long; "
+                                  f"sending {self._batch} at a time (set ESAM_EMBED_BATCH_SIZE={self._batch})")
+            return vectors
+        self._fits = min(self._fits or len(batch), len(batch))
+        if len(rows) != len(batch):
+            raise EndpointError(self._url, None, f"expected {len(batch)} embeddings for model {self._model!r}, "
+                                                 f"got {len(rows)}")
+        # Answers carry an index; sort so output order matches input order.
+        return [vector for _, vector in sorted(rows, key=lambda r: r[0])]
+
+    def _note(self, text: str) -> None:
+        self.notes.append(text)
+        proc.say("Embeddings: " + text)
+
+    def _embed_long(self, text: str, refused: EndpointError) -> list[float]:
+        """A text the model cannot take in one piece: the mean of its two halves' vectors, by length."""
+        if len(text) < 2 * SHORTEST_PART:
+            raise refused
+        self._cut_a_text = True
+        middle = len(text) // 2
+        cut = text.rfind(" ", SHORTEST_PART, middle + 1)
+        cut = cut if cut > 0 else middle
+        parts = [text[:cut], text[cut:]]
+        if not any("longer than the embedding model takes" in n for n in self.notes):
+            self._note(f"a text of {len(text)} characters is longer than the embedding model takes "
+                              f"({refused.detail[:120]}); it was embedded in parts and the vectors averaged")
+        a, b = (self._embed_batch([part])[0] for part in parts)
+        mean = [(x * len(parts[0]) + y * len(parts[1])) / len(text) for x, y in zip(a, b)]
+        norm = sum(v * v for v in mean) ** 0.5 or 1.0
+        return [v / norm for v in mean]
 
     def _embed_sdk(self, batch: list[str]) -> list[tuple[int, list[float]]]:
         extra = {"dimensions": self._dimensions} if self._dimensions else {}
