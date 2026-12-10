@@ -53,7 +53,8 @@ def counts(graph: GraphStore) -> dict:
 def expected(s: Settings = default_settings) -> tuple[Baseline, set[str], set[tuple[str, str, str]]]:
     """What a reload would put in the graph: (baseline, vertex ids, edges as (from, type, to))."""
     base = load_baseline(s.baseline_yaml)
-    ex = extract(base, s.documents_dir)
+    from esamkit.trace_decisions import load as load_decisions
+    ex = extract(base, s.documents_dir, decisions=load_decisions(s.trace_decisions_yaml))
     ids = {v.eid for v in base.vertices} | {v.eid for v in ex.vertices}
     requirements = {v.eid for v in ex.vertices if v.label == "Requirement"}
     documents = {v.eid for v in base.vertices if v.label == "DesignArtifact"}
@@ -108,7 +109,7 @@ def reload(graph: GraphStore, s: Settings = default_settings, force: bool = Fals
     before = counts(graph)
     graph.reset()
     graph.load(base)
-    trace = load_traceability(graph, base, s.documents_dir)
+    trace = load_traceability(graph, base, s.documents_dir, decisions_path=s.trace_decisions_yaml)
     return {"before": before, "graph": counts(graph), "traceability": trace,
             "ontology_errors": errors, "in_step": status(graph, s)["in_step"]}
 

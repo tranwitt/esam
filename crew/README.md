@@ -147,6 +147,30 @@ health check 5 says "reload the graph". None of the three touches the baseline, 
 store. All take `--env <profile>`; `python -m crew.graph_admin …` is the same without the crew's other
 dependencies.
 
+## Suggested traces: suggest, confirm, reject, decisions
+
+A document states a trace on a requirement's `Traces to:` line. When it doesn't, a software requirement is
+joined to no system requirement. `traces suggest` lists those requirements with the system requirements they
+most likely trace to, ranked by wording with the local embedding model (no chat model; nothing leaves the
+machine), and the evidence for each: numbers with units both state, terms both use, a shared subsystem.
+
+```bash
+python -m crew.main traces suggest [--k 3] [--min-score 0.3] [--only SRS-BRK-001]
+python -m crew.main traces confirm SW-SRS-DCL-022 SYS-SSDD-SUSP-042 [--note "..."]
+python -m crew.main traces reject  SW-SRS-DCL-022 SYS-SSDD-SUSP-044 [--note "..."]
+python -m crew.main traces decisions
+```
+
+A suggestion is never a link. `confirm` and `reject` write the SE's decision, with who and when, to
+`data/traceability/decisions.yaml` (`ESAM_TRACE_DECISIONS`) and rebuild that document's traceability. A
+confirmed trace is a `TRACES_TO` link marked `origin: se_decision`, kept through every `graph reload`; a rejected
+pair is not suggested again. A trace must go one level up (software to system).
+
+The score ranks the candidates of one requirement; it does not say a trace exists. On the synthetic documents,
+with their stated traces hidden, the true parent was among the first three for 9 of 11 requirements (first for
+4). A requirement whose parent is written nowhere still gets candidates, all wrong; a derived requirement
+("shall not allocate memory dynamically") traces by a design decision that wording cannot find.
+
 ## The vehicle baseline: show, check, standard, add, set, remove, undo
 
 `crew/baseline_admin.py` adds to `data/baseline/vehicle_decomposition.yaml` from simple inputs: a name, and

@@ -691,7 +691,7 @@ def reload_graph(graph: GraphStore, s: Settings = default_settings) -> dict:
     base = load_baseline(s.baseline_yaml)
     graph.reset()
     graph.load(base)
-    return load_traceability(graph, base, s.documents_dir)
+    return load_traceability(graph, base, s.documents_dir, decisions_path=s.trace_decisions_yaml)
 
 
 def _original_files(s: Settings, doc_id: str) -> list[Path]:
