@@ -81,6 +81,7 @@ def summary(folder: Path) -> dict:
             "ingestion": ((s.get("verification") or {}).get("ingestion") or {}).get("ok"),      # None: not verified (yet)
             "health": ((s.get("verification") or {}).get("health") or {}).get("ok"),
             "awaits_decision": awaits_decision(folder, s),
+            "converted_requirements": len((s.get("requirement_conversion") or {}).get("converted") or []),
             "refusal": {"reason": refusal["reason"], "undone": refusal["clean"], "left": refusal["left"]} if refusal else None,
             "undone": bool(s.get("undo")) or s.get("state") == "undone",
             "created": s.get("created") or datetime.fromtimestamp(folder.stat().st_mtime, timezone.utc).isoformat(timespec="seconds"),

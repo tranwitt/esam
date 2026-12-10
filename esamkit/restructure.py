@@ -203,9 +203,13 @@ def _from_table(lines: list[str], start: int, end: int, section: str) -> list[St
     return out
 
 
-def number(statements: list[Statement], document: str, doc_type: str, taken: set[str] = frozenset(), rules: dict | None = None) -> None:
+def number(statements: list[Statement], document: str, doc_type: str, taken: set[str] = frozenset(), rules: dict | None = None,
+           before: dict | None = None) -> None:
     """Give each statement its ESAM id: the level of the document type, the code of the document
-    (SRS-BRK-001 -> BRK), numbers from 010. An own id already in ESAM's form keeps its number."""
+    (SRS-BRK-001 -> BRK), numbers from 010. An own id already in ESAM's form keeps its number.
+    `before` (ids_before) is what the previous revision's statements were numbered: a statement with
+    the same own id, or else the same words, keeps its id, and an id that revision used is not given
+    to a different statement."""
     rules = rules or trace.classification_rules()
     level = trace.level_of_document(doc_type, rules)
     if level is None:
@@ -222,6 +226,14 @@ def number(statements: list[Statement], document: str, doc_type: str, taken: set
         if own.startswith(form) and trace._REQUIREMENT.match(own) and own not in used:
             st.id = own
             used.add(own)
+    before = before or {"own": {}, "text": {}, "ids": set()}
+    for by, key in (("own", lambda st: st.own_id), ("text", lambda st: _plain(st.text))):
+        for st in statements:                                       # the same statement as in the previous revision
+            was = before[by].get(key(st)) if not st.id and key(st) else None
+            if was and was.startswith(form) and was not in used:
+                st.id = was
+                used.add(was)
+    used |= set(before["ids"])                                      # a retired id is not reused for something else
     todo = [st for st in statements if not st.id]
     free = [n for n in range(10, MAX_REQUIREMENTS + 10) if f"{form}{n:03d}" not in used]
     tens = [n for n in free if n % 10 == 0]                         # 010, 020, ... while they fit: room to add between
@@ -341,8 +353,25 @@ def report(document: str, statements: list[Statement], left_out: list[Statement]
     return "\n".join(out) + "\n"
 
 
+def ids_before(previous: str, entry: dict, rules: dict | None = None) -> dict:
+    """From the previous revision of a document (its text as ingested): which ESAM id each statement had,
+    by the document's own id for it ("own": REQ-012 -> SW-SRS-BRK-070) and by its words ("text"), and
+    every requirement id that revision used ("ids")."""
+    rules = rules or trace.classification_rules()
+    doc_type = (entry.get("type") or entry["id"].split("-")[0]).lower()
+    out = {"own": {}, "text": {}, "ids": set()}
+    if not previous or trace.level_of_document(doc_type, rules) is None:
+        return out
+    for v in trace.read_requirements(previous, entry["id"], entry.get("attached_to", ""), rules, doc_type).vertices:
+        out["ids"].add(v.props["id"])
+        out["text"].setdefault(_plain(v.props["text"]), v.props["id"])
+        if v.props.get("original_id"):
+            out["own"].setdefault(v.props["original_id"], v.props["id"])
+    return out
+
+
 def restructure(text: str, entry: dict, taken: set[str] = frozenset(), choose=None, revision: str | None = None,
-                rules: dict | None = None) -> dict:
+                rules: dict | None = None, before: dict | None = None) -> dict:
     """Draft the requirement lines for a document. `entry` is its baseline entry (id, type, revision).
     `choose(statement) -> bool` lets an SE leave statements out. Nothing is written.
 
@@ -357,7 +386,7 @@ def restructure(text: str, entry: dict, taken: set[str] = frozenset(), choose=No
         number(found, entry["id"], doc_type, taken, rules)             # raises: says why this type has none
     kept = [st for st in found if choose is None or choose(st)]
     left = [st for st in found if st not in kept]
-    number(kept, entry["id"], doc_type, set(taken) | set(already), rules) if kept else None
+    number(kept, entry["id"], doc_type, set(taken) | set(already), rules, before) if kept else None
     new_rev = revision or next_revision(entry.get("revision", ""))
     out, changed = build(text, kept, entry.get("revision", ""), new_rev) if kept else (text, None)
     return {"document": entry["id"], "type": doc_type, "level": trace.level_of_document(doc_type, rules), "statements": kept,

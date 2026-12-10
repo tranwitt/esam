@@ -543,7 +543,7 @@ In the markdown file, the attribute line sits directly under the requirement, in
   Safety: SwCI 1 | Timing: 20 ms max | Verification: T | Traces to: SYS-SSDD-SUSP-041 | Basis: MIL-STD-882E 4.4.2
 ```
 
-That is the form ESAM writes. A document that comes close is still read: another bullet or none, the id not in bold, in lower case or with the dashes a word processor substitutes, the attribute line unindented or after a blank line, `;` between attributes, or other names for them (`Parent:`, `Verification method:`). The review lists the requirements it read this way, with their line numbers, so you can confirm each one. Requirements written in a table, as numbered paragraphs or under another id (`REQ-012`) are not read; `python -m crew.main restructure` drafts those.
+That is the form ESAM writes. A document that comes close is still read: another bullet or none, the id not in bold, in lower case or with the dashes a word processor substitutes, the attribute line unindented or after a blank line, `;` between attributes, or other names for them (`Parent:`, `Verification method:`). The review lists the requirements it read this way, with their line numbers, so you can confirm each one. Requirements written in a table, as numbered paragraphs or under another id (`REQ-012`) are converted to this form when the document is reviewed: each is added, word for word, after the statement it comes from and given an ESAM id, with the document's own id kept on an `Original id:` line. The review lists every converted line beside its source, and approving ingests the converted text. `--no-convert` reviews the document exactly as written.
 
 | Field | What goes in it | Checked against |
 |---|---|---|

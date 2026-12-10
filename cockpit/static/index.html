@@ -1487,8 +1487,9 @@ const twoResults = (r) => r.ingestion == null ? null : h("div.note", {},
   "health verification: ", h("strong", {}, r.health ? "passed" : "blocked"));
 const runHref = (run, file) => `runs/${encodeURIComponent(run)}/${encodeURIComponent(file)}`;
 const fileLinks = (r) => {
-  const want = ["terminal.html", "approval_request.md", "verification_report.md", "answer.md", "environment_report.md", "error.log"];
+  const want = ["terminal.html", "approval_request.md", "requirement_conversion.md", "verification_report.md", "answer.md", "environment_report.md", "error.log"];
   const names = { "terminal.html": "terminal log", "approval_request.md": "approval request", "verification_report.md": "verification",
+                  "requirement_conversion.md": "converted requirements",
                   "answer.md": "answer", "environment_report.md": "report", "error.log": "error" };
   const links = r.files.filter((f) => want.includes(f) || /^terminal_.*\.html$/.test(f))
     .map((f) => SNAPSHOT ? h("span.mono", {}, names[f] || f) : h("a", { href: runHref(r.run_id, f), target: "_blank", rel: "noopener" }, names[f] || f.replace(".html", "")));
@@ -1527,6 +1528,8 @@ function decisionCard(r) {
     h("h3", {}, r.document || r.run_id),
     h("div.meta", {}, "Reviewed ", stamp(r.created), " · SE Reviewer recommends ", h("strong", {}, r.recommendation || "—"), " · run ", h("span.mono", {}, r.run_id)),
     fileLinks(r),
+    r.converted_requirements ? h("p.note", {}, h("strong", {}, `${r.converted_requirements} requirement${r.converted_requirements === 1 ? " was" : "s were"} converted to ESAM's form. `),
+      "The document states them in another layout (a table, numbered paragraphs, its own ids); ESAM wrote them in its form, word for word, so they reach the graph. Approving ingests the converted text: read “converted requirements” first.") : null,
     r.refusal ? h("p.note", {}, h("strong", {}, "The last ingest was refused: "), r.refusal.reason, ". ",
       r.refusal.undone ? "It was undone: the document is not in the baseline. Fix the cause, then approve again."
                        : "It could NOT be fully undone: " + r.refusal.left.join("; ")) : null,

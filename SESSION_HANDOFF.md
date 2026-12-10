@@ -33,6 +33,17 @@ Branch `feature/word-diagrams-endpoint-failover` (not merged).
   `paged()` for long lists, `kinds()` groups health findings, `find()` + `#finder` search, link indexes on `M`
   (`tracesTo`, `tracedBy`, `verifiedBy`, `verifiesOf`), flow-down per-SSDD `<tbody>` opened on demand. Checked in Chrome with
   a 10,296-vertex snapshot: load 0.7 s (was 2.6 s), 1,900 DOM nodes (was 102,780), no console errors.
+- **Requirements in another layout are converted at review** (`intake.convert_stated_requirements`, called by
+  `receive`; `settings.convert_requirements` / `ESAM_CONVERT_REQUIREMENTS`, `review --no-convert`). It runs
+  `restructure.restructure` on the staged markdown with the current revision (no bump), writes the converted
+  text over `incoming/<ID>.md`, keeps `incoming/as_received/<ID>.md` (becomes the run's `original` when the
+  delivery was markdown) and `requirement_conversion.md`. Prose "shall" sentences are converted only when the
+  document has no structured requirements (`left_as_text` otherwise). Stable ids: `restructure.ids_before`
+  (previous revision in the documents folder: by `Original id`, else by words; retired ids not reused) passed as
+  `before=` to `number`. Shown by `conversion_summary` in the terminal, appended to `approval_request.md`, in
+  the review tool result (`requirements_converted_to_esam_form`), `runs.summary()["converted_requirements"]`
+  and the Cockpit decision card. Tests: `tests/test_convert_at_review.py`. Not verified: the agents' wording
+  about conversions, a Word file written by Word.
 - **The Cockpit follows changes without a page reload**: `GET /api/version` (`cockpit/version.py`, no FastAPI in
   it so it is tested) gives `data` (graph `fingerprint()`, baseline, ontology, documents, chunks) and `work`
   (tasks, runs). The page's `watch()` polls every 4 s (not for snapshots or hidden tabs), reloads via
