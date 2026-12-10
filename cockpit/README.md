@@ -91,7 +91,8 @@ test cases (a 10,000-vertex graph opens in under a second, with about 2,000 page
 - *Graph.* A document with more than 12 requirements or test cases is drawn as its document plus one stack
   ("+ 4,988 more software requirements"). Select a requirement or a test case and it is drawn with what it is
   linked to: the system requirement it traces to, the software requirements that trace to it, its test
-  cases. Click a stack to list its entries in the panel. A document of up to 400 entries can be drawn in full
+  cases. Click a stack to open it: the next 24 entries are drawn (and the document is selected, so the panel lists them
+  all); click what is left of the stack for the next 24. **Fold them into a stack** in the panel puts them back. A document of up to 400 entries can be drawn in full
   from its panel ("Draw all 137").
 - *Find.* The box beside the view switch finds any node, folded or not, by id or by words in its text, and
   jumps to it.

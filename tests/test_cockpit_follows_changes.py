@@ -113,3 +113,13 @@ def test_the_page_follows_along():
     app = (PROJECT_ROOT / "cockpit" / "app.py").read_text()
     assert '@app.get("/api/version")' in app and "default_ontology.cache_clear()" in app
     assert "Restart the Cockpit" not in PAGE                     # an ontology edit shows without a restart
+
+
+def test_a_click_on_a_stack_opens_it():
+    # A stack ("+ 4,988 more") used to only select its document: nothing changed in the drawing.
+    assert "function openStack(doc)" in PAGE and "function closeStack(doc)" in PAGE
+    assert PAGE.count("openStack(v.props.of)") == 3              # the tree row, the layered drawing and the network
+    assert "select(v.props.of)" not in PAGE
+    assert "const open = new Set(entries.slice(0, opened.get(p) || 0));" in PAGE
+    assert "if (!hidden.length) { children.set(p, kids); continue; }" in PAGE
+    assert '"Fold them into a stack"' in PAGE and "${STEP} entries" not in PAGE
