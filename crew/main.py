@@ -207,7 +207,7 @@ def review_one(path: Path, args) -> int:
     import tempfile
 
     from esamkit.environment import settings_for
-    from esamkit.intake import conversion_attention, receive
+    from esamkit.intake import conversion_attention, conversion_summary, receive
     from esamkit.readers import UnsupportedDocument
 
     # Read the file once, before the run exists: a Word or picture file becomes
@@ -222,7 +222,8 @@ def review_one(path: Path, args) -> int:
             # Every step that can take long (LibreOffice, each picture, each model call) says so as it starts.
             with proc.reporting(lambda text: print(f"  [{time.monotonic() - started:5.1f} s] {text}", flush=True)):
                 got = receive(path, Path(tmp) / "incoming", settings_for(load_profile(args.env)), _parse_sets(args.set),
-                              diagram_baseline=getattr(args, "diagram_baseline", None))
+                              diagram_baseline=getattr(args, "diagram_baseline", None),
+                              convert_requirements=False if getattr(args, "no_convert", False) else None)
         except UnsupportedDocument as e:
             print(f"{path.name}: {e}")
             return 1
@@ -248,6 +249,17 @@ def review_one(path: Path, args) -> int:
               f"{len(got['conversion']['pictures'])} picture(s). The review is of {folder / got['document']}.")
         for line in conversion_attention(got["conversion"])[1:]:
             print(f"  {line}")
+    converted = conversion_summary(got["requirement_conversion"])
+    if got["requirement_conversion"]:
+        # Requirements the document states in another layout were put in ESAM's form; the SE approves that text.
+        state["requirement_conversion"] = {**got["requirement_conversion"], "summary": converted}
+        if got["requirement_conversion"]["converted"]:
+            state.setdefault("original", got["original"])
+            shutil.copy2(folder / got["requirement_conversion"]["report"], folder / "requirement_conversion.md")
+        if converted:
+            print("Requirements in another layout:")
+            for line in converted:
+                print(f"  {line}")
     if got["diagram_baseline"] != "off":
         # What the document's diagrams show. "apply" adds it when the SE approves; "propose" only reports.
         from esamkit.diagram_baseline import summary as proposal_summary
@@ -274,6 +286,9 @@ def review_one(path: Path, args) -> int:
     m = re.search(r"RECOMMENDATION:\s*(DO NOT INGEST|INGEST)", out)
     state.update(state="awaiting_approval", recommendation=m[1] if m else "none given")
     wb.save()
+    if converted:       # said here whatever the agents wrote: approving ingests the converted text
+        out += "\n\n## Requirements converted to ESAM's form\n\n" + "\n".join(
+            line if line.startswith("  ") else f"\n{line}" for line in converted).strip() + "\n"
     (folder / "approval_request.md").write_text(out)
     print(f"\n{out}\n\nSTOPPED for SE approval. Read {folder / 'approval_request.md'}, then:\n"
           f"  python -m crew.main approve {run_id}\n  python -m crew.main reject {run_id} --note \"why\"")
@@ -676,6 +691,9 @@ def main() -> None:
             p.add_argument("file")
         p.add_argument("--set", action="append", metavar="KEY=VALUE",
                        help="supply a field the document doesn't state (revision=A, attached_to=SUB-...)")
+        p.add_argument("--no-convert", action="store_true",
+                       help="review the document exactly as written: do not convert requirements it states in another "
+                            "layout (a table, numbered paragraphs, its own ids) to ESAM's form")
         p.add_argument("--diagram-baseline", choices=["off", "propose", "apply"], default=None,
                        help="analyse the document's picture diagrams for systems and subsystems: propose = list what "
                             "the baseline lacks; apply = also add them, as candidates, when the run is approved "

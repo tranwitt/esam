@@ -695,7 +695,36 @@ word (`Test`), or other names (`Parent:`, `Verification method:`, `Qualification
 it says shall, must or will, and an unindented attribute line only when its values look like values
 (`Verification: see table 4` stays a sentence). The review lists the requirements it read this way
 (`read_loosely`, and a note with the line numbers) so the SE can confirm them. Requirements in a table, under
-numbered paragraphs or with another id (`REQ-012`) are not read; `restructure` drafts those.
+numbered paragraphs or with another id (`REQ-012`) are not read as written; the review converts them.
+
+**Requirements in another layout are converted at review.** When `review` (or `inbox`) receives an SRS or SSDD
+that states requirements in a table, as numbered paragraphs (`3.2.1 The software shall …`) or under its own
+ids, it writes each one in ESAM's form before the agents see the document, so that they reach the graph:
+
+```
+Requirements in another layout:
+  3 requirement(s) the document states in another layout were converted to ESAM's form so they are read (2 from table, 1 from numbered paragraphs); 1 already readable as written.
+  SW-SRS-BRK-040  ← REQ-012: The software shall release the brake on throttle.
+  ...
+```
+
+- **Word for word, insert-only.** Each converted line is added directly after the statement it comes from, with
+  the columns ESAM knows (verification, parent, safety) as its attribute line. Nothing is changed or removed,
+  and that is checked; if the check fails the document is reviewed as it came and the review says so.
+- **Ids.** ESAM gives each one an id of the document's series; the document's own id stays on an
+  `Original id:` line and shows in the Cockpit. In a later revision a statement with the same own id, or else
+  the same words, keeps its ESAM id, and an id a dropped requirement had is not given to another.
+- **Prose.** A "shall" sentence in running text is converted only when the document states its requirements
+  no other way. Beside requirement lines or a table it is usually a design rule, so it is left as text and
+  listed; `restructure <file> --choose` drafts it if it is a requirement.
+- **The SE decides.** The run folder holds `requirement_conversion.md` (every converted line beside its source)
+  and the document as it came (`incoming/as_received/`, kept with the originals on approval). The approval
+  request ends with a "Requirements converted to ESAM's form" section, and the Cockpit's decision card says how
+  many were converted. Approving ingests the converted text; rejecting ingests nothing.
+- **Off:** `review <file> --no-convert` for one document, `ESAM_CONVERT_REQUIREMENTS=0` for all. The document is
+  then reviewed exactly as written and the review reports the statements it could not read.
+
+`restructure` remains for a document that is already ingested, and for choosing statements one by one.
 
 **A software requirement traces to a system requirement** and sits one level below it. The ontology gives
 the order (`requirement_classification.order: [system, software]`; `tier` 1 and 2). The two are joined by one

@@ -356,6 +356,12 @@ class ReviewDocumentTool(WorkbenchTool):
             (Path(wb.folder) / "review.json").write_text(json.dumps(res, indent=1, default=str, ensure_ascii=False))
         res = review_for_agent(res, where=str(Path(wb.folder) / "review.json") if wb.folder else "")
         extra = {}
+        rc = wb.state.get("requirement_conversion") or {}
+        if rc.get("summary"):                 # some of the requirements reviewed here were converted by ESAM
+            extra["requirements_converted_to_esam_form"] = {
+                "count": len(rc.get("converted") or []), "what_was_done": rc["summary"],
+                "converted_ids": [c["id"] for c in rc.get("converted") or []][:40],
+                "to_check": [{"id": c["id"], "why": c["look_at"]} for c in rc.get("converted") or [] if c["look_at"]][:20]}
         db = wb.state.get("diagram_baseline")
         if db:                                # the diagrams were analysed for systems and subsystems
             prop = db.get("proposal") or {}
