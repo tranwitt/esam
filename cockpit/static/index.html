@@ -1526,9 +1526,15 @@ async function post(url, body) {
   return j;
 }
 
-function decisionCard(r) {
-  const note = h("input", { type: "text", placeholder: "Note (required to reject, or to approve against the recommendation)", "aria-label": "Decision note" });
-  const against = h("input", { type: "checkbox" });
+// A note being written for a run, and its "against the recommendation" tick, kept while the Tasks tab is drawn
+// again (it is drawn again whenever the task list changes), and dropped once the decision is made.
+const drafts = new Map();
+function decisionCard(r, pending) {
+  const draft = drafts.get(r.run_id) || {};
+  const keep = () => drafts.set(r.run_id, { note: note.value, against: against.checked });
+  const note = h("input", { type: "text", value: draft.note || "", placeholder: "Note (required to reject, or to approve against the recommendation)", "aria-label": "Decision note", "data-run": r.run_id, "data-part": "note", on: { input: () => keep() } });
+  const against = h("input", { type: "checkbox", "data-run": r.run_id, "data-part": "against", on: { change: () => keep() } });
+  against.checked = !!draft.against;
   const msg = h("span.msg", { role: "status" });
   const recommended = r.recommendation === "INGEST";
   const act = async (what) => {
@@ -1538,7 +1544,10 @@ function decisionCard(r) {
       if (what === "approve") await post("api/tasks", { kind: "approve", arg: r.run_id, by, note: note.value, against_recommendation: against.checked });
       else await post(`api/runs/${encodeURIComponent(r.run_id)}/reject`, { by, note: note.value });
       msg.className = "msg good"; msg.textContent = what === "approve" ? "Approval queued: a worker will ingest and verify." : "Rejected. Nothing was ingested.";
-      refreshTasks();
+      // The decision is made: the note is no longer a draft, so nothing holds the page back from drawing again.
+      drafts.delete(r.run_id); note.value = ""; against.checked = false; note.blur();
+      await refreshTasks();
+      if (watching) watch();                       // and look for what the decision changes straight away
     } catch (e) { msg.className = "msg bad"; msg.textContent = e.message; }
   };
   const disabled = SNAPSHOT;
@@ -1551,7 +1560,9 @@ function decisionCard(r) {
     r.refusal ? h("p.note", {}, h("strong", {}, "The last ingest was refused: "), r.refusal.reason, ". ",
       r.refusal.undone ? "It was undone: the document is not in the baseline. Fix the cause, then approve again."
                        : "It could NOT be fully undone: " + r.refusal.left.join("; ")) : null,
-    disabled ? h("p.note", {}, "Snapshot: decide in the live Cockpit or with crew.main approve / reject.") : [
+    disabled ? h("p.note", {}, "Snapshot: decide in the live Cockpit or with crew.main approve / reject.")
+    : pending ? h("p.note", { role: "status" }, h("strong", {}, pending.status === "running" ? "Approved: being ingested and verified now" : "Approved: waiting for a worker to ingest and verify it"),
+        ` (task ${pending.id}${pending.payload.against_recommendation ? ", against the recommendation" : ""}). This card goes when it is done; the outcome shows in the list below.`) : [
       h("div.form", {}, note,
         recommended ? null : h("label", { style: "display:flex;gap:6px;align-items:center" }, against, "Approve against the recommendation (needs a note)")),
       h("div.row2", {},
@@ -1572,7 +1583,15 @@ function renderTasks() {
   const count = $("#tasks-count");
   count.textContent = String(waiting.length); count.hidden = !waiting.length;
   count.title = `${waiting.length} awaiting your decision`;
-  $("#awaiting").replaceChildren(...(waiting.length ? waiting.map(decisionCard) : [h("p.note", {}, "Nothing is waiting for a decision.")]));
+  // a run whose approval is already in the task list shows that, not the form again
+  const approving = (r) => T.tasks.find((t) => t.kind === "approve" && t.payload.run === r.run_id && (t.status === "queued" || t.status === "running"));
+  const was = document.activeElement, at = was?.dataset?.run, part = was?.dataset?.part, caret = part === "note" ? was.selectionStart : null;
+  $("#awaiting").replaceChildren(...(waiting.length ? waiting.map((r) => decisionCard(r, approving(r))) : [h("p.note", {}, "Nothing is waiting for a decision.")]));
+  for (const id of [...drafts.keys()]) if (!waiting.some((r) => r.run_id === id)) drafts.delete(id);
+  if (at) {       // the SE was in a card: put the cursor back where it was
+    const again = document.querySelector(`#awaiting input[data-run="${CSS.escape(at)}"][data-part="${part}"]`);
+    if (again) { again.focus(); if (caret != null) again.setSelectionRange(caret, caret); }
+  }
 
   const hasLog = (id) => !!id && T.runs.some((r) => r.run_id === id && r.files.includes("terminal.html"));
   const what = (t) => t.payload.question || t.payload.file || t.payload.brief || t.payload.run || "";
@@ -1666,7 +1685,7 @@ async function refreshTasks() {
   if (SNAPSHOT) return;
   try {
     const r = await fetch("api/tasks");
-    if (r.ok) { TASKS = await r.json(); if (!typing()) renderTasks(); }
+    if (r.ok) { TASKS = await r.json(); renderTasks(); }       // notes in progress are kept (drafts)
   } catch { /* the main loader reports connection problems */ }
   clearTimeout(tasksTimer);
   const busy = TASKS && TASKS.tasks.some((t) => t.status === "queued" || t.status === "running");
@@ -1758,11 +1777,12 @@ function place() {
     scrollTo(page[0], page[1]);
   };
 }
-// Is the SE in the middle of typing something a redraw would wipe (a decision note, the finder)?
+// Is the SE in the middle of typing in the finder, which a redraw of the whole page would close? A decision
+// note does not count: it is kept across redraws (drafts), so a note that has been written never holds the
+// page back. (It used to: after an approval against the recommendation, which needs a note, nothing updated.)
 const typing = () => {
   const a = document.activeElement;
-  return !!a && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName) && !!a.closest("#awaiting, #task-clear, #finder")
-    || [...document.querySelectorAll("#awaiting input[type=text]")].some((n) => n.value.trim());
+  return !!a && a.tagName === "INPUT" && !!a.closest("#finder") && !!a.value;
 };
 
 function render(data, again) {
