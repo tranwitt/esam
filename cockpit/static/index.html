@@ -647,6 +647,18 @@ function kinds(items, textOf) {
 const isEntry = (v) => v && (v.label === "Requirement" || v.label === "TestCase");
 const BIG = 12;                     // a document with more requirements or test cases than this is drawn as a stack
 const drawAll = new Set();          // documents the SE asked to see drawn in full
+const STEP = 24;                    // how many more entries a click on a stack draws
+const opened = new Map();           // document -> how many of its entries the SE has opened out of its stack
+// Clicking a stack opens it: the next entries are drawn (all of them when few are left), and the document is
+// selected so the panel lists them. A stack that still holds more stays, with what is left.
+function openStack(doc) {
+  const total = (M.children.get(doc) || []).filter((k) => isEntry(M.byId.get(k))).length;
+  const now = (opened.get(doc) || 0) + STEP;
+  opened.set(doc, total - now <= STEP / 2 ? total : now);       // do not leave a stack of a handful
+  selected = doc; netPos = null;
+  renderView();
+}
+function closeStack(doc) { opened.delete(doc); drawAll.delete(doc); netPos = null; renderView(); }
 let V = null;                       // what the drawings show: M, less the entries folded into stacks
 // The entries in focus: the selected one and what it is linked to (a few of each).
 function inFocus() {
@@ -664,7 +676,9 @@ function viewModel(focus) {
   for (const [p, kids] of M.children) {
     const pv = M.byId.get(p), entries = kids.filter((k) => isEntry(M.byId.get(k)));
     if (!pv || pv.label !== "DesignArtifact" || entries.length <= BIG || drawAll.has(p)) { children.set(p, kids); continue; }
-    const keep = kids.filter((k) => !isEntry(M.byId.get(k)) || focus.has(k)), hidden = entries.filter((k) => !focus.has(k));
+    const open = new Set(entries.slice(0, opened.get(p) || 0));
+    const keep = kids.filter((k) => !isEntry(M.byId.get(k)) || focus.has(k) || open.has(k)), hidden = entries.filter((k) => !focus.has(k) && !open.has(k));
+    if (!hidden.length) { children.set(p, kids); continue; }       // everything is opened: no stack left
     for (const k of hidden) byId.delete(k);
     const first = M.byId.get(entries[0]), id = "stack:" + p;
     const what = first.label === "TestCase" ? "test cases" : LEVELS[levelOf(first)].name.toLowerCase() + "s";
@@ -1151,10 +1165,10 @@ $("#onto-copy").addEventListener("click", async () => {
 
 // ── Graph: tree outline ──────────────────────────────────────────────────────
 function treeRow(v) {
-  if (v.label === "Stack") return h("button.row.stack", { type: "button", title: "Listed in the panel on the right, a page at a time",
-    on: { click: (ev) => { ev.preventDefault(); select(v.props.of); } } }, "… ", v.props.name,
+  if (v.label === "Stack") return h("button.row.stack", { type: "button", title: `Show the next ${Math.min(STEP, v.props.count)} here; all of them are listed in the panel on the right`,
+    on: { click: (ev) => { ev.preventDefault(); openStack(v.props.of); } } }, "… ", v.props.name,
     v.props.tested != null ? h("span.note", {}, ` · ${num(v.props.tested)} of ${num(v.props.total)} tested`) : null,
-    h("span.note", {}, " · click to list them, or use Find"));
+    h("span.note", {}, ` · click to show ${v.props.count <= STEP * 1.5 ? "them" : "the next " + STEP}`));
   const outs = M.ifaces.filter((e) => e.from_eid === v.eid).length, ins = M.ifaces.filter((e) => e.to_eid === v.eid).length;
   return h("button.row", { type: "button", "data-eid": v.eid, on: { click: (ev) => { ev.preventDefault(); select(v.eid); } } },
     chip(v), h("span.mono", {}, v.eid), h("span.nm", {}, v.props.name || ""),
@@ -1266,17 +1280,17 @@ function renderCombined() {
   }
   for (const v of shown) {
     const { x, y: yy } = at(v.eid), stack = v.label === "Stack", t = stack ? { cls: "stack" } : typeOf(v);
-    const target = stack ? v.props.of : v.eid;                       // a stack opens its document, whose panel lists the entries
+    const target = v.eid, pick = () => (stack ? openStack(v.props.of) : select(target));   // a click on a stack opens it
     const g = s("g", { class: "node" + (stack ? " stack" : ""), tabindex: 0, role: "button",
       "aria-label": stack ? `${v.props.name} of ${v.props.of}: list them` : `${v.eid} ${v.props.name || ""}` });
     if (!stack) g.setAttribute("data-eid", v.eid);
     g.append(s("rect", { class: "box s-" + t.cls, x, y: yy, width: W, height: H, rx: 5 }));
     g.append(s("text", { class: "eid", x: x + 8, y: yy + 14 }, stack ? `+ ${num(v.props.count)}${v.props.count < v.props.total ? " more" : ""}` : v.eid));
     g.append(s("text", { class: "nm", x: x + 8, y: yy + 28 }, fit(stack ? v.props.what : v.props.name || "", 20)));
-    if (stack) g.append(s("title", {}, `${v.props.name} in ${v.props.of}. Click to list them in the panel; Find jumps to one.`));
+    if (stack) g.append(s("title", {}, `${v.props.name} in ${v.props.of}. Click to draw ${v.props.count <= STEP * 1.5 ? "them" : "the next " + STEP}; Find jumps to one.`));
     if (v.props.safety_critical) g.append(s("text", { class: "scmark", x: x + W - 6, y: yy + 13, "text-anchor": "end" }, "SC"));
-    g.addEventListener("click", () => select(target));
-    g.addEventListener("keydown", (ev) => { if (ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); select(target); } });
+    g.addEventListener("click", pick);
+    g.addEventListener("keydown", (ev) => { if (ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); pick(); } });
     svg.append(g);
   }
   return svg;
@@ -1345,15 +1359,15 @@ function renderNetwork() {
   }
   const nodes = new Map();
   for (const v of N.byId.values()) {
-    const stack = v.label === "Stack", target = stack ? v.props.of : v.eid;
+    const stack = v.label === "Stack", pick = () => (stack ? openStack(v.props.of) : select(v.eid));
     const t = stack ? { r: 9, cls: "stack", name: "Stack" } : typeOf(v);
     const g = s("g", { class: "node", tabindex: 0, role: "button", "aria-label": stack ? v.props.name : v.eid });
     if (!stack) g.setAttribute("data-eid", v.eid);
     g.append(s("circle", { r: t.r, class: "f-" + t.cls }));
     g.append(s("text", { class: "eid halo", y: t.r + 13, "text-anchor": "middle" }, stack ? `+ ${num(v.props.count)}` : v.eid));
-    g.append(s("title", {}, stack ? `${v.props.name} in ${v.props.of}. Click to list them in the panel.` : `${t.name}: ${v.props.name || v.eid}`));
+    g.append(s("title", {}, stack ? `${v.props.name} in ${v.props.of}. Click to draw ${v.props.count <= STEP * 1.5 ? "them" : "the next " + STEP}.` : `${t.name}: ${v.props.name || v.eid}`));
     nodes.set(v.eid, g); svg.append(g);
-    g.addEventListener("keydown", (ev) => { if (ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); select(target); } });
+    g.addEventListener("keydown", (ev) => { if (ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); pick(); } });
     // drag to rearrange; a press without movement is a click (select)
     g.addEventListener("pointerdown", (ev) => {
       ev.preventDefault(); g.setPointerCapture(ev.pointerId);
@@ -1364,7 +1378,7 @@ function renderNetwork() {
         if (Math.abs(q.x - start.x) + Math.abs(q.y - start.y) > 3) moved = true;
         p.x = Math.max(10, Math.min(w - 10, ox + q.x - start.x)); p.y = Math.max(10, Math.min(ht - 10, oy + q.y - start.y)); place();
       };
-      const up = () => { g.removeEventListener("pointermove", move); g.removeEventListener("pointerup", up); if (!moved) select(target); };
+      const up = () => { g.removeEventListener("pointermove", move); g.removeEventListener("pointerup", up); if (!moved) pick(); };
       g.addEventListener("pointermove", move); g.addEventListener("pointerup", up);
     });
   }
@@ -1409,9 +1423,13 @@ function renderDetails() {
     parts.push(h("h4", {}, `Contains (${num(kids.length)})`), paged(kids, kidItem, { text: (id) => id + " " + (M.byId.get(id).props.text || M.byId.get(id).props.name || "") }));
     // more than fits in the drawing: the SE may still ask for all of them, up to a size a drawing can carry
     if (v.label === "DesignArtifact" && entries > BIG) parts.push(h("p.note", {},
-      drawAll.has(v.eid) ? "All of them are drawn. " : `The drawing shows them as one stack, plus the ones linked to what you select. `,
-      entries <= 400 ? h("button.btn.small", { type: "button", on: { click: () => { drawAll.has(v.eid) ? drawAll.delete(v.eid) : drawAll.add(v.eid); netPos = null; renderView(); } } },
-        drawAll.has(v.eid) ? "Fold them into a stack" : `Draw all ${num(entries)}`) : `(${num(entries)} are too many to draw at once.)`));
+      drawAll.has(v.eid) || (opened.get(v.eid) || 0) >= entries ? "All of them are drawn. "
+        : opened.get(v.eid) ? `The first ${num(opened.get(v.eid))} are drawn; the rest are one stack. Click the stack for the next ${STEP}. `
+        : `The drawing shows them as one stack, plus the ones linked to what you select. Click the stack to draw the next ${STEP}. `,
+      drawAll.has(v.eid) || opened.get(v.eid) ? h("button.btn.small", { type: "button", on: { click: () => closeStack(v.eid) } }, "Fold them into a stack") : null,
+      " ", drawAll.has(v.eid) || (opened.get(v.eid) || 0) >= entries ? null
+        : entries <= 400 ? h("button.btn.small", { type: "button", on: { click: () => { drawAll.add(v.eid); netPos = null; renderView(); } } }, `Draw all ${num(entries)}`)
+        : `(${num(entries)} are too many to draw all at once.)`));
   }
 
   const outs = M.ifaces.filter((e) => e.from_eid === v.eid), ins = M.ifaces.filter((e) => e.to_eid === v.eid);
@@ -1670,7 +1688,7 @@ function renderView() {
   const folded = [...V.stacks.keys()].reduce((n, id) => n + V.byId.get(id).props.total, 0);
   $("#scale-note").hidden = !folded;
   $("#scale-note").textContent = folded ? `This baseline has ${num(folded)} requirements and test cases in ${V.stacks.size} large document${V.stacks.size === 1 ? "" : "s"}. `
-    + "Each is drawn as one stack (“+ 4,988 more”). Select a requirement or a test case, from Find or from a list, and it is drawn with what it is linked to. Click a stack to list its entries." : "";
+    + "Each is drawn as one stack (“+ 4,988 more”). Select a requirement or a test case, from Find or from a list, and it is drawn with what it is linked to. Click a stack to open it, " + STEP + " entries at a time." : "";
   $("#canvas").replaceChildren(view === "tree" ? renderTree() : view === "network" ? renderNetwork() : renderCombined());
   if (selected) select(selected, true);
 }

@@ -33,6 +33,11 @@ Branch `feature/word-diagrams-endpoint-failover` (not merged).
   `paged()` for long lists, `kinds()` groups health findings, `find()` + `#finder` search, link indexes on `M`
   (`tracesTo`, `tracedBy`, `verifiedBy`, `verifiesOf`), flow-down per-SSDD `<tbody>` opened on demand. Checked in Chrome with
   a 10,296-vertex snapshot: load 0.7 s (was 2.6 s), 1,900 DOM nodes (was 102,780), no console errors.
+- **Clicking a stack opens it** (Cockpit): `openStack(doc)` adds `STEP` (24) to `opened[doc]`, selects the document
+  and redraws; `viewModel` keeps the first `opened` entries beside the ones in focus and drops the stack when
+  nothing is hidden; `closeStack` (panel button "Fold them into a stack") undoes it and `drawAll`. Before, a click
+  only selected the document, so nothing changed in the drawing. Checked in Chrome on the 10,250-entry corpus in
+  all three views (`/tmp/ck/stack.py`, not in the repo).
 - **Requirements in another layout are converted at review** (`intake.convert_stated_requirements`, called by
   `receive`; `settings.convert_requirements` / `ESAM_CONVERT_REQUIREMENTS`, `review --no-convert`). It runs
   `restructure.restructure` on the staged markdown with the current revision (no bump), writes the converted
