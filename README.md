@@ -22,10 +22,10 @@ The lessons grew into a working system an SE can use (learning build, synthetic 
 |---|---|---|
 | **SE baseline + ontology** | The vehicle structure in YAML, checked against the programme vocabulary (MIL-STD-498 document names, MIL-STD-882E criticality, rules for which documents each subsystem needs) | SE manual §1, §8 |
 | **Hybrid answers** | Questions answered from the documents *and* the graph, with **MISSING** when a needed document or test doesn't exist | §7, `docs/how_esam_finds_answers.html` |
-| **Traceability + health report** | Requirements read from each SRS, where the id says system (`SYS-SRS-…`) or software (`SW-SRS-…`); an id with no marker is read as system, and test cases, all read from the documents; six checks on the baseline, only integrity blocks | §5, §10 |
+| **Traceability + health report** | System requirements read from each SSDD (`SYS-SSDD-…`) and software requirements from each SRS (`SW-SRS-…`; an SRS holds software requirements only); a software requirement sits one level below the system requirement it is traced to; and test cases, all read from the documents; six checks on the baseline, only integrity blocks | §5, §10 |
 | **SE Cockpit** | Dashboard, Graph, Ontology and Tasks tabs (`uvicorn cockpit.app:app --port 8080`) | `cockpit/README.md` |
 | **The agents (CrewAI)** | Review a document → **SE approves** → ingest + verify; ask questions; draft an SRS from an SE brief with an evidence pack; a task list and worker; full run logs | §11, §12, `crew/README.md` |
-| **Standards library** | MIL-STD-882E (extract) and the SRS DID (DI-IPSC-81433A), cited only by real clause | §11.4 |
+| **Standards library** | MIL-STD-882E (extract) and the MIL-STD-498 data item descriptions for every document type reviewed (SRS, SDD, SSDD, IRS, IDD, STP, STD, STR), cited only by real clause | §11.4 |
 
 **For SEs:** [`docs/ESAM_SE_User_Manual.md`](docs/ESAM_SE_User_Manual.md) (§12: working with the agents).
 **For whoever runs it:** [`HOW_TO_START.md`](HOW_TO_START.md) and [`crew/README.md`](crew/README.md).
@@ -50,6 +50,8 @@ esam/
 │   ├── config.py             all settings from env vars / .env
 │   ├── factory.py            the ONLY place that picks concrete backends
 │   ├── baseline.py           SE YAML baseline -> vertices + edges (no DB code)
+│   ├── baseline_edit.py      add a vehicle, system, subsystem or function to the baseline from simple inputs
+│   ├── ontology_edit.py      change the ontology's values, attributes, document types, rules and word lists
 │   ├── chunking.py           documents -> heading-labelled chunks
 │   ├── chat.py               the chat model for lessons 05/06 (a thin wrapper over llm.py)
 │   ├── llm.py                model endpoints: Chat Completions + Responses API, fallback endpoints
@@ -74,6 +76,8 @@ esam/
 │   ├── environment.py, usage.py, tasks.py, runs.py   environments, usage ledger, task list, run folders
 ├── cockpit/                  SE Cockpit (FastAPI + one offline HTML page; snapshot export)
 ├── crew/                     the agents: main.py, crew.py, llm.py (fallback endpoints), custom_tools.py, config/*.yaml;
+│                             baseline_admin.py (`python -m crew.main baseline show | check | add | remove`),
+│                             ontology_admin.py (`python -m crew.main ontology show | check | add | set | remove`),
 │                             graph_admin.py (`python -m crew.main graph status | reload | reset`),
 │                             ingest_admin.py (`python -m crew.main ingest status | reload | reset`)
 ├── config/environments/      environment profiles (local, pilot-il5, full-janusgraph); secrets by name only
@@ -211,6 +215,154 @@ with `apply` they are added on ingest as `status: candidate` entries. Off by def
 
 What a Word document must contain to be recognised is the same as for markdown: a title
 `<ID> — <name>` (Title or Heading 1 style) and the `Document | Type | Revision | Subsystem` table.
+
+## Changing the baseline and the ontology from the command line
+
+Two commands edit ESAM's two source files for you. They change the YAML file **on disk**, straight away; there
+is no separate save step, and no agent or model is involved.
+
+| Command | The file it edits | Variable that points it elsewhere |
+|---|---|---|
+| `python -m crew.main baseline …` | `data/baseline/vehicle_decomposition.yaml` | `ESAM_BASELINE_YAML` |
+| `python -m crew.main ontology …` | `data/ontology/esam_ontology.yaml` | `ESAM_ONTOLOGY_YAML` |
+
+```bash
+# the vehicle baseline: vehicles, families, variants, systems, subsystems, functions
+python -m crew.main baseline show
+python -m crew.main baseline add system "Fire Control"
+python -m crew.main baseline add subsystem "Turret Drive Controller (TDC)" --in SYS-FC --safety-critical yes
+python -m crew.main baseline add function "Turret slew control" --in SUB-TDC
+python -m crew.main baseline show SUB-TDC                              # one entry, with all it has
+python -m crew.main baseline set SUB-TDC --name "Turret Drive Unit" --os rtos --set supplier=Acme
+python -m crew.main baseline set SUB-TDC --in SYS-VETR                 # move it (and its functions) to another system
+python -m crew.main baseline remove FN-TDC-TSC
+python -m crew.main baseline undo                    # take the last change back
+
+# the ontology: values, attributes, document types, required-document rules, word lists
+python -m crew.main ontology show
+python -m crew.main ontology add value os_class hypervisor "Separation kernel hosting several partitions"
+python -m crew.main ontology add attribute Subsystem supplier --description "Who builds it"
+python -m crew.main ontology set attribute Subsystem j1939_source_address --max 255
+python -m crew.main ontology remove value os_class hypervisor
+python -m crew.main ontology undo                    # take the last change back
+```
+
+**Rather answer questions than type options?** `python -m crew.main baseline edit` and
+`python -m crew.main ontology edit` open a menu in the terminal. You pick from numbered lists built from the
+baseline and the ontology (so only what is allowed is offered), see exactly the lines that would be written,
+and confirm with `y`. Nothing is written before that.
+
+```text
+── Add ─────────────────────────────────────────────────────────────────────
+  4  system     a system (Fire Control, Vehicle Electronics ...), in a variant
+  5  subsystem  a subsystem (an ECU, a controller, a bus), in a system
+What to add: 5
+Which System does it go in?
+In: SYS-FC
+Name of the subsystem: Fire Control Computer (FCC)
+safety critical: Can its failure contribute to a hazard? [y/n]: y
+── What would change ───────────────────────────────────────────────────────
+Would add Subsystem SUB-FCC (Fire Control Computer (FCC)), in SYS-FC: …
+Write this to the file? [y/N]: y
+```
+
+Enter skips an optional answer, `x` leaves the action without writing, `q` at the menu ends the session. Each
+change is made by the same command you could have typed (it is printed afterwards, so a session can be
+repeated or scripted), with the same checks, and "Undo the last change" in the menu takes it back.
+
+**What you add is held to the ontology's document rules.** The rules in `data/ontology/esam_ontology.yaml`
+(`ontology show rules`) say which documents each entry must have, and they cover systems and variants as well
+as subsystems:
+
+| Applies to | When | Must have |
+|---|---|---|
+| a subsystem | it is software | SRS, SDD |
+| a subsystem | it is safety-critical software | STD |
+| a subsystem | it has an interface | ICD |
+| every system | always | SSDD |
+| every variant | always | SSDD |
+
+`baseline add` ends by listing what the new system, subsystem or variant must have (`SSDD  MISSING …`), and
+`baseline show ID` says for any entry which it has, which are covered and which are missing. A document of the
+type on what the entry is part of counts: a variant-level SSDD covers the variant's systems, which then read
+`covered by SSDD-LTV-001 (on VAR-001)`. Adding an entry is never refused for lacking documents (they come later,
+through the inbox); until then the health report (check 1 and the roll-up) and the Cockpit dashboard list them
+as missing. To change what is required: `ontology add rule --applies-to System --require ssdd --why "…"`, or
+`ontology remove rule N`.
+
+**How to tell that the file was changed.** Every command ends by saying what happened to the file, with its
+full path:
+
+| The last lines say | What happened |
+|---|---|
+| `Added …` / `Changed: …` / `Removed …`, the lines written, then `Written to <path>` | The file was changed. The lines shown are the ones now in it. |
+| `Would add …` / `Would change: …`, then `Nothing was written (--dry-run): <path>` | You asked for a preview with `--dry-run`. The file is untouched. |
+| `NOT CHANGED: <reason>` | The change was refused, or the file could not be written. The file is untouched, and the command exits with an error. |
+| `Undone: <the change> …`, then `Written to <path>` | The last change was taken back. The file is as it was before it. |
+
+To see it for yourself: `git diff data/` shows exactly the lines added or removed (nothing else in the file
+moves, and every comment stays), and `baseline show` / `ontology show` read the file again.
+
+**If the file you are looking at did not change**, check these in order:
+
+1. The path on the `Written to` line. If `ESAM_BASELINE_YAML` or `ESAM_ONTOLOGY_YAML` is set (in `.env` or the
+   shell), the command edits that file, not the one under `data/`.
+2. `--dry-run` was not on the command.
+3. The output does not start with `NOT CHANGED`. A change is refused when the result would not be valid, would
+   break a rule (a WBS code against MIL-STD-881F, an id already used, a value the ontology does not allow), or
+   would make the baseline fail the ontology check; the reason and what to give instead follow on the same line.
+
+**Changing a node that is already in the graph.** The graph is built from these files, so a node is changed by
+changing its entry and reloading the graph:
+
+| The node is | Change it with |
+|---|---|
+| a vehicle, family, variant, system, subsystem or function | `baseline set ID …`: `--name`, any attribute (`--safety-critical`, `--os`, `--alias`, `--description` …, `--set key=value`, `--unset key`), `--wbs`, `--id NEW-ID` (interfaces and documents' attachments follow), `--in PARENT` (moves it with everything under it) |
+| a document | `baseline set ID --name "…" --attached-to ID --part "1 of 2"`. Its text, revision and type change by bringing a new revision in through `review` / `approve` |
+| a requirement or a test case | Not here: it is read out of its document. Edit the SRS or STD and bring the new revision in; the command says so if you try |
+| an interface (a link, not a node) | Still typed under `interfaces:` in the baseline file |
+
+The graph is reloaded automatically after each change (`--no-reload-graph` leaves it). `baseline show ID` prints one entry
+with its attributes, where it sits, and the documents and interfaces that hang on it. `set` makes the same checks
+as `add`, appears in `history`, and is taken back by `undo`.
+
+**Undoing a change.** Every change these commands write is remembered, so it can be taken back:
+
+```bash
+python -m crew.main baseline history     # the changes that can be undone, newest first
+python -m crew.main baseline undo        # take the newest back; run it again for the one before
+python -m crew.main ontology history
+python -m crew.main ontology undo
+```
+
+- `undo` puts the file back exactly as it was before that change, whatever the change was (an `add`, a `set` or
+  a `remove`), and for the ontology the version number goes back with it. `undo --dry-run` says what would be
+  undone and writes nothing.
+- Changes are undone newest first, one per `undo`. To take back an older change and keep the newer ones, use the
+  matching `remove` (or `add`) instead.
+- **Your own edits are safe.** If the file was edited after the last command (by hand, by the diagram reader or
+  by the intake pipeline), `undo` is refused, because it would throw that edit away. `undo --force` restores the
+  earlier file all the same.
+- An ontology change that the baseline now depends on is not undone from under it: if you added an attribute and
+  then set it on a subsystem, undo the baseline change first (the refusal names the entries).
+- The record is kept beside each file, in `.history/` (the last 100 changes, not under version control). It
+  covers only what these two commands wrote; for anything else, and for older states, use `git`.
+- After undoing a baseline change, rebuild the graph as below.
+
+**What these commands do not change.** The graph and the search store are built *from* these files and stay as
+they were until rebuilt:
+
+```bash
+python -m crew.main graph reload         # after editing a file by hand (the baseline and ontology commands reload it themselves)
+python -m crew.main graph status         # says whether the graph is behind the baseline
+```
+
+The Cockpit and the agents read the graph, so a new system appears there after the reload, not before. The
+checks (`baseline check`, `ontology check`) read the files directly and see a change at once.
+
+Every option, what is worked out for you (ids, WBS codes by MIL-STD-881F Appendix G), and what cannot be changed
+from the command line: `crew/README.md`, "The vehicle baseline" and "The ontology". Without CrewAI installed,
+`python -m crew.baseline_admin …` and `python -m crew.ontology_admin …` are the same commands.
 
 ## Model endpoints: Responses API and fallbacks
 

@@ -1,71 +1,57 @@
 """
 Endpoint embedder: any server that speaks the OpenAI embeddings protocol
-(POST <base_url>/embeddings), the way main does: through the OpenAI Python
-SDK when it is installed, otherwise a built-in client that sends the same
-request (ESAM_EMBED_CLIENT=auto | sdk | http). That covers self-hosted servers (vLLM, Hugging
-Face TEI, Ollama, LiteLLM), an API gateway, and OpenAI itself.
+(POST <base_url>/embeddings): vLLM, Hugging Face TEI, Ollama, LiteLLM, an
+API gateway, OpenAI. It is called through the OpenAI Python SDK when that is
+installed, otherwise by a built-in client that sends the same request
+(ESAM_EMBED_CLIENT=auto | sdk | http).
 
-You choose two things, the MODEL and the URL:
+Set the model and the URL (examples are in .env.example):
 
     ESAM_EMBED_MODEL=<the model name the endpoint serves>
-    # requests go to <this>/embeddings (…/v1/embeddings is also accepted)
     ESAM_EMBED_BASE_URL=https://<host>/v1
-    # if the endpoint wants one
-    ESAM_EMBED_API_KEY=...
+    ESAM_EMBED_API_KEY=...            (only if the endpoint wants one)
 
-Setting the URL is enough to switch from the local model to the endpoint
-(ESAM_EMBED_BACKEND=openai is implied). In a profile the same three are
-`embeddings.model`, `embeddings.base_url` (or `base_url_env`) and
-`embeddings.api_key_env`; see config/environments/local.yaml. Check what is
-in effect, and that the endpoint answers, with:
+Setting the URL is enough to switch from the local model. In a profile the
+same three are under `embeddings:`. Check with:  python -m esamkit.environment
 
-    python -m esamkit.environment
+Prefixes. Queries and stored text may need different prefixes (see base.py).
+Servers do not add them, so this client does, by model family (BGE, E5).
+Override with ESAM_EMBED_QUERY_PREFIX / ESAM_EMBED_DOC_PREFIX; "none" sends
+the text unchanged.
 
-Examples:
-
-    # Ollama on this machine
-    ESAM_EMBED_BASE_URL=http://127.0.0.1:11434/v1
-    ESAM_EMBED_MODEL=nomic-embed-text
-
-    # A TEI or vLLM server hosting the same BGE model as the local backend
-    ESAM_EMBED_BASE_URL=http://embeddings.internal:8080/v1
-    ESAM_EMBED_MODEL=BAAI/bge-base-en-v1.5
-
-    # OpenAI, with shorter vectors
-    ESAM_EMBED_BASE_URL=https://api.openai.com/v1
-    ESAM_EMBED_MODEL=text-embedding-3-small
-    ESAM_EMBED_DIMENSIONS=768
-
-Queries and stored text may need different prefixes (see base.py). Servers
-do not add them, so this client does, by model family: BGE gets its query
-instruction, E5 gets "query: " / "passage: ", anything else is sent as it
-is. Override with ESAM_EMBED_QUERY_PREFIX / ESAM_EMBED_DOC_PREFIX ("none" =
-send the text unchanged).
-
-REMEMBER: switching embedders means re-embedding EVERYTHING. The vector store
-will refuse to mix vectors from a different model: this embedder's identity
-is "openai-compat:<model>" (plus "@<dimensions>" when you shorten vectors).
+Switching embedders means re-embedding everything: the vector store refuses
+to mix models. This embedder's identity is "openai-compat:<model>", plus
+"@<dimensions>" when vectors are shortened.
 """
 
+import re
 import time
 
+from .. import proc
 from ..llm import EndpointError, post_json
 from .base import Embedder
 from .prefixes import doc_prefix, query_prefix
 
 
+SHORTEST_PART = 200      # characters; a text is not cut into parts shorter than this
+_TOO_LONG = re.compile(r"token|too (long|large|many)|context (length|size|window)|(input|sequence) length|exceeds", re.I)
+
+
+def too_long(e: EndpointError) -> bool:
+    """Did the endpoint refuse the request because the input is longer than the model takes?"""
+    return e.status in (400, 413, 422) and bool(_TOO_LONG.search(e.detail or ""))
+
+
 def base_of(url: str) -> str:
-    """The endpoint's base URL: the URL as given, without a trailing slash and
-    without a trailing /embeddings (the request path, which is added back).
+    """The base URL without a trailing slash or a trailing /embeddings:
     https://host/v1 and https://host/v1/embeddings are the same endpoint."""
     url = url.strip().rstrip("/")
     return url[:-len("/embeddings")] if url.endswith("/embeddings") else url
 
 
 def describe_key(key: str) -> str:
-    """Enough to tell which key was sent and whether it is damaged, without
-    showing it: its length, its last 4 characters (long keys only), and
-    anything in it that a key never contains."""
+    """Describe a key without showing it: its length, its last 4 characters
+    (long keys only), and anything in it that a key never contains."""
     odd = [what for what, found in (("spaces", any(c.isspace() for c in key)), ("quotes", any(c in "\"'" for c in key)),
                                     ("a '#'", "#" in key), ("the word Bearer", key.lower().startswith("bearer")),
                                     ("non-ASCII characters", not key.isascii())) if found]
@@ -91,8 +77,7 @@ class OpenAICompatEmbedder(Embedder):
                 "endpoint (https://<host>/v1) and the name of the embedding model it serves. "
                 "In a profile: embeddings.base_url (or base_url_env) and embeddings.model."
             )
-        # As on main: `base_url` is the endpoint's base (https://<host>/v1) and the request goes to
-        # <base>/embeddings. A URL that already ends in /embeddings is the same address: both work.
+        # Requests go to <base_url>/embeddings; a URL that already ends in /embeddings is accepted too.
         self.base_url = base_of(base_url)
         self._url = self.base_url + "/embeddings"
         self._key, self._model, self._timeout = api_key, model, timeout
@@ -102,14 +87,15 @@ class OpenAICompatEmbedder(Embedder):
         self._doc_prefix = doc_prefix(model, doc_prefix_)
         self.model_id = identity(model, dimensions)
         self.client = self._choose_client(client)
+        self.notes: list[str] = []      # what had to be done differently because an input was too long
+        self._cut_a_text, self._fits = False, 0
         # Ask the server once for a vector so we learn the dimension instead
         # of hard-coding it (the old script hard-coded 768).
         self.dim = len(self._embed(["dimension probe"])[0])
 
     def _choose_client(self, wanted: str) -> str:
-        """"sdk" = the OpenAI Python SDK, exactly as main calls it. "http" =
-        the built-in client (no package needed). "auto" = the SDK when it is
-        installed, otherwise the built-in client."""
+        """"sdk" = the OpenAI Python SDK, "http" = the built-in client,
+        "auto" = the SDK when it is installed."""
         wanted = (wanted or "auto").strip().lower()
         if wanted not in ("auto", "sdk", "http"):
             raise ValueError(f"ESAM_EMBED_CLIENT={wanted!r}: use auto, sdk or http")
@@ -122,7 +108,7 @@ class OpenAICompatEmbedder(Embedder):
                     raise ImportError("ESAM_EMBED_CLIENT=sdk needs the openai package (pip install openai), "
                                       "or use ESAM_EMBED_CLIENT=http") from None
                 return "http"
-            # The same two lines as main: the SDK adds /embeddings to base_url, sends
+            # The SDK adds /embeddings to base_url, sends
             # "Authorization: Bearer <key>" ("unused" when there is no key) and retries twice.
             self._sdk = OpenAI(base_url=self.base_url, api_key=self._key or "unused", timeout=self._timeout)
             return "sdk"
@@ -130,15 +116,63 @@ class OpenAICompatEmbedder(Embedder):
 
     def _embed(self, texts: list[str]) -> list[list[float]]:
         out: list[list[float]] = []
-        for i in range(0, len(texts), self._batch):
+        i = 0
+        while i < len(texts):
             batch = texts[i:i + self._batch]
-            rows = self._embed_sdk(batch) if self._sdk is not None else self._embed_http(batch)
-            if len(rows) != len(batch):
-                raise EndpointError(self._url, None, f"expected {len(batch)} embeddings for model {self._model!r}, "
-                                                     f"got {len(rows)}")
-            # Answers carry an index; sort so output order matches input order.
-            out += [vector for _, vector in sorted(rows, key=lambda r: r[0])]
+            self._cut_a_text, self._fits = False, 0
+            out += self._embed_batch(batch, top=True)
+            i += len(batch)
         return out
+
+    def _embed_batch(self, batch: list[str], top: bool = False) -> list[list[float]]:
+        """One request. When the endpoint says the input is too long, the batch is halved and asked again
+        (some endpoints count the tokens of the whole request), down to one text; a single text that is
+        still too long is embedded in parts (_embed_long)."""
+        try:
+            rows = self._embed_sdk(batch) if self._sdk is not None else self._embed_http(batch)
+        except EndpointError as e:
+            if not too_long(e):
+                raise
+            if len(batch) == 1:
+                return [self._embed_long(batch[0], e)]
+            # halves, or as many as were just seen to fit
+            vectors, i = [], 0
+            while i < len(batch):
+                step = min((len(batch) + 1) // 2, self._fits or len(batch))
+                vectors += self._embed_batch(batch[i:i + step])
+                i += step
+            if top and not self._cut_a_text:      # the request as a whole was too large: send smaller ones from now on
+                self._batch = max(1, self._fits)
+                self._note(f"the embeddings endpoint refused {len(batch)} texts in one request as too long; "
+                                  f"sending {self._batch} at a time (set ESAM_EMBED_BATCH_SIZE={self._batch})")
+            return vectors
+        self._fits = min(self._fits or len(batch), len(batch))
+        if len(rows) != len(batch):
+            raise EndpointError(self._url, None, f"expected {len(batch)} embeddings for model {self._model!r}, "
+                                                 f"got {len(rows)}")
+        # Answers carry an index; sort so output order matches input order.
+        return [vector for _, vector in sorted(rows, key=lambda r: r[0])]
+
+    def _note(self, text: str) -> None:
+        self.notes.append(text)
+        proc.say("Embeddings: " + text)
+
+    def _embed_long(self, text: str, refused: EndpointError) -> list[float]:
+        """A text the model cannot take in one piece: the mean of its two halves' vectors, by length."""
+        if len(text) < 2 * SHORTEST_PART:
+            raise refused
+        self._cut_a_text = True
+        middle = len(text) // 2
+        cut = text.rfind(" ", SHORTEST_PART, middle + 1)
+        cut = cut if cut > 0 else middle
+        parts = [text[:cut], text[cut:]]
+        if not any("longer than the embedding model takes" in n for n in self.notes):
+            self._note(f"a text of {len(text)} characters is longer than the embedding model takes "
+                              f"({refused.detail[:120]}); it was embedded in parts and the vectors averaged")
+        a, b = (self._embed_batch([part])[0] for part in parts)
+        mean = [(x * len(parts[0]) + y * len(parts[1])) / len(text) for x, y in zip(a, b)]
+        norm = sum(v * v for v in mean) ** 0.5 or 1.0
+        return [v / norm for v in mean]
 
     def _embed_sdk(self, batch: list[str]) -> list[tuple[int, list[float]]]:
         extra = {"dimensions": self._dimensions} if self._dimensions else {}
@@ -147,9 +181,8 @@ class OpenAICompatEmbedder(Embedder):
         except EndpointError:
             raise
         except Exception as e:
-            # The SDK raises its own errors (NotFoundError, RateLimitError, APIConnectionError, and a
-            # ValueError for an empty answer). Callers handle EndpointError, as on the built-in client;
-            # the SDK has already retried the passing kind itself.
+            # Turn the SDK's own errors into EndpointError, which callers handle.
+            # The SDK has already retried the ones that may pass.
             status = getattr(e, "status_code", None)
             if status in (401, 403):
                 raise EndpointError(self._url, status, f"{e} {self._refused()}") from None
@@ -170,9 +203,8 @@ class OpenAICompatEmbedder(Embedder):
             "No API key was set; set ESAM_EMBED_API_KEY") + "]")
 
     def _post(self, payload: dict) -> dict:
-        """One request, tried again (twice, briefly) when the failure is the
-        passing kind: no connection, a timeout, 408/409/429 or a 5xx. A
-        rejected key or an unknown model fails at once, saying what to check."""
+        """One request, retried twice when the failure may pass (no connection, a
+        timeout, 408/409/429, 5xx). A rejected key or an unknown model fails at once."""
         for attempt in range(RETRIES + 1):
             try:
                 return post_json(self._url, payload, self._key, self._timeout)

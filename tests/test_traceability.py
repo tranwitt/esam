@@ -14,15 +14,16 @@ def test_requirements_read_from_srs():
     ex = read_requirements((settings.documents_dir / "SRS-BRK-001.md").read_text(), "SRS-BRK-001", "SUB-BRK-ECU")
     ids = [v.eid for v in ex.vertices]
     assert ids == ["SW-SRS-BRK-010", "SW-SRS-BRK-011", "SW-SRS-BRK-012", "SW-SRS-BRK-020", "SW-SRS-BRK-021",
-                   "SW-SRS-BRK-022", "SW-SRS-BRK-030", "SW-SRS-BRK-031", "SW-SRS-BRK-032",
-                   "SYS-SRS-BRK-040", "SYS-SRS-BRK-041", "SYS-SRS-BRK-042", "SYS-SRS-BRK-043"]
-    assert [v.props["level"] for v in ex.vertices] == ["software"] * 9 + ["system"] * 4
+                   "SW-SRS-BRK-022", "SW-SRS-BRK-030", "SW-SRS-BRK-031", "SW-SRS-BRK-032"]
+    assert [v.props["level"] for v in ex.vertices] == ["software"] * 9          # an SRS holds software requirements only
     r011 = ex.vertices[1].props
     assert r011["text"].startswith("The software shall release brake pressure") and "lock-up on that wheel." in r011["text"]
     assert r011["section"] == "1. Control requirements" and r011["subsystem"] == "SUB-BRK-ECU"
     assert {(e.type, e.to_eid) for e in ex.edges if e.from_eid == "SW-SRS-BRK-011"} == {
-        ("SPECIFIED_IN", "SRS-BRK-001"), ("ALLOCATED_TO", "SUB-BRK-ECU"), ("TRACES_TO", "SYS-SRS-BRK-040")}
-    assert r011["traces_to"] == ["SYS-SRS-BRK-040"] and "Traces to" not in r011["text"]
+        ("SPECIFIED_IN", "SRS-BRK-001"), ("ALLOCATED_TO", "SUB-BRK-ECU")}      # its system requirement names it, in the SSDD
+    r012 = next(v.props for v in ex.vertices if v.eid == "SW-SRS-BRK-012")
+    assert r012["traces_to"] == ["SYS-SSDD-SUSP-040"] and "Traces to" not in r012["text"]
+    assert ("SW-SRS-BRK-012", "SYS-SSDD-SUSP-040", "TRACES_TO") in {(e.from_eid, e.to_eid, e.type) for e in ex.edges}
 
 
 def test_test_cases_read_from_std():
@@ -44,13 +45,14 @@ def graph(pg_dsn, baseline):
 
 def test_load_and_query(graph, baseline, tmp_path):
     t = load_traceability(graph, baseline, settings.documents_dir)
-    assert (t["requirements"], t["test_cases"], t["verifies"]) == (22, 0, 0)
-    assert (t["system_requirements"], t["software_requirements"], t["traces"]) == (6, 16, 10)
-    assert len(graph.untested_requirements()) == 22                     # no STD exists yet
+    assert (t["requirements"], t["test_cases"], t["verifies"]) == (21, 0, 0)
+    assert (t["system_requirements"], t["software_requirements"], t["traces"]) == (5, 16, 12)
+    assert len(graph.untested_requirements()) == 21                     # no STD exists yet
     summary = {r["eid"]: (r["requirements"], r["verified"]) for r in graph.trace_summary()}
-    assert summary["SUB-BRK-ECU"] == (13, 0) and summary["SUB-DCL"] == (9, 0) and summary["SUB-ENG-ECM"] == (0, 0)
+    assert summary["SUB-BRK-ECU"] == (9, 0) and summary["SUB-DCL"] == (7, 0) and summary["SUB-ENG-ECM"] == (0, 0)
+    assert summary["SYS-SUSP"] == (5, 0)                                # the system requirements, on the SSDD's system
     split = {r["eid"]: (r["system_requirements"], r["software_requirements"]) for r in graph.trace_summary()}
-    assert split["SUB-BRK-ECU"] == (4, 9) and split["SUB-DCL"] == (2, 7)
+    assert split["SUB-BRK-ECU"] == (0, 9) and split["SUB-DCL"] == (0, 7) and split["SYS-SUSP"] == (5, 0)
 
     # an STD arrives: its test cases now verify four brake requirements
     std = baseline.artifacts + [{"id": "STD-BRK-001", "name": "STD", "type": "std", "revision": "A",
@@ -61,7 +63,7 @@ def test_load_and_query(graph, baseline, tmp_path):
     t = load_traceability(graph, overlay, STAGED, only={"STD-BRK-001"})
     assert (t["test_cases"], t["verifies"]) == (4, 4)
     assert [r["eid"] for r in graph.verified_by("SW-SRS-BRK-011")] == ["TC-BRK-011"]
-    assert len(graph.untested_requirements()) == 18
+    assert len(graph.untested_requirements()) == 17
 
     # a new revision drops a test case citing a typo: old test cases go, the typo is reported
     rev_b = tmp_path / "STD-BRK-001.md"
@@ -69,13 +71,14 @@ def test_load_and_query(graph, baseline, tmp_path):
     t = load_traceability(graph, overlay, tmp_path, only={"STD-BRK-001"})
     assert t["unresolved"] == [{"test_case": "TC-BRK-099", "cites": "SRS-BRK-999"}]
     assert graph.existing_ids("TestCase") == {"TC-BRK-099"}
-    assert len(graph.untested_requirements()) == 22
+    assert len(graph.untested_requirements()) == 21
 
 
 def test_extract_reads_only_srs_and_std(baseline):
     ex = extract(baseline, settings.documents_dir)
     assert {v.label for v in ex.vertices} == {"Requirement"}
-    assert {v.props["source_artifact"] for v in ex.vertices} == {"SRS-BRK-001", "SRS-DCL-001"}
+    assert {v.props["source_artifact"] for v in ex.vertices} == {"SRS-BRK-001", "SRS-DCL-001", "SSDD-SUSP-001"}
+    assert {v.props["level"] for v in ex.vertices if v.props["source_artifact"] == "SSDD-SUSP-001"} == {"system"}
 
 
 def test_prompt_states_untested_requirement():

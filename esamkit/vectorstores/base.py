@@ -2,19 +2,14 @@
 The VectorStore interface.
 
 A vector store keeps (text, vector, metadata) rows and answers one question
-fast: "which stored vectors point in the most similar direction to THIS
-vector?" That's a nearest-neighbour search.
+fast: which stored vectors are most similar to this one?
 
-The backend today is PostgreSQL + pgvector. Any other backend would implement
-the same five methods, so lesson scripts and agent tools never import a
-backend directly — they ask `esamkit.factory.get_vector_store()` and get
-whichever one config selects.
+The backend today is PostgreSQL + pgvector. Callers ask
+`esamkit.factory.get_vector_store()` and never import a backend.
 
-The model guard
----------------
-When a collection is first created it records the embedder's model_id and
-dim. Every later open checks them. If you switch models without re-embedding,
-you get a loud ModelMismatchError instead of silently wrong search results.
+The model guard: a collection records its embedder's model_id and dim when
+it is created, and every later open checks them. Switching models without
+re-embedding raises ModelMismatchError.
 """
 
 from abc import ABC, abstractmethod

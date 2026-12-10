@@ -17,7 +17,7 @@ import sys
 from pathlib import Path
 
 from docx import Document
-from docx.shared import Inches, Pt
+from docx.shared import Inches
 from docx.oxml import parse_xml
 from docx.oxml.ns import nsdecls
 from PIL import Image, ImageDraw, ImageFont
@@ -153,7 +153,36 @@ def build_susp(path):
         d.add_paragraph(x, style="List Number")
     p = d.add_paragraph(); p.add_run().add_picture(io.BytesIO(ARCH), width=Inches(3.0))      # the same picture used twice
     d.add_paragraph("Figure 4 — Figure 1 again, reduced", style="Caption")
+    d.add_heading("6. System requirements", 1)
+    d.add_paragraph("What the system must do, whatever mix of hardware and software does it. System requirements are stated "
+                    "here and nowhere else; the software requirements of a subsystem (SRS) sit one level below them. A "
+                    "Traces to line names the SRS requirements that implement a system requirement, or the document it "
+                    "was derived from.")
+    for rid, text, attrs in SUSP_REQUIREMENTS:
+        requirement(d, rid, text, attrs)
     d.save(path)
+
+
+SUSP_REQUIREMENTS = [
+    ("SYS-SSDD-SUSP-040", "The Brake Control ECU shall prevent sustained lock-up of any braked wheel during service braking "
+     "at speeds above 8 km/h.", "Safety: SwCI 1 | Verification: T, A | Traces to: SW-SRS-BRK-010, SW-SRS-BRK-011"),
+    ("SYS-SSDD-SUSP-041", "The Brake Control ECU shall revert to conventional braking when it can no longer modulate brake "
+     "pressure.", "Safety: SwCI 1 | Verification: T"),
+    ("SYS-SSDD-SUSP-042", "The Brake Control ECU shall report its anti-lock state and its faults to the vehicle over the "
+     "J1939 backbone.", "Verification: T | Traces to: ICD-BRK-001 §3.1"),
+    ("SYS-SSDD-SUSP-043", "The Brake Control ECU shall complete its power-up self-test within 500 ms of ignition on.",
+     "Timing: 500 ms max | Verification: T"),
+    ("SYS-SSDD-SUSP-044", "The Suspension/Steering system shall make a brake-system fault known to the driver within 500 ms "
+     "of detecting it.", "Timing: 500 ms max | Verification: T"),
+]
+
+
+def requirement(d, rid, text, attrs):
+    """One requirement the way SEs write them in Word: a bullet with the id in bold, then its attribute line."""
+    p = d.add_paragraph(style="List Bullet")
+    p.add_run(rid).bold = True
+    p.add_run(" " + text)
+    d.add_paragraph(attrs)
 
 
 def build_pwr(path):

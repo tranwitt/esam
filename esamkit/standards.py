@@ -1,25 +1,26 @@
 """
-The standards library: real clause text ESAM can cite, look up and check.
+The standards library: clause text ESAM can cite, look up and check.
 
-    data/standards/library.yaml       catalogue: each standard's source, date,
-                                       distribution, SHA-256 of the source PDF,
-                                       and the tables encoded as data
-    data/standards/<ID>.md            the clause text, one '## <clause> <title>'
-                                       heading per clause
+    data/standards/library.yaml   the catalogue: each standard's source, date,
+                                  distribution, SHA-256 of its PDF, and its tables as data
+    data/standards/<ID>.md        the clause text, one '## <clause> <title>' per clause
 
-Only public US Government documents are held as text. A copyrighted
-standard (ISO/IEC/IEEE 29148) is listed by name with the terms ESAM uses
-from it, never its text.
+Only public US Government documents are held as text. A copyrighted standard
+(ISO/IEC/IEEE 29148) is listed by name with the terms ESAM uses, never its text.
 
-A citation is '<standard> <clause>', e.g. 'MIL-STD-882E 4.4.2',
-'MIL-STD-882E B.2.2.5a' (item a of B.2.2.5), 'MIL-STD-882E Table V',
-'DI-IPSC-81433A 3.7'. `resolve` says whether a citation exists; it never
+A citation is '<standard> <clause>': 'MIL-STD-882E 4.4.2', 'MIL-STD-882E
+Table V', 'DI-IPSC-81433A 3.7'. `resolve` says whether one exists and never
 guesses a near miss.
 
     python -m esamkit.standards                       # the catalogue
     python -m esamkit.standards show "MIL-STD-882E 4.4.2"
     python -m esamkit.standards search "safety critical"
     python -m esamkit.standards extract-882e docs/MIL-STD-882E.pdf   # rebuild the .md from the PDF
+    python -m esamkit.standards extract-did docs/DI-IPSC-81435.pdf   # the same for a MIL-STD-498 DID
+
+The DIDs say what each document type must contain. `for_document_type` names
+the DID for a type, and `outline_check` compares a document's headings with
+the paragraphs its DID asks for.
 """
 
 import argparse
@@ -35,7 +36,7 @@ import yaml
 from .config import PROJECT_ROOT
 
 LIBRARY_DIR = PROJECT_ROOT / "data" / "standards"
-_CID = r"(?:[A-Z]\.)?\d+(?:\.(?:\d+|x))*"
+_CID = r"(?:[A-Z]\.)?\d+(?:\.(?:\d+|x|y))*"  # 3.7, B.2.2.5, I.10.1, 4.x.y.1
 _HEADING = re.compile(rf"^## (?P<cid>{_CID}) (?P<title>.+)$")
 _CITE = re.compile(rf"^(?P<std>[A-Z][A-Z0-9/-]*[A-Z0-9])\s+(?:(?P<table>Table\s+[A-Z0-9-]+)|(?P<cid>{_CID})(?P<item>[a-z])?)$")
 
@@ -184,6 +185,126 @@ def _dedent(text: str) -> str:
     return "\n".join([lines[0].strip()] + [ln[pad:] for ln in lines[1:]]) if lines else ""
 
 
+# ── Building a MIL-STD-498 DID's .md from its public PDF ─────────────────────
+
+# A 1994 DID is a DD Form 1664. It is held as I.3 (purpose), I.7 (application),
+# I.10.1 (general instructions), I.10.2 (content requirements), then the
+# document's own paragraphs under the numbers the DID gives them.
+_DID_HEADING = re.compile(r"^(?P<cid>\d+(?:\.(?:\d+|x|y))*)\.?\s+(?P<title>[A-Z(].*?[a-z)])\.(?:\s+(?P<rest>.*))?$")
+_DID_PAGE_HEAD = re.compile(r"^.*\(PDF version\)\s+DI-[A-Z]+-\d+\s*$")
+
+
+def _between(lines: list[str], start: str, end: str) -> list[str]:
+    i = next(k for k, ln in enumerate(lines) if ln.strip().startswith(start))
+    j = next(k for k in range(i + 1, len(lines)) if lines[k].strip().startswith(end))
+    return lines[i + 1:j]
+
+
+def _block(lines: list[str]) -> str:
+    """Lines as one fenced block: common indent removed, blank runs collapsed, trailing space dropped."""
+    lines = [ln.rstrip() for ln in lines]
+    pad = min((len(ln) - len(ln.lstrip()) for ln in lines if ln.strip()), default=0)
+    text = re.sub(r"\n{3,}", "\n\n", "\n".join(ln[pad:] for ln in lines)).strip("\n")
+    return f"```text\n{text}\n```\n"
+
+
+def did_facts(pdf: Path) -> dict:
+    """What the form's own blocks say: number, title, approval date, AMSC number, distribution, pages."""
+    pages = subprocess.run(["pdftotext", "-layout", str(pdf), "-"], check=True, capture_output=True, text=True).stdout.split("\f")
+    first = pages[0].splitlines()
+    k = next(i for i, ln in enumerate(first) if "2. IDENTIFICATION NUMBER" in ln)
+    title, number = re.split(r"\s{2,}", first[k + 1].strip())[:2]
+    k = next(i for i, ln in enumerate(first) if "4. APPROVAL DATE" in ln)
+    yymmdd = next(m[0] for ln in first[k + 1:k + 4] if (m := re.search(r"\b\d{6}\b", ln)))
+    k = next(i for i, ln in enumerate(first) if "9b. AMSC NUMBER" in ln)
+    amsc = re.search(r"\bN\d{4}\b", " ".join(first[k:k + 3]))[0]
+    k = next(i for i, ln in enumerate(first) if "11. DISTRIBUTION STATEMENT" in ln)
+    return {"number": number, "title": title, "date": f"19{yymmdd[:2]}-{yymmdd[2:4]}-{yymmdd[4:]}", "amsc": amsc,
+            "limitation": re.split(r"\s{2,}", first[next(i for i, ln in enumerate(first) if "8. APPROVAL LIMITATION" in ln) + 1].strip())[0],
+            "distribution": first[k + 1].strip(), "pages": len([p for p in pages if p.strip()])}
+
+
+def extract_did(pdf: Path) -> str:
+    """The clause text of one MIL-STD-498 DID, one '## <clause> <title>' per paragraph."""
+    pages = subprocess.run(["pdftotext", "-layout", str(pdf), "-"], check=True, capture_output=True, text=True).stdout.split("\f")
+    first = pages[0].splitlines()
+    general = _between(first, "10.1 General instructions.", "11. DISTRIBUTION STATEMENT")
+    general = [ln for ln in general if "(Continued on Page" not in ln]
+    rest = [ln for page in pages[1:] for ln in page.splitlines()
+            if not _DID_PAGE_HEAD.match(ln) and "10.1 General Instructions (continued)" not in ln
+            and not re.fullmatch(r"\s*\d+/\d+\s*", ln)]
+    cut = next(k for k, ln in enumerate(rest) if ln.startswith("10.2 Content requirements."))
+    body = next(k for k in range(cut, len(rest)) if re.match(r"^1\.\s+Scope\.", rest[k]))
+    out = [("I.3", "Description/purpose", _between(first, "3. DESCRIPTION/PURPOSE", "4. APPROVAL DATE")),
+           ("I.7", "Application/interrelationship", _between(first, "7. APPLICATION/INTERRELATIONSHIP", "8. APPROVAL LIMITATION")),
+           ("I.10.1", "General instructions", general + [""] + rest[:cut]),
+           ("I.10.2", "Content requirements", [rest[cut][len("10.2 Content requirements."):].strip()] + rest[cut + 1:body])]
+    seen, cur = set(), None
+    for k in range(body, len(rest)):
+        ln = rest[k]
+        m = _DID_HEADING.match(ln)
+        # a paragraph starts after a blank line, at the margin, with a number not used before
+        if m and m["cid"] not in seen and (k == body or not rest[k - 1].strip()):
+            seen.add(m["cid"])
+            cur = (m["cid"], m["title"].strip(), [m["rest"] or ""])
+            out.append(cur)
+        else:
+            cur[2].append(ln)
+    return "\n".join(f"## {cid} {title}\n\n{_block(lines)}" for cid, title, lines in out)
+
+
+def did_text(pdf: Path) -> str:
+    """The whole .md for one DID: a header saying where the text came from, then its clauses."""
+    f = did_facts(pdf)
+    num, short = f["number"], re.search(r"\((\w+)\)$", f["title"])[1]
+    title = f["title"][:-len(short) - 2].title().strip() + f" ({short})"
+    return (f"# {num} — Data Item Description: {title}\n\n"
+            f"> Source: {num}, DD Form 1664, approval date {f['date']} (block 4 as printed), AMSC {f['amsc']}, Office of\n"
+            f"> Primary Responsibility EC. One of the MIL-STD-498 data item descriptions.\n"
+            f"> {f['distribution']}\n"
+            f"> Extracted by `python -m esamkit.standards extract-did docs/{num}.pdf` from the PDF version (it has a\n"
+            f"> text layer; SHA-256 in library.yaml). Wording and layout are as extracted.\n"
+            f"> Numbering: the form's own blocks are held as I.3 (description/purpose), I.7 (application/\n"
+            f"> interrelationship), I.10.1 (general instructions) and I.10.2 (content requirements). The paragraphs the\n"
+            f"> {short} must have keep the numbers the DID gives them, so \"{num} 2\" is the {short} paragraph\n"
+            f"> *Referenced documents*; x and y stand for \"one per item\" as in the DID (3.x, 4.x.y).\n"
+            f"> This is the 1994 issue. {num}A (15 Dec 1999) superseded it and is not held here.\n\n"
+            + extract_did(pdf))
+
+
+# ── A document's headings against the outline its DID gives ──────────────────
+
+_GENERIC = {"csci", "system", "subsystem", "software", "wide", "design", "of", "the", "and", "to", "be", "a"}
+
+
+def _stems(title: str) -> set[str]:
+    words = [w for w in re.findall(r"[a-z]+", title.lower())]
+    return {w[:6] for w in words if w not in _GENERIC} or {w[:6] for w in words}
+
+
+def outline_check(headings: list[str], std: str, lib: "Library | None" = None) -> dict:
+    """The top-level paragraphs a DID asks for, and which of the document's headings
+    matches each. A comparison of words, not a rule of the DID, so nothing here is an error.
+    {"standard", "sections": [{"clause", "title", "heading" (or None)}], "not_found": [...]}"""
+    lib = lib or default_library()
+    have = [(h, _stems(h)) for h in headings]
+    sections = []
+    for cid, c in lib.clauses(std).items():
+        if not cid.isdigit():
+            continue
+        want = _stems(c["title"])
+        sections.append({"clause": f"{std} {cid}", "title": c["title"],
+                         "heading": next((h for h, stems in have if want <= stems), None)})
+    return {"standard": std, "sections": sections,
+            "not_found": [f"{x['clause']} {x['title']}" for x in sections if not x["heading"]]}
+
+
+def for_document_type(doc_type: str, lib: "Library | None" = None) -> list[str]:
+    """The standards in the library that specify the content of documents of this type."""
+    lib = lib or default_library()
+    return [sid for sid, s in lib.standards.items() if s.get("document_type") == doc_type and s.get("text")]
+
+
 def main() -> None:
     ap = argparse.ArgumentParser(description="ESAM standards library")
     sub = ap.add_subparsers(dest="cmd")
@@ -191,6 +312,7 @@ def main() -> None:
     s = sub.add_parser("show"); s.add_argument("citation")
     q = sub.add_parser("search"); q.add_argument("term")
     x = sub.add_parser("extract-882e"); x.add_argument("pdf", type=Path)
+    d = sub.add_parser("extract-did"); d.add_argument("pdf", type=Path)
     args = ap.parse_args()
     lib = default_library()
     if args.cmd == "show":
@@ -209,6 +331,16 @@ def main() -> None:
         (LIBRARY_DIR / lib.standards["MIL-STD-882E"]["text"]).write_text(
             "# MIL-STD-882E — System Safety (extract)\n\n" + _882E_HEADER + extract_882e(args.pdf))
         print(f"wrote {LIBRARY_DIR / lib.standards['MIL-STD-882E']['text']}")
+        return
+    if args.cmd == "extract-did":
+        num = did_facts(args.pdf)["number"]
+        want = lib.standards.get(num, {}).get("source", {}).get("sha256")
+        if not want:
+            sys.exit(f"{num} is not in data/standards/library.yaml: add its entry (source, sha256) first")
+        if (got := sha256(args.pdf)) != want:
+            sys.exit(f"{args.pdf} has SHA-256 {got}; the library was built from {want}")
+        (LIBRARY_DIR / lib.standards[num]["text"]).write_text(did_text(args.pdf))
+        print(f"wrote {LIBRARY_DIR / lib.standards[num]['text']}")
         return
     for sid, s in lib.standards.items():
         held = f"{len(lib.clauses(sid))} clauses" if s.get("text") else s.get("holding", "by name only")

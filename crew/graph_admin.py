@@ -1,28 +1,24 @@
 """
-Reload or reset the graph, without the lessons folder and without an agent.
+Reload or reset the graph. No agent, no model, CrewAI not needed.
 
-    python -m crew.main graph status              # what is in the graph, and is it in step with the baseline?
+    python -m crew.main graph status              # what is in the graph; is it in step with the baseline?
     python -m crew.main graph reload              # empty it, then load the baseline and the documents' traceability
     python -m crew.main graph reset --yes         # empty it and leave it empty
-    (each takes --env <profile>; `python -m crew.graph_admin ...` is the same thing)
+    (each takes --env <profile>)
 
-The graph is DERIVED: the structure comes from the SE baseline
-(data/baseline/*.yaml) and the requirements and test cases from the SRS and
-STD documents it lists. Nothing an SE wrote lives only in the graph, so it
-can always be rebuilt, and `reload` is the fix whenever the graph and the
-baseline disagree (health check 5: "reload the graph"): after editing the
-baseline by hand, after a `git checkout`, after restoring a database.
+The graph is derived: its structure comes from the baseline, its
+requirements and test cases from the documents the baseline lists. So it can
+always be rebuilt, and `reload` is the fix whenever the graph and the
+baseline disagree.
 
-`reload` reads and checks everything BEFORE it touches the database: the
-baseline must load, pass the ontology check (--force to load it anyway) and
-its documents must be readable. Only then is the graph emptied and loaded,
-so a typo in the baseline cannot leave an empty graph behind.
+`reload` reads and checks everything before it touches the database: the
+baseline must load and pass the ontology check (--force loads it anyway) and
+the documents must be readable. A typo cannot leave an empty graph behind.
 
-`reset` only empties the graph. The Cockpit, `ask` and the pipelines have
-nothing to work with until the next `reload`, so it asks for --yes.
+`reset` leaves nothing for the Cockpit, `ask` or the pipelines to work with,
+so it asks for --yes.
 
-Neither touches the baseline, the documents or the search store (the
-embedded chunks). No model is called and CrewAI is not needed.
+Neither touches the baseline, the documents or the search store.
 """
 
 import argparse
@@ -39,7 +35,7 @@ from esamkit.baseline import Baseline, load_baseline  # noqa: E402
 from esamkit.config import Settings, settings as default_settings  # noqa: E402
 from esamkit.graphstores.base import GraphStore  # noqa: E402
 from esamkit.ontology import check_baseline, load_ontology  # noqa: E402
-from esamkit.traceability import extract, load_traceability  # noqa: E402
+from esamkit.traceability import extract, kept_links, load_traceability  # noqa: E402
 
 
 class GraphAdminError(RuntimeError):
@@ -59,7 +55,10 @@ def expected(s: Settings = default_settings) -> tuple[Baseline, set[str], set[tu
     base = load_baseline(s.baseline_yaml)
     ex = extract(base, s.documents_dir)
     ids = {v.eid for v in base.vertices} | {v.eid for v in ex.vertices}
-    edges = {(e.from_eid, e.type, e.to_eid) for e in list(base.edges) + list(ex.edges) if e.to_eid in ids}
+    requirements = {v.eid for v in ex.vertices if v.label == "Requirement"}
+    documents = {v.eid for v in base.vertices if v.label == "DesignArtifact"}
+    derived = kept_links(list(ex.edges), ids, requirements, documents)  # the loader's own rule for what is kept
+    edges = {(e.from_eid, e.type, e.to_eid) for e in list(base.edges) + derived if e.to_eid in ids}
     return base, ids, edges
 
 
@@ -78,7 +77,7 @@ def status(graph: GraphStore, s: Settings = default_settings) -> dict:
     out = {"graph": now, "baseline": str(s.baseline_yaml), "problem": None}
     try:
         _, ids, edges = expected(s)
-    except Exception as e:                                     # a baseline that doesn't load: say so, don't crash
+    except Exception as e:  # the baseline does not load: report it
         out.update(in_step=False, problem=f"the baseline can't be read: {e}")
         return out
     out.update(missing=sorted(ids - have_ids), extra=sorted(have_ids - ids),
@@ -96,8 +95,8 @@ def reset(graph: GraphStore) -> dict:
 
 def reload(graph: GraphStore, s: Settings = default_settings, force: bool = False) -> dict:
     """Empty the graph and load it again from the baseline and its documents.
-    Everything is read and checked first; on a problem GraphAdminError is
-    raised and the graph is as it was."""
+    Everything is checked first; on a problem GraphAdminError is raised and the
+    graph is as it was."""
     try:
         base, _, _ = expected(s)                               # the baseline loads; every document is readable
     except Exception as e:
@@ -175,12 +174,19 @@ def run(args, graph: GraphStore | None = None, s: Settings | None = None) -> int
     except GraphAdminError as e:
         print(f"NOT RELOADED: {e}")
         return 1
+    return _report_reload(res)
+
+
+def _report_reload(res: dict) -> int:
     print(f"Before : {_line(res['before'])}")
     print(f"After  : {_line(res['graph'])}")
     t = res["traceability"]
     print(f"Traceability (from the documents): {t['requirements']} requirements "
           f"({t['system_requirements']} system, {t['software_requirements']} software), {t['test_cases']} test cases, "
-          f"{t['verifies']} verifies links, {t['traces']} software-to-system traces")
+          f"{t['verifies']} verifies links, {t['traces']} software requirements that trace to system requirements (TRACES_TO links), "
+          f"{t.get('sourced', 0)} links to source documents")
+    for miss in t.get("sources_not_in_graph") or []:
+        print(f"  not linked: {miss['requirement']} traces to {miss['cites']}, which is not a document in the baseline")
     for u in t["unresolved"]:
         print(f"  ! {u['test_case']} verifies {u['cites']}, which no SRS defines")
     if res["ontology_errors"]:
@@ -189,6 +195,32 @@ def run(args, graph: GraphStore | None = None, s: Settings | None = None) -> int
             print(f"  {e}")
     print("Graph reloaded from the baseline." if res["in_step"] else "Reloaded, but the graph still differs from the baseline: run graph status.")
     return 0 if res["in_step"] else 1
+
+
+def after_edit(args, s: Settings, graph: GraphStore | None = None, what: str = "baseline") -> int:
+    """After a command changed the baseline or the ontology: reload the graph from them, so it is never left
+    out of step. Not done with --no-reload-graph or ESAM_GRAPH_AUTO_RELOAD=0 (--reload-graph still asks for it).
+    A graph store that can't be reached is said and is not an error of the edit; a reload that is refused is."""
+    todo = "To bring it in step: python -m crew.main graph reload"
+    if getattr(args, "no_reload_graph", False) or not (s.graph_auto_reload or getattr(args, "reload_graph", False)):
+        why = "--no-reload-graph" if getattr(args, "no_reload_graph", False) else "ESAM_GRAPH_AUTO_RELOAD=0"
+        print(f"The graph was not reloaded ({why}). {todo}")
+        return 0
+    try:
+        if graph is None:
+            from esamkit.factory import get_graph_store
+            graph = get_graph_store(s)
+        res = reload(graph, s)
+    except GraphAdminError as e:
+        print(f"\nGraph: NOT RELOADED after the change to the {what}: {e}\n{todo}")
+        return 1
+    except Exception as e:
+        print(f"\nGraph: NOT RELOADED: the graph store can't be reached ({type(e).__name__}: {e}).\n"
+              f"The {what} was changed; the graph still holds what it held before. When the store is up: "
+              "python -m crew.main graph reload")
+        return 0
+    print(f"\nGraph (reloaded automatically after the change to the {what}):")
+    return _report_reload(res)
 
 
 def main() -> None:

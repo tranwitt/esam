@@ -2,9 +2,8 @@
 The ESAM crew: agents and tasks built from config/agents.yaml and
 config/tasks.yaml, with the model and tools the environment provides.
 
-Unlike the RTOS crew's single @CrewBase pipeline, ESAM has several pipelines
-(step 0 environment; A: ontology to verified ingestion; B: SRS authoring),
-so each pipeline is assembled explicitly from the same YAML.
+There are several pipelines (the environment check; A: document intake;
+B: SRS authoring), each assembled from the same YAML.
 """
 
 from pathlib import Path
@@ -26,11 +25,8 @@ def _yaml(name: str) -> dict:
 
 
 def role_llm(profile: dict, role: str):
-    """A CrewAI model for one of the profile's roles, over any
-    OpenAI-compatible endpoint: the Chat Completions API or the Responses API
-    (`api:`), and, when the role has fallbacks, the next endpoint when a call
-    fails (crew/llm.py). Each role has its own endpoint: `reasoning` and
-    `coding` share nothing. None when the role is not configured."""
+    """A CrewAI model for one of the profile's roles, with its API (`api:`) and
+    its fallbacks (crew/llm.py). None when the role is not configured."""
     from .llm import build_llm
 
     routes = role_routes(profile, role)
@@ -46,16 +42,14 @@ def reasoning_llm(profile: dict):
     from esamkit.config import env
 
     llm = role_llm(profile, "reasoning")
-    if llm is None:                      # not configured: step 0 reports it; keep the object the same as before
+    if llm is None:  # not configured: the environment check reports it
         role = resolve(profile)["roles"]["reasoning"]
         return LLM(model=f"openai/{role['model']}", base_url=role["base_url"], api_key=env(role["api_key_env"]))
     return llm
 
 
 def coding_llm(profile: dict):
-    """The profile's coding model (the one approved for writing code), on its
-    own endpoint, or None when the profile has none. No agent of this crew
-    writes code yet; a crew that does gives its agent this model."""
+    """The profile's coding model, or None. No agent of this crew writes code yet."""
     return role_llm(profile, "coding")
 
 
@@ -64,8 +58,8 @@ class EsamCrew:
     PIPELINES = {
         "review": {"tasks": ["a1_ontology_check", "a2_document_review", "a2_approval_request"],
                    "tools": {"triage": ["ontology_check", "ontology_lookup", "check_coverage"],
-                             "researcher": ["review_document", "verified_by", "search_documents", "walk_graph"],
-                             "se_reviewer": ["ontology_check", "review_document"]}},
+                             "researcher": ["review_document", "verified_by", "search_documents", "walk_graph", "standard_clause"],
+                             "se_reviewer": ["ontology_check", "review_document", "standard_clause"]}},
         "ingest": {"tasks": ["a3_ingest", "a4_verify"],
                    "tools": {"researcher": ["ingest_document"],
                              "se_reviewer": ["verify_ingestion", "health_report"]}},
@@ -114,8 +108,8 @@ class EsamCrew:
 
     def pipeline_crew(self, pipeline: str, wb: Workbench, folder: Path) -> Crew:
         """Triage → Researcher → SE Reviewer, each with its tools for this pipeline.
-        (The runner writes each task's output to the run folder: CrewAI's
-        output_file strips a leading '/' and would write relative to the cwd.)"""
+        (The runner writes task output to the run folder itself: CrewAI's
+        output_file would write relative to the current directory.)"""
         spec, enabled = self.PIPELINES[pipeline], set(self.env_report["capabilities"]["enabled"])
         agents = {name: self.agent(name, [TOOLS[t]().on(wb) for t in tools if t in enabled])
                   for name, tools in spec["tools"].items()}

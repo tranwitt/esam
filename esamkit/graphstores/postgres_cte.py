@@ -1,16 +1,11 @@
 """
-Graph store on plain PostgreSQL tables + recursive CTEs (the ESAM pilot design).
+Graph store on plain PostgreSQL tables and recursive CTEs (the pilot design).
 
-Schema = the pilot's graph_vertices / graph_edges (ESAM_Pilot_Implementation
-§4.2, and the earlier embeddings.py), with one fix: a UNIQUE index on edges.
-Without it, `ON CONFLICT DO NOTHING` never fires and every re-load of the
-baseline duplicates every edge.
+Two tables, graph_vertices and graph_edges. The UNIQUE index on edges matters:
+without it `ON CONFLICT DO NOTHING` never fires and every reload duplicates
+every edge. The tables may share a database with the vector chunks.
 
-No pgvector needed for this part. The graph tables can live in the same
-database as the vector chunks (they do on the pilot) or a different one.
-
-The SQL is kept as named module-level constants so lesson 04 can print each
-query next to its results. Read them top to bottom; each one is commented.
+Each query is a named constant so lesson 04 can print it beside its results.
 """
 
 import json
@@ -67,19 +62,18 @@ DO UPDATE SET properties = EXCLUDED.properties
 """
 
 # ─────────────────────────────────────────────────────────────────────────────
-# Q1 — DESCENDANTS: walk DOWN the WBS.
+# Q1: DESCENDANTS. Walk down the tree.
 #
 # A recursive CTE has two halves joined by UNION ALL:
-#   * the ANCHOR runs once: "start here"
-#   * the RECURSIVE part runs repeatedly, each time joining the rows found in
-#     the PREVIOUS round to their neighbours, until a round finds nothing new.
+#   * the anchor runs once: "start here"
+#   * the recursive part joins the rows of the previous round to their
+#     neighbours, again and again, until a round finds nothing new.
 #
-# Children point at parents (child -PART_OF-> parent), so to go DOWN we look
-# for edges whose to_id is the current row.
+# A child points at its parent (child -PART_OF-> parent), so going down means
+# finding edges whose to_id is the current row.
 #
-# `path` is the list of entity ids from the start to this row. It does two
-# jobs: ORDER BY path prints the result as an indented tree, and
-# `NOT ... = ANY(path)` stops the walk if the data ever contains a cycle.
+# `path` is the list of ids from the start to this row. ORDER BY path prints
+# an indented tree, and `NOT ... = ANY(path)` stops the walk on a cycle.
 # ─────────────────────────────────────────────────────────────────────────────
 DESCENDANTS = """
 WITH RECURSIVE tree AS (
@@ -110,11 +104,10 @@ ORDER BY path
 """
 
 # ─────────────────────────────────────────────────────────────────────────────
-# Q2 — ANCESTORS: from a document UP to the vehicle.
+# Q2: ANCESTORS. From a document up to the vehicle.
 #
-# The first hop is different from the rest: artifact <-HAS_ARTIFACT- owner,
-# then owner -PART_OF-> parent -PART_OF-> ... So the recursive step accepts
-# EITHER edge type and picks the right end of it with a CASE.
+# The first hop is owner -HAS_ARTIFACT-> document, the rest are PART_OF, so
+# the recursive step accepts either edge type and a CASE picks the right end.
 # ─────────────────────────────────────────────────────────────────────────────
 ANCESTORS = """
 WITH RECURSIVE up AS (
@@ -141,16 +134,15 @@ ORDER BY depth
 """
 
 # ─────────────────────────────────────────────────────────────────────────────
-# Q3 — IMPACT: "if this subsystem changes message X, who is affected?"
+# Q3: IMPACT. "If this subsystem changes message X, who is affected?"
 #
-# Follow INTERFACES_WITH edges outward, hop after hop: brake ECU -> backbone
-# -> cluster, and -> engine ECM. Two things are carried along each path:
+# Follow INTERFACES_WITH edges outward, hop after hop. Each path carries:
 #   * `via`: the message on the last hop
-#   * `weakest`: 'candidate' if ANY hop on the path is unconfirmed. An impact
-#     that depends on an unreviewed edge must be reported as such, never as fact.
+#   * `weakest`: 'candidate' if any hop is unconfirmed, so an impact that
+#     rests on an unreviewed link is reported as such.
 #
-# After the walk, a LATERAL sub-query collects each reached subsystem's
-# documents. "Affected" isn't actionable unless you know what to re-review.
+# A LATERAL sub-query then collects each reached subsystem's documents:
+# what to re-review.
 # ─────────────────────────────────────────────────────────────────────────────
 IMPACT = """
 WITH RECURSIVE reach AS (
@@ -193,11 +185,10 @@ ORDER BY r.depth, eid
 """
 
 # ─────────────────────────────────────────────────────────────────────────────
-# ORIGINS: where does a message come from?
-# A vertex with an outgoing edge for the message and NO incoming edge for it.
-# (The backbone also sends EBC1 onwards, but it receives it first, so it's
-# a relay, not an origin.) Lesson 05 uses this to start impact walks at the
-# right end of an interface. Vector search has no notion of direction.
+# ORIGINS. Where does a message come from?
+# A vertex that sends the message and does not receive it. (The backbone also
+# sends EBC1 on, but receives it first: a relay.) Lesson 05 starts impact
+# walks here.
 # ─────────────────────────────────────────────────────────────────────────────
 MESSAGE_ORIGINS = """
 SELECT DISTINCT v.properties->>'id' AS eid, v.properties->>'name' AS name
@@ -213,10 +204,9 @@ ORDER BY eid
 """
 
 # ─────────────────────────────────────────────────────────────────────────────
-# Q4 — GAPS: subsystems with no artifact of a given type.
-# Not recursive. A one-hop "anti-join" (NOT EXISTS). Graph questions aren't
-# all deep walks; "what is MISSING a connection" is just as useful, and it's
-# a question vector search can never answer (absent text has no vector).
+# Q4: GAPS. Subsystems with no document of a given type.
+# Not recursive: a one-hop anti-join (NOT EXISTS). Vector search cannot answer
+# this, because missing text has no vector.
 # ─────────────────────────────────────────────────────────────────────────────
 ARTIFACT_GAPS = """
 SELECT s.properties->>'id'   AS eid,
@@ -239,8 +229,8 @@ ORDER BY wbs_code, eid
 
 
 # ─────────────────────────────────────────────────────────────────────────────
-# TRACEABILITY — requirements and test cases (esamkit/traceability.py).
-# One-hop anti-joins and counts, like Q4: "which requirement has NO test?"
+# TRACEABILITY. Requirements and test cases (esamkit/traceability.py).
+# One-hop anti-joins and counts: "which requirement has no test?"
 # ─────────────────────────────────────────────────────────────────────────────
 UNTESTED_REQUIREMENTS = """
 SELECT r.properties->>'id'              AS eid,
@@ -285,15 +275,14 @@ SELECT s.properties->>'id'   AS eid,
 FROM graph_vertices s
 LEFT JOIN graph_edges a    ON a.to_id = s.id AND a.type = 'ALLOCATED_TO'
 LEFT JOIN graph_vertices r ON r.id = a.from_id AND r.label = 'Requirement'
-WHERE s.label = 'Subsystem'
+WHERE s.label IN ('Subsystem', 'System', 'Variant')      -- a system requirement is allocated to its SSDD's system or variant
 GROUP BY s.id
 ORDER BY eid
 """
 
 # ─────────────────────────────────────────────────────────────────────────────
-# SNAPSHOT — the whole graph, for drawing it (SE Cockpit Graph tab).
-# Not a query anyone "asks"; just every row, with UUIDs swapped for entity ids
-# so the caller never sees database internals.
+# SNAPSHOT. The whole graph, for drawing it (the Cockpit's Graph tab), with
+# database UUIDs replaced by entity ids.
 # ─────────────────────────────────────────────────────────────────────────────
 SNAPSHOT_VERTICES = """
 SELECT properties->>'id' AS eid, label, properties AS props
@@ -334,12 +323,14 @@ class PostgresCTEGraphStore(GraphStore):
     def load(self, baseline: Baseline) -> dict:
         # One transaction: a baseline loads completely or not at all, so the
         # graph is never left half-updated.
-        with self._conn.transaction():
-            for v in baseline.vertices:
-                self._conn.execute(UPSERT_VERTEX, {"label": v.label, "props": json.dumps(v.props)})
-            for e in baseline.edges:
-                self._conn.execute(UPSERT_EDGE, {"type": e.type, "props": json.dumps(e.props),
-                                                 "from_eid": e.from_eid, "to_eid": e.to_eid})
+        # Sent in batches (executemany pipelines the statements): a document with thousands of
+        # requirements is tens of thousands of rows, and one round trip per row would take minutes.
+        with self._conn.transaction(), self._conn.cursor() as cur:
+            if baseline.vertices:
+                cur.executemany(UPSERT_VERTEX, [{"label": v.label, "props": json.dumps(v.props)} for v in baseline.vertices])
+            if baseline.edges:
+                cur.executemany(UPSERT_EDGE, [{"type": e.type, "props": json.dumps(e.props),
+                                               "from_eid": e.from_eid, "to_eid": e.to_eid} for e in baseline.edges])
         return self._count()
 
     def reset(self) -> None:
@@ -362,6 +353,12 @@ class PostgresCTEGraphStore(GraphStore):
 
     def snapshot(self) -> dict:
         return {"vertices": self._rows(SNAPSHOT_VERTICES), "edges": self._rows(SNAPSHOT_EDGES)}
+
+    def fingerprint(self) -> str:
+        # Every load writes its rows anew, so the counts and the newest row say whether anything changed.
+        v = self._conn.execute("SELECT count(*) AS n, max(created_at) AS made, max(updated_at) AS changed FROM graph_vertices").fetchone()
+        e = self._conn.execute("SELECT count(*) AS n, max(created_at) AS made FROM graph_edges").fetchone()
+        return f"{v['n']}:{v['made']}:{v['changed']}:{e['n']}:{e['made']}"
 
     def remove_derived(self, source_artifact: str) -> int:
         cur = self._conn.execute(

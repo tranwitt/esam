@@ -1,50 +1,46 @@
 #!/usr/bin/env python3
 """
-ESAM crew runner.
+ESAM crew runner. (Full guide: crew/README.md.)
 
-    python -m crew.main env [--env pilot-il5]     # step 0: environment check + Environment Engineer's report
+    python -m crew.main env [--env pilot-il5]           # check the environment
 
-    # Pipeline A: a document → verified ingestion, with an SE approval in the middle.
-    # The document may be markdown, Word (.docx, .doc) or a picture of a diagram.
-    python -m crew.main review path/to/STD-BRK-001.md   # A1 ontology check, A2 review → STOP
-    python -m crew.main review path/to/ICD-BRK-002.docx
+    # Pipeline A: a document (markdown, Word or a picture) -> reviewed -> approved -> ingested
+    python -m crew.main review path/to/STD-BRK-001.md   # ontology check and review, then stop
     python -m crew.main review topology.png --set id=ICD-BRK-003 --set name="Brake bus topology" \
                                             --set revision=A --set attached_to=SUB-BRK-ECU
-    python -m crew.main inbox                           # the same for every file in work/inbox/
+    python -m crew.main inbox                           # review every file in work/inbox/
     python -m crew.main runs                            # runs and their state
-    python -m crew.main approve <run> [--note ...]      # the SE's decision → A3 ingest, A4 verify
+    python -m crew.main approve <run> [--note ...]      # ingest and verify
     python -m crew.main reject <run> --note "why"
     python -m crew.main undo <run>                      # reverse an ingest
 
-    # Pipeline B: an SRS from an SE's brief → candidate draft + evidence pack in work/drafts/
+    # Requirements a document states in a table, numbered paragraphs or prose, drafted in ESAM's form
+    python -m crew.main restructure SRS-PWR-001 [--choose] [--dry-run]   # a candidate in work/drafts/, then review + approve
+
+    # Pipeline B: an SRS drafted from an SE's brief, into work/drafts/
     python -m crew.main author data/briefs/SRS-ENG-001.yaml
 
-    # The task list (PostgreSQL) and its worker
-    python -m crew.main tasks add review work/inbox/STD-BRK-001.md
-    python -m crew.main tasks add approve <run> --note "checked"     # the SE's own decision
-    python -m crew.main tasks add author data/briefs/SRS-ENG-001.yaml
-    python -m crew.main tasks add ask "Which brake requirements have no test?"
-    python -m crew.main tasks list | show <id> | cancel <id> | requeue <id>
-    python -m crew.main worker [--once]
-
-    # The graph (derived from the baseline and its documents): rebuild or empty it. No agent, no model.
-    python -m crew.main graph status | reload | reset --yes
-    # The search store (the embedded chunks of the documents): re-ingest every document, or empty it. No agent.
-    python -m crew.main ingest status | reload [--only ID ...] [--fresh] [--with-graph] | reset --yes
-
-    # Picture diagrams can also populate the vehicle baseline: the systems and subsystems a diagram shows
-    python -m crew.main review architecture.png --set id=SSDD-LTV-002 ... --diagram-baseline propose   # list them
-    python -m crew.main review architecture.png --set id=SSDD-LTV-002 ... --diagram-baseline apply     # add on approval
-
-    # Interactive: a question answered by the three agents
+    # A question answered by the agents
     python -m crew.main ask "Which brake requirements have no test?"
 
-(Details: crew/README.md.)
+    # The task list and its worker
+    python -m crew.main tasks add review|approve|author|ask ...
+    python -m crew.main tasks list | show <id> | cancel <id> | requeue <id>
+    python -m crew.main tasks clear [--status failed] [--older-than DAYS] [--reset-numbers] --yes   # remove finished tasks
+    python -m crew.main worker [--once]
+
+    # Admin commands: no agent, no model
+    python -m crew.main graph status | reload | reset --yes
+    python -m crew.main baseline edit | show [ID] | check | standard | add <kind> "Name" ... | set ID ... | remove ID | undo | history
+    python -m crew.main ontology edit | show | check | add <kind> ... | set attribute ... | remove <kind> ... | undo | history
+    python -m crew.main ingest status | reload [--only ID ...] [--fresh] [--with-graph] | reset --yes
+
+    # Read a diagram's systems and subsystems into the baseline
+    python -m crew.main review architecture.png --set id=SSDD-LTV-002 ... --diagram-baseline propose|apply
 
 Every run gets a folder work/runs/<timestamp>_<name>/ with the environment
-report (JSON), the agents' output (markdown) and a usage summary, and every
-LLM call and tool call is written to the usage ledger (database, or
-work/usage/usage.jsonl when there is none).
+report, the agents' output and a usage summary. Every model call and tool
+call goes to the usage ledger (the database, or work/usage/usage.jsonl).
 """
 
 import argparse
@@ -65,7 +61,7 @@ sys.path.insert(0, str(ROOT))
 from esamkit.environment import apply_telemetry, inspect, load_profile, resolve  # noqa: E402
 from esamkit.usage import UsageLedger  # noqa: E402
 
-from crew import graph_admin, ingest_admin  # noqa: E402
+from crew import baseline_admin, graph_admin, ingest_admin, ontology_admin  # noqa: E402
 from crew.terminal_log import logged  # noqa: E402
 
 RUNS = ROOT / "work" / "runs"
@@ -217,18 +213,27 @@ def review_one(path: Path, args) -> int:
     # Read the file once, before the run exists: a Word or picture file becomes
     # markdown here (its diagrams described), and that markdown is what the
     # agents review and the SE approves.
+    from esamkit import proc
+
     with tempfile.TemporaryDirectory(prefix="esam-incoming-") as tmp:
+        started = time.monotonic()
+        print(f"Reading {path.name} ...", flush=True)
         try:
-            got = receive(path, Path(tmp) / "incoming", settings_for(load_profile(args.env)), _parse_sets(args.set),
-                          diagram_baseline=getattr(args, "diagram_baseline", None))
+            # Every step that can take long (LibreOffice, each picture, each model call) says so as it starts.
+            with proc.reporting(lambda text: print(f"  [{time.monotonic() - started:5.1f} s] {text}", flush=True)):
+                got = receive(path, Path(tmp) / "incoming", settings_for(load_profile(args.env)), _parse_sets(args.set),
+                              diagram_baseline=getattr(args, "diagram_baseline", None))
         except UnsupportedDocument as e:
             print(f"{path.name}: {e}")
             return 1
         entry = got["entry"]
         if not entry.get("id"):
-            print(f"{path.name}: no '<ID> — <name>' title (a '# <ID> — <name>' line in markdown, the Title or first "
-                  "heading in Word), so ESAM can't tell what it is. Add it, or give --set id=... --set name=...")
+            print(f"{path.name}: ESAM can't tell what this document is: it found no document id. Give it a title "
+                  "'<ID> — <name>' (a '# <ID> — <name>' line in markdown; the Title or first line in Word), or a "
+                  "header with a 'Document' field (a table, or a 'Document: <ID>' line). Or say it here: "
+                  f"python -m crew.main review {path} --set id=... --set name=...")
             return 1
+        print(f"Read {path.name} as {entry['id']} in {time.monotonic() - started:.1f} s. Checking the environment ...", flush=True)
         profile, report, EsamCrew = prepare(args.env, "review")
         run_id, folder, ledger = new_run(f"review_{entry['id']}", profile["name"])
         crew = EsamCrew(profile["name"], ledger, report)
@@ -239,13 +244,12 @@ def review_one(path: Path, args) -> int:
     if got["conversion"]:
         state.update(original=got["original"], conversion=got["conversion"])
         (folder / "conversion.json").write_text(json.dumps(got["conversion"], indent=1, ensure_ascii=False))
-        print(f"Converted {path.name} to markdown ({got['conversion']['converter']}); "
+        print(f"Converted {path.name} to markdown in {time.monotonic() - started:.1f} s ({got['conversion']['converter']}); "
               f"{len(got['conversion']['pictures'])} picture(s). The review is of {folder / got['document']}.")
         for line in conversion_attention(got["conversion"])[1:]:
             print(f"  {line}")
     if got["diagram_baseline"] != "off":
-        # The systems and subsystems the document's diagrams show (esamkit/diagram_baseline.py). "apply" adds
-        # them to the baseline when the SE approves the run; "propose" only reports them.
+        # What the document's diagrams show. "apply" adds it when the SE approves; "propose" only reports.
         from esamkit.diagram_baseline import summary as proposal_summary
         lines = proposal_summary(got["baseline_proposal"]) or ["The document has no pictures to analyse."]
         state["diagram_baseline"] = {"mode": got["diagram_baseline"], "apply": got["diagram_baseline"] == "apply",
@@ -262,7 +266,8 @@ def review_one(path: Path, args) -> int:
             print(f"  {on_approval}")
     wb = _workbench(profile, folder, state)
     wb.save()
-    print(f"Run {run_id}: reviewing {entry['id']} (usage → {ledger.sink})")
+    print(f"Run {run_id}: reviewing {entry['id']} (usage → {ledger.sink}). The agents start now; a model call can take "
+          "a while, and each agent prints as it works.", flush=True)
     out = kickoff(crew, "review", wb, folder, ledger,
                   {"document": f"{entry['id']} ({entry.get('name', path.name)})", "run_id": run_id,
                    "request": f"review {entry['id']} for ingestion", "environment": profile["name"]})
@@ -285,17 +290,18 @@ def cmd_review(args) -> int:
 def cmd_inbox(args) -> int:
     from esamkit.readers import SUPPORTED, document_files
 
+    from esamkit.intake import sweep_inbox
+
     INBOX.mkdir(parents=True, exist_ok=True)
-    files = document_files(INBOX)
-    if not files:
+    if not document_files(INBOX):
         print(f"Inbox is empty: drop documents ({', '.join(SUPPORTED)}) into {INBOX}")
         return 0
-    rc = 0
-    for f in files:
-        rc |= review_one(f, args)
-        (INBOX / "done").mkdir(exist_ok=True)
-        shutil.move(str(f), INBOX / "done" / f.name)
-    return rc
+    out = sweep_inbox(INBOX, lambda f: review_one(f, args))
+    print(f"\nInbox: {len(out['reviewed'])} reviewed and moved to {INBOX / 'done'}"
+          + (f"; {len(out['left'])} NOT reviewed and left in the inbox: {', '.join(out['left'])}. The reason is printed "
+             "above for each; fix the file, or review it alone with what it does not state: "
+             "python -m crew.main review <file> --set id=... --set revision=... --set attached_to=..." if out["left"] else "."))
+    return out["rc"]
 
 
 def cmd_runs(args) -> int:
@@ -313,6 +319,10 @@ def cmd_approve(args) -> int:
     folder = find_run(args.run)
     LAST_RUN.update(run_id=folder.name, folder=folder)
     state = json.loads((folder / "state.json").read_text())
+    from esamkit.runs import awaits_decision
+    if state["state"] == "ingest_refused" and awaits_decision(folder, state):
+        state["state"] = "awaiting_approval"            # a refused ingest was undone, so it can be approved again
+        state.pop("ingest_refusal", None)
     if state["state"] != "awaiting_approval":
         sys.exit(f"{state['run_id']} is {state['state']}, not awaiting approval.")
     if state.get("recommendation") != "INGEST" and not args.against_recommendation:
@@ -340,12 +350,25 @@ def cmd_approve(args) -> int:
     out = kickoff(crew, "ingest", wb, folder, ledger,
                   {"document": f"{entry['id']} ({entry.get('name', '')})", "run_id": run_id,
                    "request": f"ingest and verify {entry['id']}", "environment": profile["name"]})
-    (folder / "verification_report.md").write_text(out)
     if state["state"] == "awaiting_approval":           # the ingest tool refused
         state["state"] = "ingest_refused"
+    _undo_a_failed_ingestion(wb, folder, state)
+    lines = _verification_lines(state)
+    (folder / "verification_report.md").write_text("```\n" + "\n".join(lines) + "\n```\n\n" + out)
     wb.save()
-    print(f"\n{out}\n\nRun {run_id}: {state['state']}. Report: {folder / 'verification_report.md'}")
+    print(f"\n{out}\n\n" + "\n".join(lines) + f"\n\nRun {run_id}: {state['state'].replace('_', ' ')}. "
+          f"Report: {folder / 'verification_report.md'}")
     return 0 if state["state"] == "verified" else 1
+
+
+def _undo_a_failed_ingestion(wb, folder: Path, state: dict) -> None:
+    from esamkit.intake import undo_failed_ingestion
+    undo_failed_ingestion(state, folder, wb.store, wb.graph, wb.emb, wb.s)
+
+
+def _verification_lines(state: dict) -> list[str]:
+    from esamkit.runs import verification_lines
+    return verification_lines(state)
 
 
 def new_run_ledger(state: dict, profile: dict) -> UsageLedger:
@@ -372,7 +395,7 @@ def cmd_undo(args) -> int:
     folder = find_run(args.run)
     LAST_RUN.update(run_id=folder.name, folder=folder)
     state = json.loads((folder / "state.json").read_text())
-    if not (folder / "manifest.json").exists() or state["state"] == "undone":
+    if not (folder / "manifest.json").exists() or state["state"] == "undone" or state.get("undo"):
         sys.exit(f"{state['run_id']} is {state['state']}: nothing to undo.")
     profile = load_profile(args.env or state["environment"])
     wb = _workbench(profile, folder, state)
@@ -385,12 +408,22 @@ def cmd_undo(args) -> int:
 
 
 def cmd_graph(args) -> int:
-    """Reload or reset the graph (crew/graph_admin.py). Not a pipeline: no agent, no model, no run folder."""
+    """Reload or reset the graph (crew/graph_admin.py). No agent, no model."""
     return graph_admin.run(args)
 
 
+def cmd_baseline(args) -> int:
+    """Show, check or edit the vehicle baseline (crew/baseline_admin.py). No agent, no model."""
+    return baseline_admin.run(args)
+
+
+def cmd_ontology(args) -> int:
+    """Show, check or change the ontology (crew/ontology_admin.py). Not a pipeline: no agent, no model."""
+    return ontology_admin.run(args)
+
+
 def cmd_ingest(args) -> int:
-    """Reload or reset the search store (crew/ingest_admin.py). Not a pipeline: no agent, no chat model, no run folder."""
+    """Reload or reset the search store (crew/ingest_admin.py). No agent, no chat model."""
     return ingest_admin.run(args)
 
 
@@ -460,6 +493,30 @@ def cmd_ask(args) -> int:
     return 0
 
 
+def cmd_restructure(args) -> int:
+    """Draft, in ESAM's form, the requirements a document states another way (esamkit/restructure.py).
+    No agent, no model. The result is a candidate for `review` and the SE's `approve`."""
+    from esamkit import restructure as rs
+    from esamkit.environment import load_profile, settings_for
+
+    def choose(st) -> bool:
+        print(f"\n  line {st.line} ({st.layout}{', ' + st.own_id if st.own_id else ''}){'  ⚠ ' + '; '.join(st.flags) if st.flags else ''}"
+              f"\n    {st.text}")
+        try:
+            return input("  Draft this as a requirement? [Y/n] ").strip().lower() not in ("n", "no")
+        except EOFError:
+            return True
+
+    try:
+        res = rs.run(args.target, settings_for(load_profile(args.env)), DRAFTS, choose if args.choose else None,
+                     args.revision, args.dry_run)
+    except rs.RestructureError as e:
+        print(f"restructure: {e}")
+        return 1
+    print(rs.describe(res, args.dry_run))
+    return 0
+
+
 # ── The task list ───────────────────────────────────────────────────────────
 
 def _queue(env: str | None = None):
@@ -478,7 +535,16 @@ def _outcome(rc: int) -> dict:
     s, line = state.get("state", ""), f"exit {rc}"
     if s == "awaiting_approval":
         line = f"awaiting SE approval (recommendation: {state.get('recommendation')}): crew.main approve {run_id}"
-    elif s in ("verified", "verification_failed", "ingest_refused", "rejected", "undone"):
+    elif s in ("verified", "ingested_health_blocked", "ingestion_failed"):
+        line = {"verified": "ingested; health verification passed",
+                "ingested_health_blocked": f"ingested; health verification BLOCKED: crew.main undo {run_id} reverses the ingest",
+                "ingestion_failed": "ingestion FAILED and was undone: the document is not in the baseline" if state.get("undo")
+                                    else f"ingestion FAILED: crew.main undo {run_id}"}[s]
+    elif s == "ingest_refused" and state.get("ingest_refusal"):
+        r = state["ingest_refusal"]
+        line = (f"ingest REFUSED ({r['reason'][:160]}); " + ("undone: the document is not in the baseline. " if r["clean"]
+                else "NOT fully undone, see the verification report. ") + f"Fix the cause, then: crew.main approve {run_id}")
+    elif s in ("verification_failed", "ingest_refused", "rejected", "undone"):
         line = s.replace("_", " ")
     elif s == "candidate":
         lint = state.get("final_lint", {})
@@ -489,7 +555,9 @@ def _outcome(rc: int) -> dict:
     elif folder and (folder / "environment_report.md").exists():
         line = "GREEN LIGHT" if rc == 0 else "NOT READY"
     return {"ok": rc == 0, "run_id": run_id, "outcome": line,
-            "result": {k: state.get(k) for k in ("state", "recommendation", "verdict", "final_lint", "evidence_pack") if k in state}}
+            "result": {**{k: state.get(k) for k in ("state", "recommendation", "verdict", "final_lint", "evidence_pack") if k in state},
+                       **({"ingestion": state["verification"]["ingestion"]["ok"], "health": state["verification"]["health"]["ok"]}
+                          if "ingestion" in (state.get("verification") or {}) else {})}}
 
 
 def _handlers() -> dict:
@@ -542,6 +610,14 @@ def cmd_tasks(args) -> int:
             what = r["payload"].get("file") or r["payload"].get("brief") or r["payload"].get("run") or r["payload"].get("question", "")
             print(f"  {r['id']:>4}  {r['status']:<9} {r['kind']:<8} {str(what)[:46]:<46} {r['outcome'][:70]}")
         return 0
+    if args.action == "clear":
+        from esamkit.tasks import clear_history
+        try:
+            text, rc = clear_history(q, args.status, args.older_than, args.yes, args.reset_numbers)
+        except ValueError as e:
+            sys.exit(f"tasks clear: {e}")
+        print(text)
+        return rc
     task = q.get(int(args.rest[0])) if args.rest and args.rest[0].isdigit() else None
     if task is None:
         sys.exit(f"no task {' '.join(args.rest)}")
@@ -616,13 +692,23 @@ def main() -> None:
                            help="add the systems and subsystems the run read from the diagrams to the baseline")
             p.add_argument("--no-apply-baseline", dest="apply_baseline", action="store_false",
                            help="ingest the document but leave the vehicle baseline's structure alone")
-    tk = add("tasks", cmd_tasks, "the task list: add, list, show, cancel, requeue")
-    tk.add_argument("action", choices=["add", "list", "show", "cancel", "requeue"])
+    rs_ = add("restructure", cmd_restructure, "draft, in ESAM's form, the requirements a document states another way")
+    rs_.add_argument("target", help="a document id in the baseline (SRS-PWR-001) or a file")
+    rs_.add_argument("--choose", action="store_true", help="ask about each statement before drafting it")
+    rs_.add_argument("--revision", default=None, help="the candidate's revision (default: the one after the current)")
+    rs_.add_argument("--dry-run", action="store_true", help="show what would be drafted; write nothing")
+
+    tk = add("tasks", cmd_tasks, "the task list: add, list, show, cancel, requeue, clear (remove the history)")
+    tk.add_argument("action", choices=["add", "list", "show", "cancel", "requeue", "clear"])
     tk.add_argument("rest", nargs="*", help="add: <kind> <file | brief | run id | question>;  show/cancel/requeue: <task id>")
     tk.add_argument("--by", default=getpass.getuser(), help="who adds it (an approve task records this person)")
     tk.add_argument("--note", default="")
     tk.add_argument("--priority", type=int, default=0)
-    tk.add_argument("--status", default=None, help="list: only this status")
+    tk.add_argument("--status", default=None, help="list: only this status;  clear: only done, failed or cancelled")
+    tk.add_argument("--older-than", type=float, default=None, metavar="DAYS", help="clear: only tasks finished more than DAYS ago")
+    tk.add_argument("--yes", action="store_true", help="clear: remove them (without it, only the count is shown)")
+    tk.add_argument("--reset-numbers", action="store_true",
+                    help="clear: also start task numbers again (the next task is 1 when none is left in the list)")
     tk.add_argument("--set", action="append", metavar="KEY=VALUE")
     tk.add_argument("--against-recommendation", action="store_true")
     w = add("worker", cmd_worker, "process the task list")
@@ -634,6 +720,10 @@ def main() -> None:
     b.add_argument("brief")
     g = add("graph", cmd_graph, "the graph: status, reload (rebuild from the baseline), reset (empty it)")
     graph_admin.add_arguments(g)
+    bl = add("baseline", cmd_baseline, "the vehicle baseline: show, check, add (vehicle, system, subsystem, function ...), remove")
+    baseline_admin.add_arguments(bl)
+    on = add("ontology", cmd_ontology, "the ontology: show, check, add / set / remove (values, attributes, document types, rules, words)")
+    ontology_admin.add_arguments(on)
     i = add("ingest", cmd_ingest, "the search store: status, reload (re-ingest the baseline's documents), reset (empty it)")
     ingest_admin.add_arguments(i)
     a = add("ask", cmd_ask, "answer a question with the three agents")

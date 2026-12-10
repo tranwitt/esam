@@ -6,9 +6,9 @@ graph and vector stores) rather than its own SQL, and is grown one tab at a time
 
 | Tab | Shows | Status |
 |---|---|---|
-| **Dashboard** | Node/link counts; document coverage per subsystem (every document of a type is listed, with its part and any missing parts for a multi-part document), using the **ontology's rules** for what each subsystem must have (missing documents on safety-critical subsystems in red; "not required" where no rule applies); **system-level documents**: those attached to the vehicle system or to one system (an SSDD; which types may is the ontology's `attaches_to`, shown on the Ontology tab), with what they are attached to and its WBS code; interfaces with confirmed/candidate status; **Checks**: the latest run of each automated check (lesson 06's missing-document test), with before/after answers | ✅ |
+| **Dashboard** | Node/link counts; document coverage per subsystem (every document of a type is listed, with its part and any missing parts for a multi-part document), using the **ontology's rules** for what each subsystem must have (missing documents on safety-critical subsystems in red; "not required" where no rule applies); **system-level documents**: those attached to a variant or to one system (an SSDD; which types may is the ontology's `attaches_to`, shown on the Ontology tab), with what they are attached to and its WBS code; interfaces with confirmed/candidate status; **Checks**: the latest run of each automated check (lesson 06's missing-document test), with before/after answers | ✅ |
 | **Graph** | The baseline three ways: **Tree** (collapsible outline), **Tree + interfaces** (left-to-right tree with the J1939 links drawn as arcs across it), **Network** (force-directed, draggable). Click any node for where it sits, its properties, what it contains, its interfaces and its document gaps. | ✅ |
-| **Requirement coverage** (Dashboard) | Requirements read from each SRS, test cases from each STD; per subsystem how many are verified (a test case's `Verifies:` line), and the untested list. Requirements and test cases also appear in the Graph tab | ✅ |
+| **Requirements** (Dashboard) | Five headline numbers, then the **flow-down table**: each SSDD, each system requirement it states, and beside it the software requirements (from the SRSs) that trace to it, with their subsystem and whether a test case verifies them. A system requirement with nothing tracing to it is marked, and software requirements that trace to nothing are boxed underneath, by SRS, with the likely reason ("Vehicle Electronics has no SSDD that states system requirements"). Below: per system, variant or subsystem how many requirements a test case verifies, and the untested list | ✅ |
 | **Ontology** | The SE vocabulary file: its path (with a copy button), version, owner, whether the baseline passes it, and its document types, rules, classes, links, allowed values and placement. Warns when the file has changed since the Cockpit loaded it | ✅ |
 | **Health report** (Dashboard, top) | The six checks in SE manual §5.2: required documents (rules), interfaces, awaiting review, traceability, integrity (blocks approval), roll-up up the tree | ✅ |
 | Query | Natural-language questions via the lesson 05 hybrid | planned |
@@ -24,6 +24,25 @@ uvicorn cockpit.app:app --port 8080          # then open http://127.0.0.1:8080
 ```
 
 The graph must be loaded first (`python lessons/04_graph/load_graph.py`). It already is if you've done lesson 04.
+
+## It follows changes by itself
+
+The live page does not need reloading. Every few seconds it asks `GET /api/version`, which answers with two
+short fingerprints (`cockpit/version.py`):
+
+- **`data`**: the graph, the baseline file, the ontology file, the documents folder and the stored chunks. When
+  it changes (an approved ingest, an undo, `graph reload`, a `baseline` or `ontology` command, a hand edit
+  followed by a reload) the page fetches everything again and draws it in place. The tab, the view, the
+  selection, folded branches and scroll positions are kept.
+- **`work`**: the task list and the run folders. When only this changes, the Tasks tab and its count of waiting
+  decisions are refreshed.
+
+A change is acted on once the fingerprint has stopped moving, because a graph reload empties the graph before it
+fills it; so a change shows after 4 to 10 seconds. The page does not draw again while you are typing a decision
+note or in the finder, and does not ask while its browser tab is hidden. If the server or the database goes
+away, the pill at the top says "Not connected", what was loaded stays on the page, and it catches up when they
+are back. The server also reads the ontology file again when it changes, so an ontology edit needs no restart.
+**Refresh** still fetches at once. A snapshot does not update.
 
 ## Hand someone a snapshot
 
@@ -65,3 +84,36 @@ name; reject records the note), recent runs with links to their terminal logs, r
 to queue a question, a document review, an SRS draft or an environment check. A worker does the work:
 `python -m crew.main worker`. Details: `crew/README.md`, step 4. Local only (127.0.0.1) until the pilot's sign-on
 protects these endpoints.
+
+**Large baselines.** The page stays quick and readable when documents state thousands of requirements or
+test cases (a 10,000-vertex graph opens in under a second, with about 2,000 page elements):
+
+- *Graph.* A document with more than 12 requirements or test cases is drawn as its document plus one stack
+  ("+ 4,988 more software requirements"). Select a requirement or a test case and it is drawn with what it is
+  linked to: the system requirement it traces to, the software requirements that trace to it, its test
+  cases. Click a stack to list its entries in the panel. A document of up to 400 entries can be drawn in full
+  from its panel ("Draw all 137").
+- *Find.* The box beside the view switch finds any node, folded or not, by id or by words in its text, and
+  jumps to it.
+- *Lists.* Every long list (a document's contents, requirements derived from one, untested requirements,
+  software requirements with no system requirement) shows 25 at a time, with "Show 25 more" and a filter box.
+- *Health report.* A check with more than 30 findings shows them by kind, with a count ("500 × system
+  requirement: no test case verifies it"); open a kind to page through its findings.
+- *Flow-down.* With more than 60 system requirements, each SSDD is one row saying how many it states and how
+  many have no software requirement tracing to them; **Show** opens it 25 at a time, and a checkbox keeps only the
+  ones with nothing tracing to them.
+
+**Clear history…** under the task list removes every finished task (done, failed, cancelled) after a second
+click; queued and running tasks and the run folders stay.
+
+A run that was approved shows its two results apart: **ingestion** (is the document in) and **health
+verification** (does the integrity check pass with it in). The state reads *ingested · health passed*,
+*ingested · health blocked* or *ingestion failed*.
+
+**Requirements on the Graph tab.** System requirements hang under their SSDD and software requirements under
+their SRS. In *Tree + interfaces* a brown curve joins each software requirement to the system requirement it
+traces to; click a requirement and its links and the requirements at their other end stand out. In *Tree*
+each requirement row says `← SYS-SSDD-…` (what it traces to), `→ N software requirements`, or that it has
+none. The details panel lists "Traces to system requirement" / "Software requirements that trace to it", and
+for a document the system requirements it states with how many trace to each. The Ontology tab has a
+*Requirement levels* section: which document states which level, the id form, and how the two are joined.

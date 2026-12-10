@@ -1,48 +1,32 @@
 """
-Systems and subsystems read from a picture diagram into the vehicle baseline.
-
-A block diagram or an architecture drawing shows structure: which systems
-the vehicle has and which subsystems sit in each. With this option on, a
-picture that is ingested (a picture file, or one inside a Word document) is
-also ANALYSED for that structure, and what the baseline does not have yet is
-proposed, or added, as systems and subsystems.
+Read the systems and subsystems a picture diagram shows into the vehicle baseline.
 
     ESAM_DIAGRAM_BASELINE=off       (default) pictures are only described
     ESAM_DIAGRAM_BASELINE=propose   list what the diagram adds; change nothing
-    ESAM_DIAGRAM_BASELINE=apply     as propose, and on ingest add them to the
-                                    baseline as `status: candidate` entries
+    ESAM_DIAGRAM_BASELINE=apply     also add them on ingest, as `status: candidate`
 
     python -m crew.main review topology.png --set id=ICD-BRK-003 ... --diagram-baseline propose
     python -m esamkit.diagram_baseline topology.png            # the proposal for one picture
     python -m esamkit.diagram_baseline topology.png --apply    # and write it to the baseline
 
-How it works, and what it will not do:
+Three steps:
 
-  analyse   One call to the vision model per picture (the same model and the
-            same rules as a description: no ESAM_VISION_MODEL, or
-            ESAM_DIAGRAMS=local/off, means no picture is sent and nothing
-            is proposed). The model is given the systems and subsystems the
-            baseline already has and returns the ones the picture shows.
-  propose   Deterministic. A name the baseline already has is matched to it
-            (by id, name or alias) and left alone. What is new gets an id
-            in the ontology's form (SYS-…, SUB-…), a parent, and a list of
-            what the diagram could not say.
-  apply     Writes the new entries into the baseline YAML, each marked
+  analyse   One vision-model call per picture. The model is told what the
+            baseline already has and returns what the picture shows. No vision
+            model, or ESAM_DIAGRAMS=local/off: nothing is sent or proposed.
+  propose   No model. A name the baseline has (by id, name or alias) is left
+            alone. A new one gets an id, a parent and a list of what the
+            diagram could not say.
+  apply     Writes the new entries with `status: candidate` and
+            `derived_from: "<document> picture <n> (<file>)"`, so the health
+            report lists them until an SE confirms. Nothing existing changes.
+            If the result fails to load or fails the ontology check, the file
+            is put back.
 
-                status: candidate
-                derived_from: "<document> picture <n> (<file>)"
-
-            so the health report lists them under "Awaiting SE review" until
-            an SE confirms them. Nothing existing is changed or removed. The
-            result must still load and pass the ontology check, or the file
-            is put back as it was.
-
-A diagram does not state everything the baseline needs, and ESAM does not
-invent it: a new system gets a WBS code only if the picture shows one (the
-ontology accepts a candidate without it, as a warning); a new subsystem is
-written `safety_critical: true` unless the picture says otherwise, because
-an unreviewed unit is treated as the more demanding case until an SE decides.
-A subsystem the picture does not place in a system is listed, not added.
+Nothing is invented. A new system gets a WBS code only if the picture shows
+one. A new subsystem is written `safety_critical: true` unless the picture
+says otherwise, the more demanding case until an SE decides. A subsystem the
+picture does not place in a system is listed, not added.
 """
 
 import argparse
@@ -55,7 +39,8 @@ from pathlib import Path
 
 import yaml
 
-from . import diagrams as _diagrams, llm
+from . import diagrams as _diagrams, llm, proc
+from .baseline import vehicle_roots
 from .config import Settings, settings as default_settings
 from .docmodel import Picture
 from .ontology import Ontology, check_baseline, default_ontology
@@ -120,7 +105,7 @@ def mode_of(s: Settings = default_settings, override: str | None = None) -> str:
 def existing_structure(data: dict) -> dict:
     """{"variant": id of the variant new systems go under, "systems": {id: {...}}, "subsystems": {id: {...}}}"""
     systems, subsystems, variants = {}, {}, []
-    for fam in (data.get("vehicle") or {}).get("families") or []:
+    for fam in [f for veh in vehicle_roots(data) for f in veh.get("families") or []]:
         for var in fam.get("variants") or []:
             variants.append(var)
             for sysm in var.get("systems") or []:
@@ -160,10 +145,9 @@ def _json_object(text: str) -> dict:
     return data
 
 
-def analyse(pic: Picture, struct: dict, s: Settings = default_settings) -> dict:
-    """What one picture shows: {"systems": [...], "unplaced_subsystems": [...],
-    "is_structure_diagram", "model", "cached"} or {"skipped": why}. Never
-    raises: a picture that cannot be analysed adds nothing."""
+def analyse(pic: Picture, struct: dict, s: Settings = default_settings, quiet: bool = False) -> dict:
+    """What one picture shows: {"systems", "unplaced_subsystems", "is_structure_diagram",
+    "model", "cached"} or {"skipped": why}. Never raises."""
     if (s.diagrams or "auto").lower() != "auto":
         return {"skipped": f"ESAM_DIAGRAMS is {s.diagrams!r}: pictures are not sent to a model"}
     routes = llm.vision_routes(s)
@@ -179,6 +163,8 @@ def analyse(pic: Picture, struct: dict, s: Settings = default_settings) -> dict:
             return {**json.loads(cache.read_text()), "cached": True}
         except (ValueError, OSError):
             pass
+    if not quiet:
+        proc.say(f"asking the vision model {model} which systems {pic.name} shows (up to {s.llm_timeout:.0f} s per endpoint)")
     try:
         if not pic.data:
             if not pic.labels:
@@ -215,9 +201,8 @@ _STOP = {"the", "of", "and", "a", "an", "for", "to", "in", "on", "system", "subs
 
 
 def make_id(prefix: str, name: str, taken: set[str], pattern: str) -> str:
-    """An id in the ontology's form from a name: "Tire Pressure Monitor" ->
-    SUB-TPM; an acronym in the name is used as it is ("Transmission Control
-    Unit (TCU)" -> SUB-TCU). A number is added until it is free."""
+    """An id from a name: "Tire Pressure Monitor" -> SUB-TPM. An acronym in
+    brackets is used as it is. A number is added until the id is free."""
     acronym = re.search(r"\(([A-Z][A-Z0-9]{1,7})\)", name) or re.fullmatch(r"\s*([A-Z][A-Z0-9]{1,7})\s*", name)
     words = [w for w in re.findall(r"[A-Za-z0-9]+", name) if w.lower() not in _STOP] or re.findall(r"[A-Za-z0-9]+", name)
     if acronym:
@@ -243,11 +228,10 @@ def _valid_wbs(code) -> bool:
 def propose(analyses: list[dict], data: dict, onto: Ontology | None = None, document: str = "") -> dict:
     """The additions the analysed pictures call for.
 
-    `analyses`: [{"n", "name", **analyse(...)}] for the document's pictures.
-    Returns {"document", "variant", "additions": [...], "already_present":
-    [...], "not_added": [...], "pictures": [...]}; an addition is
-    {"class": "System" | "Subsystem", "id", "name", "parent", "from",
-    "needs": [...], plus wbs_code / aliases / safety_critical when known}."""
+    `analyses`: [{"n", "name", **analyse(...)}], one per picture.
+    Returns {"document", "variant", "additions", "already_present", "not_added",
+    "pictures"}. An addition is {"class", "id", "name", "parent", "from", "needs",
+    and wbs_code / aliases / safety_critical when known}."""
     onto = onto or default_ontology()
     struct = existing_structure(data)
     sys_pat, sub_pat = onto.classes["System"]["id_pattern"], onto.classes["Subsystem"]["id_pattern"]
@@ -375,7 +359,14 @@ def for_document(pictures: list[Picture], s: Settings = default_settings, docume
     """Analyse a document's pictures and return the proposal against the current baseline."""
     data = yaml.safe_load(Path(s.baseline_yaml).read_text())
     struct = existing_structure(data)
-    analyses = [{"n": n, "name": pic.name, **analyse(pic, struct, s)} for n, pic in enumerate(pictures, 1)]
+    # One model call per picture, several at a time (ESAM_PICTURE_WORKERS); the order of the pictures is kept.
+    from concurrent.futures import ThreadPoolExecutor
+    workers = max(1, min(int(s.picture_workers), len(pictures) or 1))
+    if workers > 1:
+        proc.say(f"asking which systems {len(pictures)} pictures show, {workers} at a time")
+    with ThreadPoolExecutor(max_workers=workers, thread_name_prefix="esam-structure") as pool:
+        found = list(pool.map(lambda pic: analyse(pic, struct, s, quiet=workers > 1), pictures))
+    analyses = [{"n": n, "name": pic.name, **got} for n, (pic, got) in enumerate(zip(pictures, found), 1)]
     return propose(analyses, data, onto, document)
 
 
@@ -438,9 +429,8 @@ def _errors(onto: Ontology, text: str) -> set[str]:
 
 def apply(proposal: dict, baseline_yaml: Path, onto: Ontology | None = None) -> dict:
     """Add the proposal's systems and subsystems to the baseline file.
-    Returns {"applied": [ids], "blocks": [the text inserted], "baseline":
-    path}; `revert` takes it back out. On any problem the file is left
-    exactly as it was and DiagramBaselineError is raised."""
+    Returns {"applied": [ids], "blocks": [text inserted], "baseline": path}.
+    On any problem the file is left as it was and DiagramBaselineError is raised."""
     onto = onto or default_ontology()
     path = Path(baseline_yaml)
     before = path.read_text()
@@ -494,10 +484,8 @@ def apply(proposal: dict, baseline_yaml: Path, onto: Ontology | None = None) -> 
 
 
 def revert(record: dict | None, baseline_yaml: Path, onto: Ontology | None = None) -> dict:
-    """Take out what `apply` put in. An entry that something else now
-    depends on (a document attached to it, an edit by an SE) stays: the
-    file is only changed if every block is still there as written and the
-    result loads and passes the ontology check."""
+    """Take out what `apply` put in. The file is changed only if every block is
+    still there as written and the result loads and passes the ontology check."""
     if not record or not record.get("blocks"):
         return {"reverted": [], "kept": []}
     onto = onto or default_ontology()

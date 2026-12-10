@@ -96,9 +96,13 @@ def test_review_ingest_verify_undo(bench):
     assert "# Artifacts." in s.baseline_yaml.read_text()             # the SE's comments survive
 
     after = report_for(graph, s)
-    res = verify_ingestion(entry, review, manifest, emb, store, graph, after, s)
-    assert res["verified"], [c for c in res["checks"] if not c["ok"]]
+    res = verify_ingestion(entry, review, manifest, emb, store, graph, after, s, health_before=before)
+    # two results, kept apart: the document is in, and the baseline is healthy with it in
+    assert res["ingestion"]["ok"], [c for c in res["ingestion"]["checks"] if not c["ok"]]
+    assert not any("integrity" in c["check"] for c in res["ingestion"]["checks"])
+    assert res["health"]["ok"] and res["health"]["integrity"] == "pass" and res["verified"]
     diff = health_diff(before, after)
+    assert res["health"]["closed"] == diff["closed"] and res["health"]["opened"] == diff["opened"]
     assert any("SUB-BRK-ECU" in k and "std" in k.lower() for k in diff["closed"]), diff["closed"]
     assert not diff["opened"]
 

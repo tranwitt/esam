@@ -1,16 +1,12 @@
 """
 The GraphStore interface.
 
-A vector store answers "what TEXT is similar to this?". A graph store answers
-"what is CONNECTED to this, and how?". Different question, different tool.
+A vector store answers "what text is similar to this?". A graph store
+answers "what is connected to this, and how?".
 
-The pilot implements this with two plain tables (graph_vertices, graph_edges)
-and SQL recursive CTEs. The full deployment moves to JanusGraph + Gremlin.
-Because lesson scripts and agent tools only see this interface, that
-migration means writing one new class, not touching the callers.
-
-Every query method returns plain dicts so callers (and an LLM prompt) can
-use the results without knowing which engine produced them.
+The pilot implements it with two tables and recursive CTEs; a full
+deployment may use JanusGraph. Callers see only this interface, so a new
+engine is one new class. Every query returns plain dicts.
 """
 
 from abc import ABC, abstractmethod
@@ -53,10 +49,16 @@ class GraphStore(ABC):
 
     @abstractmethod
     def snapshot(self) -> dict:
-        """Every vertex and edge, keyed by ENTITY id (never internal UUIDs):
+        """Every vertex and edge, keyed by entity id:
         {"vertices": [{eid, label, props}], "edges": [{type, from_eid, to_eid, props}]}.
-        For drawing the whole graph (the SE Cockpit). Fine at baseline size
-        (thousands of vertices); a million-edge graph would need paging."""
+        For drawing the whole graph. Fine for thousands of vertices."""
+
+    def fingerprint(self) -> str:
+        """A short text that changes whenever the graph's content does. The Cockpit asks for it every few
+        seconds to know when to draw again, so a store should answer it cheaply (this default reads everything)."""
+        import hashlib
+        import json
+        return hashlib.sha256(json.dumps(self.snapshot(), sort_keys=True, default=str).encode()).hexdigest()[:16]
 
     # ── Traceability (requirements and test cases; see esamkit/traceability.py) ──
 
@@ -80,7 +82,6 @@ class GraphStore(ABC):
 
     @abstractmethod
     def trace_summary(self) -> list[dict]:
-        """Per subsystem: how many requirements are allocated to it and how
-        many have a test case verifying them, in total and split by level
-        (system_requirements / system_verified, software_requirements /
-        software_verified)."""
+        """Per subsystem, system and variant: how many requirements are allocated
+        to it and how many a test case verifies, in total and by level
+        (system_requirements / system_verified, software_requirements / software_verified)."""

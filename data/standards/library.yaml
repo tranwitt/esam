@@ -9,7 +9,7 @@
 # here against the document it came from. Look up and search with:
 #   python -m esamkit.standards [show "<citation>" | search "<words>"]
 # ─────────────────────────────────────────────────────────────────────────────
-version: "0.1"
+version: "0.2"
 
 standards:
   MIL-STD-882E:
@@ -31,6 +31,7 @@ standards:
     date: 1999-12-15
     distribution: "Public (DID, ASSIST); MIL-STD-498 / J-STD-016 family"
     text: DI-IPSC-81433A.md
+    document_type: srs
     holding: "Full text (11 pages), transcribed from the scanned PDF"
     source:
       url: "https://everyspec.com/DATA-ITEM-DESC-DIDs/DI-IPSC/DI-IPSC-81433A_3709/"
@@ -39,6 +40,121 @@ standards:
       sha256: d3de3241ac5633e7aee5237d1bf620f2c20574ba6c0629ed4ba01b4e197b5143
       method: "Scanned images (no text layer), transcribed by reading each page; obvious typing errors in the scan kept as printed"
     notes: "NOTICE 1 (2013) confirmed the DID valid for use in acquisition."
+
+  # The other MIL-STD-498 document types the inbox reviews (SDD, SSDD, IRS and IDD for an "ICD", STP, STD,
+  # STR). These are the 1994 issues: their PDF versions have a text layer, so the text here is extracted,
+  # not transcribed. The 1999 revisions (…A) are scans and are not held.
+  DI-IPSC-81432:
+    title: "Data Item Description: System/Subsystem Design Description (SSDD)"
+    date: 1994-12-05
+    distribution: "Public: DISTRIBUTION STATEMENT A. Approved for public release; distribution is unlimited."
+    text: DI-IPSC-81432.md
+    holding: "Full text (8 pages), extracted from the PDF version's text layer"
+    document_type: ssdd                 # the ontology document type whose content it specifies
+    source:
+      url: "https://github.com/VCTLabs/MIL-STD-498/blob/618f12bd48b8b96966456267aaee7187806be087/MIL-STD-498-templates-pdf/SSDD-DID.PDF"
+      file: docs/DI-IPSC-81432.pdf             # the copy the text was built from
+      pages: 8
+      sha256: 8d4ce8d6ccea68bcef71ae9d957556317fe31dcf229cfd41aec52b620c871c39
+      method: "pdftotext -layout; python -m esamkit.standards extract-did"
+    not_included: "DI-IPSC-81432A (15 Dec 1999), which superseded this issue: not held. The paragraph outline is the MIL-STD-498 one; check revision A before citing a clause in a contract that calls it out."
+    notes: "PDF version of the DID made available by the NCCOSC Software Engineering Process Office with MIL-STD-498 (5 Dec 1994); Limited Approval from 12/5/94 through 12/5/96."
+
+  DI-IPSC-81434:
+    title: "Data Item Description: Interface Requirements Specification (IRS)"
+    date: 1995-12-05
+    distribution: "Public: DISTRIBUTION STATEMENT A. Approved for public release; distribution is unlimited."
+    text: DI-IPSC-81434.md
+    holding: "Full text (7 pages), extracted from the PDF version's text layer"
+    document_type: icd                 # the ontology document type whose content it specifies
+    source:
+      url: "https://github.com/VCTLabs/MIL-STD-498/blob/618f12bd48b8b96966456267aaee7187806be087/MIL-STD-498-templates-pdf/IRS-DID.PDF"
+      file: docs/DI-IPSC-81434.pdf             # the copy the text was built from
+      pages: 7
+      sha256: a5dd9aa6baddd93e2c5aef114b9367b04a5d63273ca2d7937d37bf403be672b6
+      method: "pdftotext -layout; python -m esamkit.standards extract-did"
+    not_included: "DI-IPSC-81434A (15 Dec 1999), which superseded this issue: not held. The paragraph outline is the MIL-STD-498 one; check revision A before citing a clause in a contract that calls it out."
+    notes: "PDF version of the DID made available by the NCCOSC Software Engineering Process Office with MIL-STD-498 (5 Dec 1994); Limited Approval from 12/5/94 through 12/5/96. Block 4 of the form prints 951205; block 8 says approval runs from 12/5/94, like the other DIDs of the set."
+
+  DI-IPSC-81435:
+    title: "Data Item Description: Software Design Description (SDD)"
+    date: 1994-12-05
+    distribution: "Public: DISTRIBUTION STATEMENT A. Approved for public release; distribution is unlimited."
+    text: DI-IPSC-81435.md
+    holding: "Full text (9 pages), extracted from the PDF version's text layer"
+    document_type: sdd                 # the ontology document type whose content it specifies
+    source:
+      url: "https://github.com/VCTLabs/MIL-STD-498/blob/618f12bd48b8b96966456267aaee7187806be087/MIL-STD-498-templates-pdf/SDD-DID.PDF"
+      file: docs/DI-IPSC-81435.pdf             # the copy the text was built from
+      pages: 9
+      sha256: 7d3f8301fc033fd4c8f835ea3930b12ac9d667384e7311d08322f1b171de73d1
+      method: "pdftotext -layout; python -m esamkit.standards extract-did"
+    not_included: "DI-IPSC-81435A (15 Dec 1999), which superseded this issue: not held. The paragraph outline is the MIL-STD-498 one; check revision A before citing a clause in a contract that calls it out."
+    notes: "PDF version of the DID made available by the NCCOSC Software Engineering Process Office with MIL-STD-498 (5 Dec 1994); Limited Approval from 12/5/94 through 12/5/96."
+
+  DI-IPSC-81436:
+    title: "Data Item Description: Interface Design Description (IDD)"
+    date: 1994-12-05
+    distribution: "Public: DISTRIBUTION STATEMENT A. Approved for public release; distribution is unlimited."
+    text: DI-IPSC-81436.md
+    holding: "Full text (5 pages), extracted from the PDF version's text layer"
+    document_type: icd                 # the ontology document type whose content it specifies
+    source:
+      url: "https://github.com/VCTLabs/MIL-STD-498/blob/618f12bd48b8b96966456267aaee7187806be087/MIL-STD-498-templates-pdf/IDD-DID.PDF"
+      file: docs/DI-IPSC-81436.pdf             # the copy the text was built from
+      pages: 5
+      sha256: ec9b501498f512bec19c1ffc949fcb55ed359bb78860a4c9e780a9a62a2c9d8c
+      method: "pdftotext -layout; python -m esamkit.standards extract-did"
+    not_included: "DI-IPSC-81436A (15 Dec 1999), which superseded this issue: not held. The paragraph outline is the MIL-STD-498 one; check revision A before citing a clause in a contract that calls it out."
+    notes: "PDF version of the DID made available by the NCCOSC Software Engineering Process Office with MIL-STD-498 (5 Dec 1994); Limited Approval from 12/5/94 through 12/5/96."
+
+  DI-IPSC-81438:
+    title: "Data Item Description: Software Test Plan (STP)"
+    date: 1994-12-05
+    distribution: "Public: DISTRIBUTION STATEMENT A. Approved for public release; distribution is unlimited."
+    text: DI-IPSC-81438.md
+    holding: "Full text (7 pages), extracted from the PDF version's text layer"
+    document_type: stp                 # the ontology document type whose content it specifies
+    source:
+      url: "https://github.com/VCTLabs/MIL-STD-498/blob/618f12bd48b8b96966456267aaee7187806be087/MIL-STD-498-templates-pdf/STP-DID.PDF"
+      file: docs/DI-IPSC-81438.pdf             # the copy the text was built from
+      pages: 7
+      sha256: 7fc011f780cce0cae5d5a3cff7edae482fee199ac394103a73b95653c4e9d2e0
+      method: "pdftotext -layout; python -m esamkit.standards extract-did"
+    not_included: "DI-IPSC-81438A (15 Dec 1999), which superseded this issue: not held. The paragraph outline is the MIL-STD-498 one; check revision A before citing a clause in a contract that calls it out."
+    notes: "PDF version of the DID made available by the NCCOSC Software Engineering Process Office with MIL-STD-498 (5 Dec 1994); Limited Approval from 12/5/94 through 12/5/96."
+
+  DI-IPSC-81439:
+    title: "Data Item Description: Software Test Description (STD)"
+    date: 1994-12-05
+    distribution: "Public: DISTRIBUTION STATEMENT A. Approved for public release; distribution is unlimited."
+    text: DI-IPSC-81439.md
+    holding: "Full text (7 pages), extracted from the PDF version's text layer"
+    document_type: std                 # the ontology document type whose content it specifies
+    source:
+      url: "https://github.com/VCTLabs/MIL-STD-498/blob/618f12bd48b8b96966456267aaee7187806be087/MIL-STD-498-templates-pdf/STD-DID.PDF"
+      file: docs/DI-IPSC-81439.pdf             # the copy the text was built from
+      pages: 7
+      sha256: 0c0389b6803c32e37d590c3e016a123010fa34faa5e42bd050b82dbc50deb5a9
+      method: "pdftotext -layout; python -m esamkit.standards extract-did"
+    not_included: "DI-IPSC-81439A (15 Dec 1999), which superseded this issue: not held. The paragraph outline is the MIL-STD-498 one; check revision A before citing a clause in a contract that calls it out."
+    notes: "PDF version of the DID made available by the NCCOSC Software Engineering Process Office with MIL-STD-498 (5 Dec 1994); Limited Approval from 12/5/94 through 12/5/96."
+
+  DI-IPSC-81440:
+    title: "Data Item Description: Software Test Report (STR)"
+    date: 1994-12-05
+    distribution: "Public: DISTRIBUTION STATEMENT A. Approved for public release; distribution is unlimited."
+    text: DI-IPSC-81440.md
+    holding: "Full text (5 pages), extracted from the PDF version's text layer"
+    document_type: str                 # the ontology document type whose content it specifies
+    source:
+      url: "https://github.com/VCTLabs/MIL-STD-498/blob/618f12bd48b8b96966456267aaee7187806be087/MIL-STD-498-templates-pdf/STR-DID.PDF"
+      file: docs/DI-IPSC-81440.pdf             # the copy the text was built from
+      pages: 5
+      sha256: 3255752e64392c188dd78a9fe271d23bda322b869734d1d8cb98dabdf497aaf9
+      method: "pdftotext -layout; python -m esamkit.standards extract-did"
+    not_included: "DI-IPSC-81440A (15 Dec 1999), which superseded this issue: not held. The paragraph outline is the MIL-STD-498 one; check revision A before citing a clause in a contract that calls it out."
+    notes: "PDF version of the DID made available by the NCCOSC Software Engineering Process Office with MIL-STD-498 (5 Dec 1994); Limited Approval from 12/5/94 through 12/5/96."
 
   ISO/IEC/IEEE-29148:
     title: "Systems and software engineering — Life cycle processes — Requirements engineering"

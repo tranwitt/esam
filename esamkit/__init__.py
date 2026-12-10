@@ -1,18 +1,15 @@
 """
-esamkit — small, swappable building blocks for the ESAM learning lessons.
+esamkit: the building blocks of ESAM.
 
-The package is split into three kinds of parts, each behind an interface so
-the lessons never care which concrete backend is in use:
+    embedders/, vectorstores/, chunking   documents -> searchable vectors
+    baseline, graphstores/, traceability  the vehicle tree, its documents, requirements and tests
+    ontology, coverage, health            what must exist, and what is missing
+    readers, word_*, diagrams             Word files and pictures -> markdown
+    intake, srs, standards                document review, SRS drafting, clause text
+    config, environment, factory, llm     settings, profiles, backends, model endpoints
 
-    embedders/      text  -> vector        (local sentence-transformers, or an
-                                            OpenAI-compatible /v1/embeddings)
-    vectorstores/   store + search vectors (PostgreSQL + pgvector: local Docker
-                                            here, VM-1 in the pilot)
-    chunking.py     long document -> retrieval-sized pieces
-
-`factory.py` reads `config.py` (environment variables) and hands back the
-right concrete objects. To move from this laptop to the ESAM pilot you change
-environment variables, not code.
+Backends sit behind interfaces, and `factory.py` picks them from the
+settings: moving between machines changes environment variables, not code.
 """
 
 __version__ = "0.1.0"

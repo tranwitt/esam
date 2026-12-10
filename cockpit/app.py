@@ -1,29 +1,19 @@
 """
-ESAM SE Cockpit (learning build) — the web front end SEs use.
+The SE Cockpit: the web front end, built on esamkit.
 
-The Phase 0 Execution Guide (Step 12) sketches the pilot Cockpit. This build
-grows it one tab at a time, on top of esamkit instead of its own SQL:
-
-    Dashboard   health report (six checks), graph counts, document coverage
-                per subsystem, requirement coverage, interfaces,
-                the last run of each check (e.g. lesson 06's confidence test)
+    Dashboard   health report, graph counts, document coverage, requirements,
+                interfaces, the last run of each check
     Graph       the baseline as a tree, a tree with interface arcs, a network
-    Ontology    what's in the SE vocabulary file, and whether the baseline passes it
-    Tasks       the crew's task list (esam_tasks), reviews waiting for an SE's
-                decision, recent runs with their logs and reports, and a form
-                to queue work. A worker (python -m crew.main worker) does it.
+    Ontology    the SE vocabulary file, and whether the baseline passes it
+    Tasks       the crew's task list, reviews waiting for an SE's decision,
+                recent runs with their logs, and a form to queue work
+                (done by a worker: python -m crew.main worker)
 
-Still to come (see notes/): the health report (Dashboard), the query tab
-(lesson 05 hybrid), and baseline diff / approve.
-
-Run it:
-
-    uvicorn cockpit.app:app --port 8080        # from the esam/ folder
+    uvicorn cockpit.app:app --port 8080        # from the project root
     open http://127.0.0.1:8080
 
-The page itself (static/index.html) has no CDN or font downloads, so it works
-unchanged on the air-gapped pilot VM. The same page can also be written out
-as one self-contained file with the data baked in; see export_snapshot.py.
+The page (static/index.html) downloads nothing, so it works air-gapped. It
+can also be written out as one file with the data baked in: export_snapshot.py.
 """
 
 import json
@@ -42,6 +32,7 @@ from esamkit.config import PROJECT_ROOT, settings
 from esamkit.factory import get_graph_store
 from esamkit.graphstores.base import GraphStore
 from esamkit.health import health_report
+from esamkit.coverage import document_needs
 from esamkit.ontology import check_baseline, default_ontology
 
 PAGE = Path(__file__).parent / "static" / "index.html"
@@ -49,9 +40,34 @@ PAGE = Path(__file__).parent / "static" / "index.html"
 # The document types the Dashboard checks: every type some ontology rule can
 # require. Which of them each subsystem actually needs comes from the rules.
 DOC_TYPES = default_ontology().required_types()
-# The ontology is read once, here. Edits to the file need a restart to apply;
-# the Ontology tab says so when the file is newer than this.
 ONTOLOGY_LOADED_AT = datetime.now(timezone.utc)
+_ONTOLOGY_FILE = {"seen": None, "problem": ""}
+
+
+def current_ontology():
+    """The ontology, read again when its file has changed, so an edit shows without restarting the Cockpit.
+    A file that can't be read (half-written, a mistake in it) leaves the loaded version in use; the
+    Ontology tab then says the file is newer than what is shown, and why."""
+    global DOC_TYPES, ONTOLOGY_LOADED_AT
+    from esamkit.ontology import load_ontology
+    try:
+        st = settings.ontology_yaml.stat()
+        seen = (st.st_mtime_ns, st.st_size)
+    except OSError:
+        return default_ontology()
+    if _ONTOLOGY_FILE["seen"] is None:
+        _ONTOLOGY_FILE["seen"] = seen
+    elif seen != _ONTOLOGY_FILE["seen"]:
+        _ONTOLOGY_FILE["seen"] = seen
+        try:
+            load_ontology()                              # it reads: use it from now on, everywhere in this process
+        except Exception as e:
+            _ONTOLOGY_FILE["problem"] = f"{type(e).__name__}: {e}"
+        else:
+            default_ontology.cache_clear()
+            DOC_TYPES = default_ontology().required_types()
+            ONTOLOGY_LOADED_AT, _ONTOLOGY_FILE["problem"] = datetime.now(timezone.utc), ""
+    return default_ontology()
 
 # The page ships as a fragment (title, style, markup, script) so the very same
 # file can be published as a snapshot; the server adds the document shell.
@@ -84,16 +100,15 @@ def last_runs(dsn: str) -> list[dict]:
 
 
 def required_by_rules(snapshot: dict) -> dict[str, dict[str, list[str]]]:
-    """{subsystem eid: {doc_type: [why, ...]}} from the ontology's rules."""
-    onto = default_ontology()
-    linked = {e[k] for e in snapshot["edges"] if e["type"] == "INTERFACES_WITH" for k in ("from_eid", "to_eid")}
-    return {v["eid"]: onto.required_documents(v["props"], v["eid"] in linked)
-            for v in snapshot["vertices"] if v["label"] == "Subsystem"}
+    """{eid: {doc_type: [why, ...]}} from the ontology's rules: every subsystem, and every system and
+    vehicle a rule names."""
+    return {eid: {t: r["why"] for t, r in n["required"].items()}
+            for eid, n in document_needs(snapshot, default_ontology()).items()}
 
 
 def ontology_payload() -> dict:
     """The ontology as loaded, where it came from, and the baseline checked against it."""
-    onto, path = default_ontology(), settings.ontology_yaml
+    onto, path = current_ontology(), settings.ontology_yaml
     findings = onto.check_self() + check_baseline(onto, yaml.safe_load(settings.baseline_yaml.read_text()),
                                                   settings.documents_dir)
     modified = datetime.fromtimestamp(path.stat().st_mtime, timezone.utc)
@@ -106,7 +121,8 @@ def ontology_payload() -> dict:
         "relative_path": relative,
         "file_modified": modified.isoformat(timespec="seconds"),
         "loaded_at": ONTOLOGY_LOADED_AT.isoformat(timespec="seconds"),
-        "changed_since_load": modified > ONTOLOGY_LOADED_AT,
+        "changed_since_load": bool(_ONTOLOGY_FILE["problem"]),
+        "load_problem": _ONTOLOGY_FILE["problem"],
         "data": onto.data,
         "check": [{"level": f.level, "where": f.where, "message": f.message} for f in findings],
     }
@@ -121,15 +137,15 @@ def health_of(graph: GraphStore, dsn: str) -> dict:
         chunks = chunk_counts(dsn, settings.collection)
     except Exception:
         chunks = {}
-    return health_report(graph, default_ontology(), yaml.safe_load(settings.baseline_yaml.read_text()),
+    return health_report(graph, current_ontology(), yaml.safe_load(settings.baseline_yaml.read_text()),
                          settings.documents_dir, chunks)
 
 
 def collect(graph: GraphStore, doc_types: list[str], runs: list[dict] | None = None,
             dsn: str | None = None) -> dict:
     """Everything the page draws, in one payload (also what a snapshot embeds)."""
+    onto = current_ontology()
     snapshot = graph.snapshot()
-    onto = default_ontology()
     return {
         "generated_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
         "graph": snapshot,
@@ -137,6 +153,7 @@ def collect(graph: GraphStore, doc_types: list[str], runs: list[dict] | None = N
         "doc_type_names": {t: d.get("name", t) for t, d in onto.document_types.items()},
         "gaps": {t: [r["eid"] for r in graph.artifact_gaps(t)] for t in doc_types},
         "required": required_by_rules(snapshot),
+        "needs": document_needs(snapshot, onto),  # per entry: has it, covered from above, or missing
         "trace": {"summary": graph.trace_summary(), "untested": graph.untested_requirements()},
         "rules": onto.rules.get("required_documents", []),
         "ontology": ontology_payload(),
@@ -195,17 +212,24 @@ def ontology() -> dict:
     return ontology_payload()
 
 
+@app.get("/api/version")
+def version(graph: GraphStore = Depends(get_graph), runs_dsn: str = Depends(get_runs_dsn)) -> dict:
+    """Has anything the page shows changed? Asked by the page every few seconds (cockpit/version.py)."""
+    from .version import version_of
+    return version_of(graph, runs_dsn)
+
+
 @app.get("/api/cockpit")
-def cockpit(types: str = Query(",".join(DOC_TYPES), description="comma-separated document types"),
+def cockpit(types: str = Query("", description="comma-separated document types; default: every type a rule can require"),
             graph: GraphStore = Depends(get_graph), runs_dsn: str = Depends(get_runs_dsn)) -> dict:
-    doc_types = [t.strip().lower() for t in types.split(",") if t.strip()]
+    current_ontology()
+    doc_types = [t.strip().lower() for t in types.split(",") if t.strip()] or list(DOC_TYPES)
     return collect(graph, doc_types, last_runs(runs_dsn), runs_dsn)
 
 
-# ── Tasks tab ───────────────────────────────────────────────────────────────
-# The Cockpit listens on 127.0.0.1 in this build. Before it is reachable by
-# others (the pilot), these endpoints need the pilot's sign-on: an approval
-# records the name the SE types, and nothing here checks who they are.
+# ── Tasks tab ────────────────────────────────────────────────────────────────
+# This build listens on 127.0.0.1 only. Before others can reach it, these
+# endpoints need sign-on: an approval records the name the SE types, unchecked.
 
 def _queue(dsn: str):
     from esamkit.tasks import TaskQueue
@@ -242,7 +266,7 @@ def add_task(kind: str = Body(...), arg: str = Body(""), by: str = Body(...), no
         if not crew_runs.valid_run_id(arg):
             raise HTTPException(404, f"no run {arg!r}")
         state = crew_runs.read_state(crew_runs.RUNS / arg)
-        if state.get("state") != "awaiting_approval":
+        if not crew_runs.awaits_decision(crew_runs.RUNS / arg, state):
             raise HTTPException(409, f"{arg} is {state.get('state')}, not awaiting approval")
         if state.get("recommendation") != "INGEST" and not (against_recommendation and note.strip()):
             raise HTTPException(409, f"the SE Reviewer recommended {state.get('recommendation')!r}: approving anyway "
@@ -259,6 +283,20 @@ def cancel_task(task_id: int, runs_dsn: str = Depends(get_runs_dsn)) -> dict:
     if not _queue(runs_dsn).cancel(task_id):
         raise HTTPException(409, f"task {task_id} is not queued (only a queued task can be cancelled)")
     return {"id": task_id, "status": "cancelled"}
+
+
+@app.post("/api/tasks/clear")
+def clear_tasks(older_than_days: float | None = Body(None), reset_numbers: bool = Body(False),
+                runs_dsn: str = Depends(get_runs_dsn)) -> dict:
+    """Remove finished tasks (done, failed, cancelled). Queued and running tasks and the run folders stay.
+    With `reset_numbers`, task numbers start again (the next task is 1 when none is left)."""
+    if older_than_days is not None and older_than_days < 0:
+        raise HTTPException(422, "older_than_days cannot be negative")
+    q = _queue(runs_dsn)
+    out = {"removed": q.clear(older_than_days=older_than_days)}
+    if reset_numbers:
+        out["numbers"] = q.reset_numbers()
+    return out
 
 
 @app.post("/api/runs/{run_id}/reject")

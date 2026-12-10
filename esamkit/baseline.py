@@ -1,21 +1,18 @@
 """
-The SE-owned YAML baseline -> plain Python vertices and edges.
+The SE-owned YAML baseline as plain Python vertices and edges.
 
-Both halves of the system read the baseline:
-  * vector ingestion uses it to tag each chunk with artifact_id + wbs_code
-  * the graph loader turns it into vertices and edges
+Vector ingestion reads it to tag each chunk with its document and WBS code;
+the graph loader turns it into vertices and edges. The parsing is here,
+once, with no database code.
 
-So the parsing lives here, once, with no database code. That also makes it
-testable without any server running (see tests/test_baseline.py).
-
-Edge direction conventions (same as ESAM_Pilot_Implementation_v1.0.md):
+Edge directions:
 
     child     ──PART_OF──────────►  parent          (Subsystem -> System)
-    owner     ──HAS_ARTIFACT─────►  DesignArtifact  (Subsystem -> ICD; Vehicle or System -> SSDD)
+    owner     ──HAS_ARTIFACT─────►  DesignArtifact  (Subsystem -> ICD; Variant or System -> SSDD)
     producer  ──INTERFACES_WITH──►  consumer        (Brake ECU -> backbone)
 
-Direction matters. "Walk DOWN the WBS" means following PART_OF edges
-backwards; "walk UP" means following them forwards. Lesson 04 does both.
+Walking down the tree follows PART_OF edges backwards; walking up follows
+them forwards.
 """
 
 from dataclasses import dataclass, field
@@ -62,14 +59,14 @@ class Baseline:
         for art in self.artifacts:
             owner = art["attached_to"]
             # A Subsystem has no WBS code of its own: it takes its System's.
-            # A Vehicle or System (the owner of an SSDD) has its own.
+            # A Variant or System (the owner of an SSDD) has its own.
             system = owner if self.vertex(owner).props.get("wbs_code") else parent_of.get(owner, owner)
             index[art["file"]] = {
                 "artifact_id": art["id"],
                 "artifact_type": art["type"],
                 "title": art["name"],
                 "revision": art.get("revision", ""),
-                "subsystem_id": owner,                      # the owner: a subsystem, or the vehicle / a system for an SSDD
+                "subsystem_id": owner,  # what the document is attached to, whatever its class
                 "owner_class": self.vertex(owner).label,
                 **({"part": str(art["part"])} if art.get("part") else {}),
                 "wbs_code": self.vertex(system).props.get("wbs_code", ""),
@@ -77,9 +74,37 @@ class Baseline:
         return index
 
 
-# Optional subsystem / function fields copied onto the vertex when present.
-_SUB_FIELDS = ("safety_critical", "safety_classification", "os_class", "aliases",
-               "j1939_source_address", "tsn_profile", "repo_url", "jira_component", "status", "derived_from")
+# Keys that place an entry in the tree. Every other key is an attribute and is copied
+# onto the vertex, so a new ontology attribute reaches the graph with no change here.
+_STRUCTURE = ("id", "name", "families", "variants", "systems", "subsystems", "functions")
+
+
+def _attributes(node: dict) -> dict:
+    return {k: v for k, v in node.items() if k not in _STRUCTURE and not isinstance(v, dict)}
+
+
+def _systems(var: dict, add) -> None:
+    for sysm in var.get("systems") or []:
+        # A candidate system (read from a diagram, awaiting an SE) may not have its WBS code yet.
+        add("System", {"id": sysm["id"], "name": sysm["name"], **_attributes(sysm), "wbs_code": sysm.get("wbs_code", ""),
+                       "universality": sysm.get("universality", "universal")}, var["id"])
+        for sub in sysm.get("subsystems") or []:
+            # No invented WBS code for subsystems (the old script made up
+            # "<system>.sub"). A subsystem's WBS code is its System's,
+            # reachable by one PART_OF hop.
+            props = {"id": sub["id"], "name": sub["name"], **_attributes(sub),
+                     "safety_critical": bool(sub.get("safety_critical", False))}
+            add("Subsystem", props, sysm["id"])
+            for fn in sub.get("functions") or []:
+                add("Function", {"id": fn["id"], "name": fn["name"], **_attributes(fn),
+                                 "description": fn.get("description", "")}, sub["id"])
+
+
+def vehicle_roots(data: dict) -> list[dict]:
+    """The vehicles of a baseline: the one under `vehicle:` and any listed
+    under `vehicles:`."""
+    first = data.get("vehicle")
+    return ([first] if first else []) + list(data.get("vehicles") or [])
 
 
 def load_baseline(path: Path) -> Baseline:
@@ -92,33 +117,16 @@ def load_baseline(path: Path) -> Baseline:
         if parent_eid:
             edges.append(Edge(props["id"], parent_eid, "PART_OF"))
 
-    veh = data["vehicle"]
-    add("Vehicle", {"id": veh["id"], "name": veh["name"], "wbs_code": veh.get("wbs_code", "1.0"),
-                    "programme": data.get("metadata", {}).get("programme", "")})
-    for fam in veh.get("families", []):
-        add("VehicleFamily", {"id": fam["id"], "name": fam["name"], "wbs_code": fam["wbs_code"]}, veh["id"])
-        for var in fam.get("variants", []):
-            add("Variant", {"id": var["id"], "name": var["name"], "wbs_code": var["wbs_code"],
-                            "role": var.get("role", "variant")}, fam["id"])
-            for sysm in var.get("systems", []):
-                # A candidate system (read from a diagram, awaiting an SE) may not have its WBS code yet.
-                add("System", {"id": sysm["id"], "name": sysm["name"], "wbs_code": sysm.get("wbs_code", ""),
-                               "universality": sysm.get("universality", "universal"),
-                               **{k: sysm[k] for k in ("status", "derived_from") if k in sysm}}, var["id"])
-                for sub in sysm.get("subsystems", []):
-                    # No invented WBS code for subsystems (the old script made up
-                    # "<system>.sub"). A subsystem's WBS code is its System's,
-                    # reachable by one PART_OF hop.
-                    props = {"id": sub["id"], "name": sub["name"],
-                             "safety_critical": bool(sub.get("safety_critical", False))}
-                    props.update({k: sub[k] for k in _SUB_FIELDS if k in sub})
-                    add("Subsystem", props, sysm["id"])
-                    for fn in sub.get("functions", []):
-                        fprops = {"id": fn["id"], "name": fn["name"],
-                                  "description": fn.get("description", "")}
-                        if "safety_classification" in fn:
-                            fprops["safety_classification"] = fn["safety_classification"]
-                        add("Function", fprops, sub["id"])
+    data["vehicle"]                                     # a baseline without a vehicle is not one
+    for veh in vehicle_roots(data):
+        add("Vehicle", {"id": veh["id"], "name": veh["name"], "wbs_code": veh.get("wbs_code", "1.0"),
+                        "programme": data.get("metadata", {}).get("programme", "")})
+        for fam in veh.get("families") or []:
+            add("VehicleFamily", {"id": fam["id"], "name": fam["name"], "wbs_code": fam["wbs_code"]}, veh["id"])
+            for var in fam.get("variants") or []:
+                add("Variant", {"id": var["id"], "name": var["name"], "wbs_code": var["wbs_code"],
+                                "role": var.get("role", "variant")}, fam["id"])
+                _systems(var, add)
 
     for iface in data.get("interfaces", []):
         edges.append(Edge(iface["from"], iface["to"], "INTERFACES_WITH", {
@@ -133,7 +141,7 @@ def load_baseline(path: Path) -> Baseline:
         vertices.append(Vertex("DesignArtifact", {
             "id": art["id"], "name": art["name"], "artifact_type": art["type"],
             "revision": art.get("revision", ""), "file": art["file"],
-            **({"part": str(art["part"])} if art.get("part") else {})}))      # "2 of 3": one part of a multi-part document
+            **({"part": str(art["part"])} if art.get("part") else {})}))  # "2 of 3"
         edges.append(Edge(art["attached_to"], art["id"], "HAS_ARTIFACT",
                           {"artifact_type": art["type"]}))
 

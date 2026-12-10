@@ -34,7 +34,11 @@ def test_cockpit_payload(client):
     # what each subsystem must have comes from the ontology's rules
     assert {k: sorted(v) for k, v in data["required"].items()} == {
         "SUB-BRK-ECU": ["icd", "sdd", "srs", "std"], "SUB-DCL": ["icd", "sdd", "srs"],
-        "SUB-J1939-BB": ["icd"], "SUB-ENG-ECM": ["icd"]}
+        "SUB-J1939-BB": ["icd"], "SUB-ENG-ECM": ["icd"],
+        "VAR-001": ["ssdd"], "SYS-SUSP": ["ssdd"], "SYS-VETR": ["ssdd"], "SYS-PWR": ["ssdd"]}   # rules 4 and 5
+    # a system or variant: has its own, is covered from above, or is missing it
+    assert data["needs"]["SYS-SUSP"]["required"]["ssdd"]["documents"] == ["SSDD-SUSP-001"]
+    assert data["needs"]["SYS-VETR"]["required"]["ssdd"]["missing"] and data["needs"]["VAR-001"]["required"]["ssdd"]["missing"]
     # the headline finding: the safety-critical brake ECU has no test description
     assert "SUB-BRK-ECU" in data["gaps"]["std"]
     assert "SUB-BRK-ECU" not in data["gaps"]["icd"]
@@ -163,12 +167,29 @@ def test_run_files_are_served_only_from_run_folders(client, runs_dir):
     assert client.get("/runs/..%2F..%2F/.env").status_code == 404
 
 
+def test_clear_history_removes_finished_tasks_only(client, runs_dir, pg_dsn):
+    from esamkit.tasks import TaskQueue
+    ids = [client.post("/api/tasks", json={"kind": "ask", "arg": f"q{i}", "by": "A. Engineer"}).json()["id"] for i in range(3)]
+    client.post(f"/api/tasks/{ids[0]}/cancel")
+    q = TaskQueue(pg_dsn)
+    q.finish(q.claim("w")["id"], True, outcome="answered")
+    assert client.post("/api/tasks/clear", json={}).json() == {"removed": 2}
+    assert [(t["id"], t["status"]) for t in client.get("/api/tasks").json()["tasks"]] == [(ids[2], "queued")]
+    assert client.post("/api/tasks/clear", json={"older_than_days": -1}).status_code == 422
+    # with the numbers restarted: one task is still queued, so numbering continues after it
+    got = client.post("/api/tasks/clear", json={"reset_numbers": True}).json()
+    assert got == {"removed": 0, "numbers": {"next": ids[2] + 1, "kept": 1}}
+    client.post(f"/api/tasks/{ids[2]}/cancel")
+    assert client.post("/api/tasks/clear", json={"reset_numbers": True}).json() == {"removed": 1, "numbers": {"next": 1, "kept": 0}}
+    assert client.post("/api/tasks", json={"kind": "ask", "arg": "again", "by": "A. Engineer"}).json()["id"] == 1
+
+
 def test_page_has_the_tasks_tab():
     page = render_page()
     assert 'id="tab-tasks"' in page and 'id="task-form"' in page and "renderTasks" in page
 
 
 def test_page_lists_system_level_documents():
-    # an SSDD attached to the vehicle system or a system is not a row of the per-subsystem table
+    # an SSDD attached to a variant or a system is not a row of the per-subsystem table
     page = render_page()
     assert 'id="syslevel"' in page and "renderSystemLevel" in page and '"Attaches to"' in page

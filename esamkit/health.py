@@ -1,19 +1,18 @@
 """
-The baseline health report: what is changing is the Diff Matrix's job; this
-says what is still MISSING or WRONG. Six checks (SE manual §5.2):
+The baseline health report: what is still missing or wrong. Six checks:
 
-  1 required documents   per subsystem, from the ontology's rules
-  2 interfaces           links whose receiving end has no interface document,
-                         messages with no origin, confirmed links citing no ICD
-  3 awaiting SE review   candidate links
-  4 traceability         requirements no test verifies; tests citing unknown requirements
-  5 integrity  (BLOCKS)  baseline vs ontology, files vs baseline, graph vs
+  1 required documents   from the ontology's rules
+  2 interfaces           a receiving end with no interface document, a message
+                         with no origin, a confirmed link citing no ICD
+  3 awaiting SE review   candidate links and entries
+  4 traceability         requirements no test verifies; tests citing unknown
+                         requirements; software requirements with no system requirement
+  5 integrity (blocks)   baseline vs ontology, files vs baseline, graph vs
                          baseline, searchable chunks vs documents
-  6 roll-up              walks UP the tree: % of required documents per
-                         system, variant, vehicle
+  6 roll-up              % of required documents per system, variant, vehicle
 
-Checks 1-4 and 6 report: gaps are normal mid-programme. Check 5 means the
-load itself is broken, so it blocks approval.
+Checks 1-4 and 6 only report: gaps are normal mid-programme. Check 5 means
+the load itself is broken, so it blocks approval.
 
     python -m esamkit.health       # print the report; exit 1 if anything blocks
 
@@ -28,9 +27,11 @@ from pathlib import Path
 
 import yaml
 
-from .traceability import _ID, level_of_id
+from .traceability import _ID, level_of_id, without_parent
 from .config import Settings, settings
 from .graphstores.base import GraphStore
+from .coverage import document_needs
+from .intake import source_outside
 from .ontology import Ontology, check_baseline, default_ontology
 
 
@@ -58,10 +59,14 @@ def health_report(graph: GraphStore, onto: Ontology, baseline_data: dict, docume
         if e["type"] == "HAS_ARTIFACT":
             has.setdefault(e["from_eid"], {})[V[e["to_eid"]]["props"].get("artifact_type")] = e["to_eid"]
 
-    # 1. Required documents, from the rules
-    required = {s: onto.required_documents(v["props"], s in linked) for s, v in subs.items()}
-    f1 = [_f(s, f"{name(s)} has no {t.upper()} ({'; '.join(why)})", sc(s))
-          for s, req in sorted(required.items()) for t, why in req.items() if t not in has.get(s, {})]
+    # 1. Required documents. Only a missing document on a safety-critical
+    # subsystem counts as a safety-critical gap.
+    needs = document_needs(snap, onto)
+    f1 = [_f(eid, (f"{name(eid)} has no {t.upper()}" if n["class"] == "Subsystem" else
+                   f"{n['class'].lower()} {name(eid)} has no {t.upper()}, on itself or on what it is part of")
+             + f" ({'; '.join(r['why'])})", n["class"] == "Subsystem" and sc(eid))
+          for eid, n in sorted(needs.items(), key=lambda kv: (kv[1]["class"] != "Subsystem", kv[0]))
+          for t, r in n["required"].items() if r["missing"]]
 
     # 2. Interfaces
     f2 = []
@@ -89,20 +94,33 @@ def health_report(graph: GraphStore, onto: Ontology, baseline_data: dict, docume
     # 4. Traceability
     reqs = {e for e, v in V.items() if v["label"] == "Requirement"}
     req_id = re.compile(onto.classes["Requirement"]["id_pattern"])
+    doc_id = re.compile(onto.classes["DesignArtifact"]["id_pattern"])
     f4 = [_f(r["eid"], f"{r.get('level') or level_of_id(r['eid']) or 'system'} requirement: no test case verifies it "
                        f"({r['subsystem']}, {r['document']})", sc(r["subsystem"]))
           for r in graph.untested_requirements()]
+    # software requirements with no system requirement
+    for e in without_parent({r: V[r]["props"] for r in reqs}):
+        f4.append(_f(e, "software requirement with no system requirement above it: no system requirement an SSDD states "
+                        f"is joined to it ({V[e]['props'].get('subsystem')}, {V[e]['props'].get('source_artifact')})",
+                     sc(V[e]["props"].get("subsystem"))))
     for e, v in sorted(V.items()):
         if v["label"] == "TestCase":
             for ref in v["props"].get("verifies", []):
                 if ref not in reqs:
-                    f4.append(_f(e, f"verifies {ref}, which no SRS defines"))
+                    f4.append(_f(e, f"verifies {ref}, which no SRS or SSDD defines"))
         elif v["label"] == "Requirement":
-            # a parent written as a requirement id that no SRS states
+            # a requirement id on its Traces to: line that no document states
             for ref in v["props"].get("traces_to") or []:
                 for parent in _ID.findall(ref):
                     if req_id.match(parent) and parent not in reqs:
-                        f4.append(_f(e, f"traces to {parent}, which no SRS defines", sc(v["props"].get("subsystem"))))
+                        f4.append(_f(e, f"traces to {parent}, which no SRS or SSDD defines", sc(v["props"].get("subsystem"))))
+                    elif doc_id.match(parent) and parent != v["props"].get("source_artifact") \
+                            and V.get(parent, {}).get("label") != "DesignArtifact":
+                        f4.append(_f(e, f"traces to {ref}, but {parent} is not a document in the baseline: the requirement "
+                                        "has no link to its source in the graph until it is ingested",
+                                     sc(v["props"].get("subsystem"))))
+                    elif doc_id.match(parent) and (why := source_outside(baseline_data, v["props"].get("subsystem"), parent)):
+                        f4.append(_f(e, f"traces to {ref}, but {why}", sc(v["props"].get("subsystem"))))
 
     # 5. Integrity (blocks)
     f5 = [_f(x.where, f"baseline vs ontology: {x.message}") for x in
@@ -120,11 +138,12 @@ def health_report(graph: GraphStore, onto: Ontology, baseline_data: dict, docume
         f5.append(_f(a, f"{chunks_by_artifact[a]} searchable chunks for a document the baseline doesn't list"))
     warnings = [_f(x.where, x.message) for x in check_baseline(onto, baseline_data, documents_dir) if x.level == "warning"]
 
-    # 6. Roll-up: walk UP from each subsystem and add its required/present to every ancestor.
+    # 6. Roll-up: add each entry's required/present counts to itself and to everything above it.
     roll: dict[str, dict] = {}
-    for s, req in required.items():
-        present = sum(t in has.get(s, {}) for t in req)
-        for a in graph.ancestors(s)[1:]:                 # [0] is the subsystem itself
+    for s, n in needs.items():
+        req = n["required"]
+        present = sum(not r["missing"] for r in req.values())
+        for a in graph.ancestors(s)[0 if n["class"] != "Subsystem" else 1:]:      # [0] is the entry itself
             r = roll.setdefault(a["eid"], {"eid": a["eid"], "label": a["label"], "name": a["name"],
                                            "wbs_code": a["wbs_code"], "depth": 0, "required": 0, "present": 0})
             r["required"] += len(req)

@@ -27,6 +27,100 @@ Branch `feature/word-diagrams-endpoint-failover` (not merged).
   Intake converts once at `receive`, reviews the markdown, keeps the original in `data/documents/originals/`.
 - **Embeddings**: `ESAM_EMBED_MODEL` + `ESAM_EMBED_BASE_URL` (old names still read). Endpoint client is stdlib.
 - **Models**: `esamkit/llm.py` (chat | responses | auto, fallbacks with cooldown); `crew/llm.py` `FailoverLLM`.
+- **Cockpit at scale** (`cockpit/static/index.html`): `viewModel(focus)` -> `V` folds a document's requirements/test
+  cases into a `Stack` pseudo-node when it has more than `BIG` (12), keeping the selection and what it links to
+  (`inFocus`); tree, combined and network draw from `V` (network from an unfocused model, links re-pointed at stacks).
+  `paged()` for long lists, `kinds()` groups health findings, `find()` + `#finder` search, link indexes on `M`
+  (`tracesTo`, `tracedBy`, `verifiedBy`, `verifiesOf`), flow-down per-SSDD `<tbody>` opened on demand. Checked in Chrome with
+  a 10,296-vertex snapshot: load 0.7 s (was 2.6 s), 1,900 DOM nodes (was 102,780), no console errors.
+- **The Cockpit follows changes without a page reload**: `GET /api/version` (`cockpit/version.py`, no FastAPI in
+  it so it is tested) gives `data` (graph `fingerprint()`, baseline, ontology, documents, chunks) and `work`
+  (tasks, runs). The page's `watch()` polls every 4 s (not for snapshots or hidden tabs), reloads via
+  `loadLive(true)` once `data` has settled and the SE is not `typing()`, and `render(data, again)` keeps the place
+  (`place()`: details open/closed, scroll; selection, view, tab, and `netPos` when the nodes are the same).
+  `GraphStore.fingerprint()` defaults to a hash of the snapshot; Postgres answers with counts and newest
+  `created_at`. `app.current_ontology()` re-reads the ontology when the file changes (clears the
+  `default_ontology` cache in the Cockpit process), so no restart. Verified in Chrome with a stand-in server
+  (`/tmp/ck/live.py`, not in the repo). Tests: `tests/test_cockpit_follows_changes.py`.
+- **The graph is reloaded after every baseline or ontology edit** (`graph_admin.after_edit`, called by
+  `baseline_admin._after` and `ontology_admin._after`; interactive sessions go through the same commands).
+  `--no-reload-graph`, `ESAM_GRAPH_AUTO_RELOAD=0` (`settings.graph_auto_reload`; `tests/conftest.py` sets 0 so
+  tests editing copies never reload the real graph), `--reload-graph` still forces. Store unreachable: said,
+  exit 0. Reload refused: said, exit 1. Hand edits of the YAML still need `graph reload`.
+  Tests: `tests/test_graph_follows_edits.py`.
+- **Ingest is all or nothing** (`intake.ingest`): any failure after the first change raises `IngestRefused` after
+  `_put_back` (baseline YAML restored from a snapshot first; file and Word original; chunks and graph only if the
+  store was touched, per `ingest_file(..., stage=)`). The tool records `state["ingest_refusal"]` and returns
+  `REFUSED: …`; the run is `ingest_refused` and `runs.awaits_decision` lets it be approved or rejected again (CLI,
+  Cockpit API, decisions list). `intake.undo_failed_ingestion` undoes an `ingestion_failed` run automatically
+  (`state["undo"]`, by "automatic…"); health-blocked runs stay ingested. `runs.verification_lines` holds the
+  report lines. Tests: `tests/test_ingest_all_or_nothing.py`. Before this, a refused embedding left the
+  document's line in the baseline YAML and its file in the documents folder.
+- **"max input length is 8192 tokens" from the embeddings endpoint**: `chunk_markdown` no longer emits a chunk far
+  over the size (a table row was kept whole whatever its length; a document laid out in one table cell became one
+  120 000-character chunk): anything over `max(4*size, 2000)` characters is cut (`_cut`). `OpenAICompatEmbedder`
+  on a 400/413/422 that speaks of tokens or length (`too_long`) halves the request (some endpoints count the whole
+  request), remembers the size that fits (`_batch`), and embeds a single over-long text in parts, averaged
+  (`_embed_long`); `emb.notes` says what it did. Tests: `tests/test_input_too_long.py`. Not handled: a chat model
+  with an 8k window refusing an agent's prompt.
+- **Requirements written nearly in form are read** (`esamkit/traceability.py`): `requirement_line()` (strict
+  `_REQ_LINE` first, then `_LOOSE_LINE`: other bullets, no bold, `__bold__`, brackets, lower case, `_`/non-breaking
+  hyphens in the id; a line without bold needs shall/must/will), `read_attributes()` (aliases in `_KEYS`, `;`/`,`
+  between attributes, `=`/` - ` for the colon, bold keys, `Test` -> `T`), `_attributes_at_end()` (attributes on the
+  requirement's own line), unindented or after-one-blank-line attribute lines only when `_plausible()`. Two attribute
+  lines of one requirement now add up for list attributes. `Extracted.loose` -> review `read_loosely` + a note.
+  `restructure.find` skips what the reader reads. Tables, numbered paragraphs and foreign ids stay `restructure`'s.
+  Tests: `tests/test_loose_requirements.py`. Test cases (`## TC-…` headings in an STD) are still read strictly.
+- **Scale (thousands of requirements per document)**: requirement and test-case numbers are 3–5 digits (010–99999;
+  `ID_FORM`, `_REQUIREMENT`, `_TC_HEAD`, `DOC_ID`, ontology v0.22). `esamkit/compact.py` cuts what tools hand to agents
+  (`review_for_agent`: summary, grouped issues, lists cut to 40; `_dump` in crew/custom_tools.py does the same for every
+  tool and writes the whole result to the run folder). `PostgresGraphStore.load` uses `executemany` (NOT run here: no
+  database). `ingest_file` embeds before deleting the old chunks. `tests/test_large_documents.py`.
+- **`restructure <ID | file> [--choose] [--revision R] [--dry-run]`** (`esamkit/restructure.py`, no model): `find()`
+  reads requirement statements from tables, id'd/numbered paragraphs and prose "shall" sentences; `number()` gives
+  ESAM ids; `build()` inserts the drafted lines after their source; `check()` proves the candidate is the original plus
+  those lines and every text is verbatim. Candidate + report in `work/drafts/<ID>_restructured/`; baseline untouched.
+  New attribute line key `Original id:` (-> `original_id`). Review adds `unread_requirements` and a hint.
+  Requirement numbers were widened here to 010–999 (ontology v0.21), then to five digits (see Scale above). Not built: a model pass for statements that
+  need rewording.
+- **Large documents**: `diagrams.decorative()` (size from the header via `size_of`, 20:1 lines, flat colour via Pillow)
+  keeps icons/rules/blank images away from the model and OCR (`ESAM_PICTURE_MIN_SIDE`, default 32; tests run with 0,
+  set in `tests/conftest.py`); `ESAM_PICTURE_MODEL_LIMIT` sends only the largest N to the model;
+  `conversion_attention` groups pictures by kind beyond 20.
+- **Pictures read ahead in parallel**: `diagrams.read_ahead` (thread pool, `ESAM_PICTURE_WORKERS`, default 4; each
+  different picture once) runs from `readers._word` before `to_markdown`; `_asked` keeps read-ahead answers (and
+  failures) for the document, `new_document()` clears it. OCR text cached by content (`ocr_<sha>.json` in the diagram
+  cache, `_ocr_memo`). `diagram_baseline.for_document` analyses in parallel too. `tests/test_pictures_fast.py`.
+- **Damaged `.doc`**: `word_doc.CompoundFile(data, salvage=True)` (also automatic) finds the directory by its "Root
+  Entry" sector and reads streams as contiguous when the FAT is unusable (note added); "no directory" / "damaged or
+  incomplete" errors carry `describe()` facts and a zero-bytes hint; `python -m esamkit.word_doc <file>` prints the
+  structure without text. Fuzzed with 4,000 damaged files: read or DocError, no hang.
+- **No hang on outside programs**: `esamkit/proc.py` `run()` (no stdin, output to files, own process group, whole group
+  ended on timeout) is used for LibreOffice and tesseract; `ESAM_SOFFICE_TIMEOUT` (60 s); after one timeout LibreOffice
+  is skipped for the rest of the process (`office._stalled`). `proc.say()` / `proc.reporting()` carry progress lines that
+  `review_one` prints. `tests/test_no_hang.py` uses a stand-in soffice that never finishes.
+- **`.doc` through the inbox** (`tests/test_inbox_word.py`, both readers): `intake.read_header` also reads a title block
+  (label/value rows), a row of labels (`Doc No. | Rev | Attached to`), `Label: value` lines (first 80 lines; values must
+  look like the field), titles `ID: name` / `ID name` / `Name (ID)`. `readers._word` cross-checks LibreOffice against
+  the built-in .doc reader and falls back when LibreOffice lost table rows. `intake.sweep_inbox`: a file moves to
+  `done/` only when its review ran; others stay, exit code 1.
+- **Approve reports two results, kept apart**: `intake.verify_ingestion` returns `ingestion` (is the document in) and
+  `health` (integrity check 5 with it in, plus closed/opened/rollup; `health_verification`). States: `verified`,
+  `ingested_health_blocked`, `ingestion_failed` (`verification_failed` is only in older run folders).
+  `verification_summary` gives the two lines printed by `approve` and put at the top of `verification_report.md`.
+- **`tasks clear --reset-numbers`** / `TaskQueue.reset_numbers()` / `POST /api/tasks/clear {reset_numbers: true}`: next
+  task id = highest remaining + 1 (1 when the list is empty), via `setval` under a table lock. DB tests not run here.
+- **`tasks clear [--status S] [--older-than DAYS] --yes`** removes finished tasks (`TaskQueue.clear`, never queued or
+  running; run folders stay). Cockpit: `POST /api/tasks/clear`, button "Clear history…". DB tests written, not run here.
+- **The top-level SSDD belongs to the VARIANT, not the vehicle** (ontology v0.19; v0.20 adds "variant" to the words that mark a system requirement; supersedes the "SSDD on the
+  vehicle system" and "System or Vehicle" wording in older bullets below): `document_types.ssdd.attaches_to:
+  [Variant, System, Subsystem]`, `HAS_ARTIFACT.from: [Variant, System, Subsystem]`, `ALLOCATED_TO.to: [Subsystem,
+  System, Variant]`, rule 4 is `applies_to: [Variant]` (every variant needs an SSDD). A system requirement stated
+  in a variant's SSDD is allocated to the variant; `TRACE_SUMMARY` SQL lists Subsystem, System and Variant rows.
+  The staged `SSDD-LTV-001` is attached to `VAR-001`; the sample finding moved from V-001 to VAR-001 (roll-up
+  unchanged: 7 of 13, 54%). A baseline that still attaches an SSDD to a vehicle now fails `ontology check`:
+  re-attach it (`baseline set SSDD-… --in VAR-…`) and reload the graph. Not run here: the PostgreSQL-backed tests
+  (`test_cockpit`, `test_health`, `test_traceability` expectations edited by hand), the live Cockpit, the agents.
 - **SSDD on the vehicle system**: `document_types.ssdd.attaches_to: [Vehicle, System, Subsystem]` (ontology v0.4);
   `HAS_ARTIFACT` may start from Vehicle or System. Sample: `lessons/06_missing_document/staged/SSDD-LTV-001.md`
   (attached to V-001; not added to the baseline). Tests: `tests/test_ssdd.py`. The Cockpit lists such documents under
@@ -98,13 +192,133 @@ Branch `feature/word-diagrams-endpoint-failover` (not merged).
   Microsoft Word itself, an embedded OLE object (Visio, chart), PICT pictures, Word-written grouped shapes.
 - **Sample Word documents in the corpus**: `data/documents/originals/SSDD-SUSP-001.doc` and `SSDD-PWR-001.doc`
   (+ their `.md`, baseline lines attached to `SYS-SUSP` / `SYS-PWR`; generator `tests/fixtures/word/make_samples.py`).
-  The baseline is now 22 vertices / 24 edges (7 documents), the graph with traceability 44 / 78, and the corpus
+  The baseline is now 22 vertices / 24 edges (7 documents), the graph with traceability 44 / 81 (78 before the three `SOURCED_FROM` links below), and the corpus
   chunks to 46 pieces (8+6+6+7+6 and 7+6 for the two SSDDs, counted with `chunk_markdown`, not ingested). Counts
   were updated in the DB-backed tests (`test_graph_store`, `test_cockpit`, `test_confidence`) WITHOUT running them.
   To bring a database in step: `python -m crew.main ingest reload --with-graph`.
   Still quoting older counts: the "28 chunks / 20-vertex graph" lines below and in `HOW_TO_START.md` (they describe
   the database as it was left), lesson 03's sample output and the manual's §2.2 row table. Lessons 05/06 answers
   were not re-run with the two extra documents in the search index.
+- **Baseline editor**: `python -m crew.main baseline show | check | add <vehicle|family|variant|system|subsystem|
+  function> "Name" [--in ID] … | remove ID` (`esamkit/baseline_edit.py`, `crew/baseline_admin.py`,
+  `tests/test_baseline_edit.py`). Text insertion into the YAML (comments kept), validated before writing.
+  The baseline may now hold more vehicles under a top-level `vehicles:` list (`baseline.vehicle_roots`,
+  `ontology._vehicles`, `diagram_baseline.existing_structure`; the Cockpit header counts them). NOT run with a
+  second vehicle: the PostgreSQL graph load, the Cockpit page in a browser, coverage / health / hybrid search
+  (the health roll-up sorts by WBS code, so two vehicles' rows will interleave).
+  Interfaces and documents are not added by this command.
+- **WBS codes follow MIL-STD-881F Appendix G**: the G.3 table is in the ontology (`wbs_standard`, v0.13);
+  `ontology.wbs_findings` reports departures as warnings inside `check_baseline`, and `baseline add` numbers new
+  entries by it and refuses a code that departs (vehicle 1.0, family 1.1/1.2, lead variant .1, systems 1-14 by
+  name, 15 software release, 16+ others). Every vehicle is 1.0, so WBS codes repeat across vehicles. The G.4.1-
+  G.4.3 paragraphs (incl. the Secondary Vehicle note) are NOT in `docs/reference/` and could not be fetched.
+- **Document rules cover systems and vehicles** (ontology v0.15): a rule may carry `applies_to: [System]` /
+  `[Vehicle]` (default Subsystem) and an empty `when`; shipped rules 4 and 5 require an SSDD of every vehicle
+  and every system. `coverage.document_needs(snapshot, onto)` is the one answer to "what must this entry have,
+  and does it" (own document, covered by one on an ancestor, or missing), read by health check 1 and the
+  roll-up, `intake.ontology_check`, the Cockpit payload (`needs`), the crew `check_coverage` tool,
+  `baseline show ID` and `baseline add` (prints the list for what it created). `ontology add rule --applies-to`;
+  `check_self` and the editor refuse a rule that could never be met. Tests: `tests/test_document_needs.py`
+  (in-memory graph). `tests/test_health.py` (PostgreSQL) expectations were updated to the values the in-memory
+  run gives but NOT run against a database. Sample corpus now reports V-001 and SYS-VETR as missing an SSDD.
+- **Cockpit reworked for the SSDD/SRS split** (`cockpit/static/index.html` only; payload unchanged): Dashboard
+  "Requirements" panel (`#reqstats`, `#flowtable`, `#flowloose`, `renderFlowDown`), captions and a "System
+  requirements it states" column on the system-level tables, Graph: per-line column heads, `path.traced`
+  curves with `is-rel` highlighting on select, `flowNote` on outline rows, tidier details (`HIDE`, `LABEL`),
+  Ontology "Requirement levels" section. CHECKED IN A REAL BROWSER this time: google-chrome + Playwright are
+  in the sandbox; a page with the sample corpus baked in was built with an in-memory graph (no database) and
+  screenshotted on every tab, with older snapshots too, console clean. The live `/api/cockpit` path (FastAPI +
+  PostgreSQL) was NOT run.
+- **The software -> system link is `TRACES_TO`** (ontology v0.23). It was called `DERIVED_FROM` from v0.18 to
+  v0.22 and was renamed back; same direction and rules. `Derived from:` on an attribute line is still read as
+  `Traces to:` but is no longer documented. Cockpit headings: "Traces to system requirement", "Software
+  requirements that trace to it", and "Source documents" for SOURCED_FROM. The crew `verified_by` tool returns
+  `traces_to` / `traced_by`; `load_traceability` returns the count as `traces` (the `derived` key is gone). A
+  database loaded while the link was `DERIVED_FROM` holds edges under that name until
+  `python -m crew.main graph reload`.
+- **System requirements come only from an SSDD; an SRS holds software requirements only** (ontology v0.17;
+  this SUPERSEDES the `SYS-SRS-…` layout described in older bullets below). `requirement_classification.stated_in:
+  {system: ssdd, software: srs}`: the document type decides `level` (`level_source: document`); the id marker,
+  `Level:` line and wording are cross-checks (`level_expected`, `level_expected_by: id|stated|wording`). Ids:
+  `SYS-SSDD-<code>-0NN`, `SW-SRS-<code>-0NN`. `traceability.read_requirements(..., doc_type=)`, `extract` reads
+  SSDDs too, `level_of_document`, `stated_in`, `flow_links` (the (software, system) pairs, stated on EITHER
+  `Traces to:` line; the edge is always software -> system), `parents_of(id, reqs)`, `without_parent(reqs,
+  others)`. A system requirement is ALLOCATED_TO the SSDD's owner (System or Vehicle; ontology relationship
+  widened; `TRACE_SUMMARY` SQL now includes System and Vehicle rows). `load_traceability(only=…)` re-reads the
+  other documents' TRACES_TO / VERIFIES links that touch the reloaded ones. Review: SRS and SSDD share one
+  block in `intake.review_document` (`requirements` with `parents` or `traced_by`, `without_parent`, wrong-
+  document issues; an SSDD with no requirement lines gets `notes`, not an issue). `check_srs`: system
+  requirement in a draft is an error; parents must be system requirements in the graph; returns `parents` and
+  `system_requirements` (`srs.system_requirements_for`, also in `read_brief`). Samples: `SSDD-SUSP-001` §6
+  (`SYS-SSDD-SUSP-040…044`; .docx/.doc/.md regenerated by `make_samples.py`), SRS-BRK/DCL software only
+  (`SRS-BRK-001.doc` fixture regenerated), staged `SSDD-LTV-001` §7 (`SYS-SSDD-LTV-040…043`), reference draft
+  software only. Corpus: 21 requirements (5 system, 16 software), 12 TRACES_TO, 3 SOURCED_FROM, graph 43
+  vertices / 81 edges; five SRS-DCL requirements deliberately have no system requirement (SYS-VETR has no
+  SSDD). PostgreSQL test expectations (`test_traceability`, `test_confidence`, `test_health` incl. chunk
+  counts) updated to computed values, NOT run. Agents' behaviour with the new guidance NOT run.
+- **Software requirements one level below system requirements** (ontology v0.16,
+  `requirement_classification.order: [system, software]`): `traceability.level_above / tier / parents_of /
+  without_parent`; Requirement vertices carry `tier` (1 system, 2 software). A software requirement whose
+  `Traces to:` names no existing system requirement is a review issue (`without_parent`, per-requirement `tier`,
+  `parents`), an error in `check_srs` (`flow-down`), a health check-4 finding, and listed in the Cockpit
+  flow-down panel. Samples re-parented: every software requirement of SRS-BRK-001 / SRS-DCL-001 (new
+  `SYS-SRS-DCL-042`) and of the reference draft (new `SYS-SRS-ENG-042`, `-043`) has a parent. Corpus: 23
+  requirements (7 system, 16 software), 17 TRACES_TO, graph 45 vertices / 90 edges. Both levels are still
+  ALLOCATED_TO the subsystem. PostgreSQL test expectations (`test_traceability`, `test_confidence`,
+  `test_health`) updated to the computed counts but NOT run. Writing system requirements from an SSDD:
+  checked by `tests/test_srs.py::test_system_requirements_are_written_from_the_design_descriptions` (vehicle
+  and system level); the agents' drafting itself was not run.
+- **DIDs for every reviewed document type**: `data/standards/DI-IPSC-81432|81434|81435|81436|81438|81439|81440.md`
+  (SSDD, IRS, SDD, IDD, STP, STD, STR; 1994 issues, Distribution Statement A), PDFs in `docs/`, catalogued in
+  `library.yaml` with SHA-256 and `document_type:`. Source: github.com/VCTLabs/MIL-STD-498 (the PDF versions
+  have a text layer). `standards.extract_did / did_text / did_facts`, CLI `extract-did`; clause ids now allow
+  `x`/`y` segments anywhere (`4.x.y.1`). `standards.for_document_type`, `outline_check`; `intake.review_document`
+  returns `specification` (advice, never an issue); a2 task text and `standard_clause` for the review agents.
+  NOT held: the 1999 revisions (…A; scans on everyspec, not reachable from the build sandbox). An ICD is
+  compared with both IRS and IDD. No DID is held for the DBDD or SSS.
+- **Interactive editing**: `python -m crew.main baseline edit` / `ontology edit` (`crew/interactive.py`,
+  `tests/test_interactive.py`): menus and questions on plain `input()`, each change built as the argv of the
+  existing command, run once with `--dry-run` (preview) and once for real after `y`. `Console(ask=, out=)` is
+  injectable, which is how the tests drive sessions; they fail if a question is added, dropped or reordered.
+  Not tried by a person at a real terminal (colour, line editing).
+- **Ontology editor**: `python -m crew.main ontology show | check | add | set | remove` for values, attributes,
+  document types, required-document rules and the word lists (`esamkit/ontology_edit.py`, `crew/ontology_admin.py`,
+  `tests/test_ontology_edit.py`). Text edits (comments kept), refused when the ontology's own check or the
+  baseline check would gain an error (`--force` for the latter); bumps `metadata.version`. `baseline.py` now
+  copies every attribute of a system / subsystem / function onto its vertex (`_STRUCTURE`), not a fixed list, so
+  an added attribute reaches the graph. Fixed on the way: `test_case_fields` had slipped under
+  `requirement_classification` when that section was added; it is back under `placement` (no code read it).
+  NOT run: a graph reload or the pipelines with an added document type / attribute against PostgreSQL.
+- **Undo for both editors**: `baseline undo | history`, `ontology undo | history` (`esamkit/edit_history.py`).
+  Each written change is recorded beside the file in `.history/<file name>/` (git-ignored, last 100: the file
+  before, a SHA-256 of the file after). Undo restores the newest record only if the file still has that hash
+  (else `--force`), and for the ontology only if the baseline gains no finding under the earlier ontology.
+  `tests/test_edit_commands_on_disk.py` runs the real commands in subprocesses and re-reads the files.
+- **Requirement → source document link**: a document on a `Traces to:` line (`SSDD-LTV-001 §4`) becomes a
+  `SOURCED_FROM` edge Requirement → DesignArtifact with `sections` (ontology v0.14; `traceability.read_requirements`,
+  `kept_links`, `sources_of`, `derived_from`; `load_traceability` returns `sourced` and `sources_not_in_graph`).
+  `graph_admin.expected` uses the same `kept_links` rule. Shown by `verified_by` (also accepts a document id), the
+  review (`derived_from` per requirement), health check 4 (cited but not in the baseline), `graph reload` and the
+  Cockpit. Sample: `SRS-BRK-001.md` SYS-SRS-BRK-041/042 cite `SSDD-SUSP-001` and `ICD-BRK-001` (Word fixture
+  `tests/fixtures/word/SRS-BRK-001.doc` regenerated). Tests: `tests/test_requirement_sources.py`. NOT run:
+  PostgreSQL (the edge type is new but uses the generic edge table; `test_confidence` count updated to 81 unrun),
+  the Cockpit in a browser (checked with a stub-DOM script), the drafting agent.
+  `intake.source_outside` warns (brief check, SRS review, health check 4) when a system- or vehicle-level source is
+  attached somewhere the subsystem is not under; documents of other subsystems and the vehicle's own never warn.
+  Worked example of a vehicle-level link: `data/briefs/SRS-ENG-001.yaml` now lists `SSDD-LTV-001` (staged) and the
+  reference draft has `SYS-SRS-ENG-041 … Traces to: SSDD-LTV-001 §2` with `SW-SRS-ENG-021` under it.
+- **Every document type is reviewed via the inbox**: `intake._review_against_graph` (called by `review_document`)
+  adds checks for all types (sections/text present, named tree ids and cited documents/requirements exist,
+  requirements derived from the document still find their sections) and per-type facts for `icd`, `sdd`, `ssdd`,
+  `stp`, `str`; `srs` and `std` keep their own reading. `a2_document_review` / `a2_approval_request` in
+  `crew/config/tasks.yaml` say what to report for each. Tests: `tests/test_inbox_document_types.py` (one document
+  per type through `receive` → `ontology_check` → `review_document`, four of them through `ingest` / `undo`, one as
+  .docx). NOT run: the agents themselves, `crew.main inbox` end to end, PostgreSQL.
+- **Editing an existing node**: `baseline set ID …` (`baseline_edit.set_entry`) changes a tree entry's name,
+  attributes (`--set`, `--unset`), WBS code (descendants follow), id (interface and attachment references follow)
+  or parent (`--in`, block moved and re-indented), and a document's name / `attached_to` / part (fields rewritten
+  in place on its line). `baseline show ID` (`describe`). Requirements and test cases are refused with the reason
+  (derived from documents). Same validation, history and undo as `add`. Interfaces have no command yet.
 - **Search-store utility**: `python -m crew.main ingest status | reload [--only ID …] [--fresh] [--with-graph] |
   reset --yes` (`crew/ingest_admin.py`, `tests/test_ingest_admin.py` with an in-memory store and embedder). New
   store helpers `sources()`, `collection_model()`, `drop_collection()` in `vectorstores/pgvector_store.py`. NOT run

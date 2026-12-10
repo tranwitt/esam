@@ -5,9 +5,9 @@ Lesson 04a — Load the SE baseline into the graph tables.
     python lessons/04_graph/load_graph.py            # load (safe to repeat)
     python lessons/04_graph/load_graph.py --reset    # empty the graph first
 
-It loads TWICE on purpose and prints the counts both times. They must be
-identical. That is the idempotency fix: the earlier script had no unique
-constraint on edges, so every re-run silently doubled them.
+It loads twice on purpose and prints the counts both times. They must be
+identical: loading is safe to repeat (a unique constraint on edges stops
+duplicates).
 
 No embedding model is needed for this lesson, only Postgres.
 """

@@ -1,27 +1,25 @@
 """
-Document readers: every supported file becomes markdown text.
+Document readers: every supported file becomes markdown.
 
-ESAM's chunker, header reader and traceability reader all work on markdown
-(SE manual §9). This module is the one place that knows about file formats:
+The rest of ESAM works on markdown. This module is the one place that knows
+about file formats:
 
     .md .markdown .txt      read as they are
-    .docx .docm             Word (Office Open XML): built-in reader (word_docx.py)
-    .doc                    Word 97-2003: LibreOffice when installed, otherwise
-                            the built-in reader (word_doc.py). ESAM_DOC_CONVERTER
-                            = auto | libreoffice | builtin
-    .rtf                    LibreOffice when installed, otherwise text only
+    .docx .docm             built-in reader (word_docx.py)
+    .doc                    LibreOffice when installed, else the built-in reader
+                            (word_doc.py); ESAM_DOC_CONVERTER = auto | libreoffice | builtin
+    .rtf                    LibreOffice when installed, else text only
     .png .jpg .jpeg .gif .webp .bmp .tif .tiff .svg
                             a picture is a document of one figure
 
-and pictures INSIDE a Word or markdown document become figure blocks in the
-text (esamkit/diagrams.py), so a diagram's content can be found by search.
+Pictures inside a Word or markdown document become figure blocks in the text
+(esamkit/diagrams.py), so a diagram's content can be searched.
 
-The file's first bytes decide how it is read, not its name: a .docx saved
-with a .doc extension, or an RTF file named .doc, is read as what it is.
+The file's first bytes decide how it is read, not its name.
 
     from esamkit.readers import convert, read_document
-    result = convert(path)            # text + how it was read + every picture
-    text = read_document(path)        # just the text, pictures not described
+    result = convert(path)            # text, how it was read, every picture
+    text = read_document(path)        # just the text; pictures not described
 
     python -m esamkit.readers path/to/file.doc      # print the markdown and the report
 """
@@ -31,7 +29,7 @@ import sys
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from . import diagrams as _diagrams, office
+from . import diagrams as _diagrams, office, proc
 from .config import Settings, settings as default_settings
 from .docmodel import Para, Picture, to_markdown
 
@@ -53,10 +51,10 @@ class Converted:
     text: str                               # markdown
     source_format: str                      # markdown | text | docx | doc | rtf | picture
     converter: str                          # how it was read, in words
-    figures: list[dict] = field(default_factory=list)     # one record per picture (diagrams.figure_block)
+    figures: list[dict] = field(default_factory=list)  # one record per picture
     notes: list[str] = field(default_factory=list)        # what was lost or assumed
     changed: bool = True                    # False: `text` is exactly the file's own text
-    pictures: list = field(default_factory=list, repr=False)      # the Picture objects, in order (not part of report())
+    pictures: list = field(default_factory=list, repr=False)  # the Picture objects, in order
 
     def report(self) -> dict:
         """What the intake review shows the SE about the conversion."""
@@ -104,11 +102,22 @@ class _Figures:
     def __init__(self, s: Settings, describe: bool):
         self.s, self.mode, self.records, self.pictures = s, (None if describe else "off"), [], []
 
+    def read_ahead(self, blocks: list) -> None:
+        """Read the pictures of the blocks several at a time, before the text is written."""
+        from .docmodel import Para, Table
+        pictures = [p for b in blocks if isinstance(b, (Para, Table)) for p in b.pictures]
+        _diagrams.read_ahead(pictures, self.s, self.mode)
+
     def __call__(self, pic: Picture, n: int) -> str:
         text, info = _diagrams.figure_block(pic, n, self.s, self.mode)
         self.records.append(info)
         self.pictures.append(pic)
         return text
+
+
+def _table_rows(blocks: list) -> int:
+    from .docmodel import Table
+    return sum(len(b.rows) for b in blocks if isinstance(b, Table))
 
 
 def _word(data: bytes, kind: str, s: Settings, figures: _Figures) -> tuple[str, str, list[str]]:
@@ -121,10 +130,15 @@ def _word(data: bytes, kind: str, s: Settings, figures: _Figures) -> tuple[str, 
             blocks, more = parse_docx(data)
             how = "built-in .docx reader"
         elif kind == "doc":
+            if s.doc_converter == "libreoffice" and office.stalled():
+                raise UnsupportedDocument(f"ESAM_DOC_CONVERTER=libreoffice, but LibreOffice is no longer used in this run: "
+                                          f"{office.stalled()}")
             if s.doc_converter == "libreoffice" and office.soffice(s) is None:
                 raise UnsupportedDocument("ESAM_DOC_CONVERTER=libreoffice but LibreOffice (soffice) is not installed; "
                                           "set ESAM_SOFFICE to its path, or use ESAM_DOC_CONVERTER=auto")
             blocks = None
+            if office.stalled():
+                notes.append(f"LibreOffice was not used: {office.stalled()}")
             if office.soffice(s) is not None:
                 try:
                     blocks, more = parse_docx(office.convert(data, ".doc", "docx", s))
@@ -133,7 +147,24 @@ def _word(data: bytes, kind: str, s: Settings, figures: _Figures) -> tuple[str, 
                     if s.doc_converter == "libreoffice":
                         raise UnsupportedDocument(f"LibreOffice could not convert the .doc: {e}") from None
                     notes.append(f"LibreOffice could not convert it ({e}); the built-in .doc reader was used")
+            if blocks is not None:
+                # LibreOffice can drop a table (its rows become one line of text). The built-in reader takes
+                # tables straight from the file, so compare: fewer rows after LibreOffice means some were lost.
+                proc.say("checking the conversion against the built-in .doc reader")
+                try:
+                    own_blocks, own_more = parse_doc(data)
+                except DocError:
+                    own_blocks = None
+                have, want = _table_rows(blocks), _table_rows(own_blocks or [])
+                if have < want:
+                    lost = f"LibreOffice's conversion lost table rows ({have} of the {want} in the file)"
+                    if s.doc_converter == "libreoffice":
+                        notes.append(f"{lost}: check every table against the original, or use ESAM_DOC_CONVERTER=auto")
+                    else:
+                        notes.append(f"{lost}; the built-in .doc reader was used instead")
+                        blocks, more, how = own_blocks, own_more, "built-in .doc reader"
             if blocks is None:
+                proc.say("reading with the built-in .doc reader")
                 blocks, more = parse_doc(data)
                 how = "built-in .doc reader"
         else:                                                   # rtf
@@ -148,13 +179,13 @@ def _word(data: bytes, kind: str, s: Settings, figures: _Figures) -> tuple[str, 
                          "conversion"], "built-in RTF text reader"
     except (DocError, DocxError) as e:
         raise UnsupportedDocument(str(e)) from None
+    figures.read_ahead(blocks)
     return to_markdown(blocks, figures), how, notes + more
 
 
 def _markdown(text: str, base: Path, s: Settings, figures: _Figures) -> str:
-    """Markdown whose pictures (`![alt](file.png)`) are followed by a figure
-    block. Only files inside the document's own folder are read: a document
-    cannot point ESAM at /etc/passwd or at a URL."""
+    """Markdown with a figure block after each picture (`![alt](file.png)`).
+    Only files inside the document's own folder are read."""
     root = base.resolve()
     out, n = [], 0
     for para in re.split(r"(\n\s*\n)", text):
@@ -174,15 +205,15 @@ def _markdown(text: str, base: Path, s: Settings, figures: _Figures) -> str:
 def convert(path: Path, s: Settings = default_settings, diagrams: bool = True, title: str | None = None) -> Converted:
     """Read any supported document as markdown.
 
-    `diagrams=False` keeps each picture's name, caption and alt text but
-    does not look at it (no model call, no OCR): for readers that only need
-    the document's structure. `title` names a picture file that is a
-    document by itself ("ICD-BRK-002 — Brake bus topology")."""
+    `diagrams=False` keeps each picture's name, caption and alt text but does
+    not look at it (no model call, no OCR). `title` names a picture file that
+    is a document by itself."""
     path = Path(path)
     if not path.is_file():
         raise FileNotFoundError(f"no such document: {path}")
     data = path.read_bytes()
     kind = kind_of(path, data[:16])
+    _diagrams.new_document()
     figures = _Figures(s, diagrams)
     if kind == "text":
         original = data.decode("utf-8-sig", "replace")
@@ -197,6 +228,12 @@ def convert(path: Path, s: Settings = default_settings, diagrams: bool = True, t
     text, how, notes = _word(data, kind, s, figures)
     if not text.strip():
         raise UnsupportedDocument(f"{path.name}: no text could be read from this {kind} file")
+    if skipped := sum(1 for f in figures.records if f.get("decorative")):
+        notes = notes + [f"{skipped} of {len(figures.records)} pictures were not analysed: icons, lines or blank images "
+                         "(ESAM_PICTURE_MIN_SIDE=0 analyses every picture)"]
+    if over := sum(1 for f in figures.records if "ESAM_PICTURE_MODEL_LIMIT" in (f.get("note") or "")):
+        notes = notes + [f"{over} pictures were read locally, not by the vision model: the document is over the limit of "
+                         f"{s.picture_model_limit} pictures (ESAM_PICTURE_MODEL_LIMIT)"]
     return Converted(text, kind, how, figures.records, notes, pictures=figures.pictures)
 
 

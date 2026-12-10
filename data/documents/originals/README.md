@@ -6,7 +6,7 @@ is chunked, embedded and searched.
 
 | File | Document | Attached to | What makes it awkward |
 |---|---|---|---|
-| `SSDD-SUSP-001.doc` | Suspension/Steering System Design Description | `SYS-SUSP` | logo in the page header, a floating JPEG, a picture in a table cell, a three-box diagram drawn with Word shapes, a floating text box, one picture used twice |
+| `SSDD-SUSP-001.doc` | Suspension/Steering System Design Description | `SYS-SUSP` | logo in the page header, a floating JPEG, a picture in a table cell, a three-box diagram drawn with Word shapes, a floating text box, one picture used twice; its section 6 states the system requirements (`SYS-SSDD-SUSP-040` … `044`) |
 | `SSDD-PWR-001.doc` | Power Package/Drive Train System Design Description | `SYS-PWR` | logo in header and footer, a two-by-two diagram drawn with Word shapes (stored bottom row first), a floating text box, a bitmap in a table cell |
 
 Both are synthetic (programme SYNTH-LTV is fictional), Word 97-2003 files written by LibreOffice; how they

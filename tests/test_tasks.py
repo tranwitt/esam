@@ -70,3 +70,66 @@ def test_process_one_records_success_failure_and_exit(q):
     assert by_id[bad]["status"] == "failed" and "database down" in by_id[bad]["outcome"] and "Traceback" in by_id[bad]["error"]
     assert by_id[stop]["status"] == "failed" and "save_draft" in by_id[stop]["outcome"]
     assert all(t["attempts"] == 1 and t["worker"] == "w" and t["finished_at"] for t in done)
+
+
+# ── clearing the history ─────────────────────────────────────────────
+
+def _finished_and_open(q):
+    """One task of every status: done, failed, cancelled (the history), running and queued."""
+    ids = {}
+    for name in ("done", "failed", "running"):
+        ids[name] = q.add("ask", {"question": name})
+        q.claim("w")
+    q.finish(ids["done"], True, outcome="answered")
+    q.finish(ids["failed"], False, error="boom")
+    ids["cancelled"] = q.add("ask", {"question": "cancelled"})
+    q.cancel(ids["cancelled"])
+    ids["queued"] = q.add("ask", {"question": "queued"})
+    return ids
+
+
+def test_clear_removes_finished_tasks_only(q):
+    ids = _finished_and_open(q)
+    assert q.clear(dry_run=True) == 3 and len(q.list()) == 5            # a dry run counts and removes nothing
+    assert q.clear() == 3
+    assert {t["id"]: t["status"] for t in q.list()} == {ids["running"]: "running", ids["queued"]: "queued"}
+    assert q.clear() == 0
+    assert q.claim("w")["id"] == ids["queued"]                          # the queue still works
+
+
+def test_clear_by_status_and_age(q):
+    ids = _finished_and_open(q)
+    assert q.clear(("failed",)) == 1 and q.get(ids["failed"]) is None and q.get(ids["done"])
+    assert q.clear(older_than_days=1) == 0                              # everything finished just now
+    with q._conn() as c:
+        c.execute("UPDATE esam_tasks SET finished_at = now() - interval '3 days' WHERE id = %s", (ids["done"],))
+    assert q.clear(older_than_days=1) == 1 and q.get(ids["done"]) is None and q.get(ids["cancelled"])
+
+
+def test_clear_refuses_queued_and_running(q):
+    _finished_and_open(q)
+    for bad in (("queued",), ("running",), ("done", "queued"), ()):
+        with pytest.raises(ValueError):
+            q.clear(bad)
+    assert len(q.list()) == 5
+
+
+def test_task_numbers_can_start_again(q):
+    first = [q.add("ask", {"question": str(i)}) for i in range(3)]
+    for _ in first:
+        q.finish(q.claim("w")["id"], True)
+    assert q.clear() == 3
+    assert q.add("ask", {"question": "next"}) == first[-1] + 1               # clearing alone does not restart the numbers
+    q.cancel(first[-1] + 1)
+    q.clear()
+    assert q.reset_numbers() == {"next": 1, "kept": 0}
+    assert q.add("ask", {"question": "a"}) == 1 and q.add("ask", {"question": "b"}) == 2
+
+
+def test_numbers_never_repeat_while_tasks_remain(q):
+    q.reset_numbers()
+    ids = [q.add("ask", {"question": str(i)}) for i in range(4)]             # 1..4
+    q.finish(q.claim("w")["id"], True)                                       # 1 done; 2..4 queued
+    q.clear()
+    assert q.reset_numbers() == {"next": ids[-1] + 1, "kept": 3}             # after the highest still in the list
+    assert q.add("ask", {"question": "new"}) == ids[-1] + 1

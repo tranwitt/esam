@@ -41,22 +41,63 @@ a1_ontology_check:
 
 a2_document_review:
   description: >
-    Review the content of {document}. Run review_document. For a test
+    Review the content of {document}. Run review_document. If its result
+    starts with a "summary" and a note that the document is large, the lists
+    are a sample and issues of one kind are counted together: report the
+    counts from the summary and every kind of issue with its count and a few
+    example ids, and do not list requirements or test cases one by one. For a test
     description, compare each test case's pass criteria with the text of every
     requirement it verifies: the numbers, units and conditions must match or
     be stricter; say for each test case MATCHES, STRICTER, WEAKER or UNCLEAR
     and quote both sides. Note test cases whose cited requirement is already
     verified elsewhere, and the subsystem's requirements that remain untested
-    after this document. For an SRS, every requirement is a system
-    requirement (id SYS-SRS-..., what the subsystem as a whole must do) or a
-    software requirement (id SW-SRS-..., what the software must do); the id
-    decides, and an id with no marker (SRS-...) is read as a system
-    requirement. Report the two as separate lists with their counts (levels).
-    Report every issue where an id disagrees with the requirement's Level:
-    line or its wording, giving the id it should have, and every id that
-    is not an SRS- id. Say which system requirement each software
-    requirement traces to (traces_to), and which system requirements no
-    software requirement traces to (traced_by empty). If review_document returns baseline_from_diagrams, the
+    after this document. The document decides what a requirement is: an SRS
+    holds SOFTWARE requirements only (ids SW-SRS-...), and SYSTEM requirements
+    are made only from an SSDD (ids SYS-SSDD-...). Report the requirements
+    with their count (levels). Report every issue where a requirement is in
+    the wrong document: an id marked for the other level, or a Level: line or
+    wording that says the other level (a system requirement written into an
+    SRS must move to the SSDD of the system or the variant). A software
+    requirement sits one level below a system requirement, joined by one
+    trace that either document may state on a Traces to line. For an SRS, say
+    for each software requirement which system requirement it sits under
+    (parents) and list every one with none (without_parent): each must be
+    joined to a system requirement an SSDD states before the document is
+    approved. For an SSDD, list its system requirements, the SRS requirements
+    under each (traced_by), and those with none. For the other document
+    types report what the tool set against the baseline and the graph, as
+    lists, and judge the text itself: for an interface control document (ICD),
+    each interface of the owner (interfaces) with whether the document defines
+    its message (in_document), and any message the document defines that the
+    baseline has no interface for (messages_not_in_baseline), which the SE
+    may need to add to the baseline; check each message has an identifier, a
+    period or trigger, and its sender and receivers. For a software design
+    description (SDD), the subsystem's functions the design does not mention
+    (functions_not_mentioned) and how many of its requirements it cites
+    (requirements_cited, requirements_not_cited); say whether the design
+    explains how each function is realised. For a system or variant design
+    description (SSDD), the systems and subsystems under its owner that it
+    does not mention (not_mentioned); check that what it allocates to a
+    subsystem agrees with the baseline. For a test plan (STP), the
+    requirements it speaks of and those it does not (requirements_planned,
+    requirements_not_mentioned) and the ones with no test today
+    (untested_now). For a test report (STR), a table of results with the
+    requirements each test case verifies; name every failed or not-run test
+    case, the requirements with a failed test
+    (requirements_with_a_failed_test) and the test cases with no result
+    (test_cases_without_a_result). For every type, if the tool returns
+    requirements_derived_from_it, list them: those requirements cite sections
+    of this document, so say whether this revision still supports each. For
+    every type the tool also returns specification: for each data item
+    description that specifies this type of document (an ICD is compared with
+    both the IRS and the IDD), its top-level paragraphs and the heading of
+    this document named like each. List the paragraphs with no such heading
+    (not_found) as "content the DID calls for that has no heading of its
+    own" and say, from the text, whether the document covers each elsewhere;
+    this is advice to the SE, not a defect, because a document may be in
+    developer format. To quote what a paragraph must contain, use
+    standard_clause with the citation given (e.g. 'DI-IPSC-81435 4') and cite
+    only what it returns. If review_document returns baseline_from_diagrams, the
     document's diagrams were analysed for the vehicle baseline: list every
     system and subsystem it would add (id, name, where it goes, which picture)
     and what an SE still has to supply for each, say whether they will be
@@ -74,8 +115,9 @@ a2_document_review:
     diagram as verified fact.
   expected_output: >
     A markdown review: a table per test case (or requirement) with the
-    comparison and verdict, the issues, what remains untested, and (for a
-    converted document) the conversion and its pictures.
+    comparison and verdict, or for the other document types the lists above;
+    the issues, what remains untested, and (for a converted document) the
+    conversion and its pictures.
   agent: researcher
 
 a2_approval_request:
@@ -89,7 +131,13 @@ a2_approval_request:
     attention lines), because the baseline will hold the converted text.
     Recommend INGEST only if the ontology check is OK and no test case is WEAKER
     than its requirement (or no requirement is untestable); otherwise DO NOT
-    INGEST, with the fix. Remind the SE that approval is theirs: they run
+    INGEST, with the fix. A document of another type (ICD, SDD, SSDD, STP, STR)
+    is recommended for ingestion when the ontology check is OK and the review
+    reports no issue that makes it wrong about the baseline (a name that is not
+    in the baseline, a section that requirements cite and it no longer has, an
+    interface the baseline assigns to it that it does not define). A failed test
+    in a test report does not stop its ingestion: the report is a fact; say
+    plainly which requirements it leaves failed. Remind the SE that approval is theirs: they run
     `python -m crew.main approve {run_id}` or `python -m crew.main reject {run_id}`.
   expected_output: >
     A markdown approval request of at most one page, ending with one line:
@@ -108,14 +156,24 @@ a3_ingest:
 
 a4_verify:
   description: >
-    Verify that {document} is really in (run {run_id}). Run verify_ingestion and
-    report every check with expected and found. From its health section, list
-    the health findings this ingest closed and any it opened, and the roll-up
-    change. A finding opened by this ingest, or any failed check, means NOT
-    VERIFIED; say what to do (`python -m crew.main undo {run_id}` reverses the
-    ingest).
+    Verify {document} after its ingest (run {run_id}). Run verify_ingestion. It
+    returns two separate results; report them under two headings and never
+    merge them into one verdict.
+    "Ingestion": is the document in? Report every check of the ingestion
+    section with expected and found, then INGESTION SUCCEEDED or INGESTION
+    FAILED.
+    "Health verification": is the baseline healthy with it in? From the health
+    section: whether the integrity check passes, the blocking findings if it
+    does not and whether it was already blocked before this ingest, the
+    findings this ingest closed, any it opened, and the roll-up change. Then
+    HEALTH PASSED or HEALTH BLOCKED. A finding the ingest opened (a new
+    requirement with no test yet) is work to do, not a failure.
+    If the ingestion failed, say what to do
+    (`python -m crew.main undo {run_id}` reverses the ingest). If the document
+    is in but health is blocked, say what the blocking findings ask for.
   expected_output: >
-    A markdown verification report ending with one line: VERIFIED or NOT VERIFIED.
+    A markdown verification report with the two headings, ending with two
+    lines: "Ingestion: SUCCEEDED | FAILED" and "Health verification: PASSED | BLOCKED".
   agent: se_reviewer
 
 # ── Interactive: an SE's question ───────────────────────────────────────────
@@ -162,7 +220,9 @@ b1_gather_basis:
     Gather the basis for {document} (run {run_id}). Run read_brief: report the
     document to write, the subsystem, every safety-significant function (SSF)
     with its severity, control category, SwCI and level-of-rigor text exactly as
-    the tool gives them, and every finding on the brief. Run read_source for each
+    the tool gives them, and every finding on the brief. List the system
+    requirements read_brief returns (system_requirements: id, text, SSDD):
+    the software requirements of this SRS may sit only under these. Run read_source for each
     source and list its numbered sections: each must be traced by a requirement
     or explained. Run check_coverage and walk_graph (direction impact and up) for
     the subsystem: list its interfaces and their messages and status. Use
@@ -194,30 +254,34 @@ b2_draft_srs:
        provisions", "## 5 Requirements traceability", "## 6 Notes". A paragraph with
        no requirements says "No requirements." or "This paragraph has been tailored out."
     3. Each requirement on one line "- **<id>** <one sentence with one 'shall'>", with
-       its attribute line under it, indented two spaces. The id says what kind of
-       requirement it is, and the sentence must agree with it:
-         SYS-SRS-ENG-0NN  a SYSTEM requirement: what the subsystem as a whole must do,
-                          whatever mix of hardware and software does it. Its subject is
-                          the unit ("The Engine Control Module shall ...").
-         SW-SRS-ENG-0NN   a SOFTWARE requirement: what the software itself must do. Its
-                          subject is the software ("... the software shall ...").
-       Write a system requirement only where a source or the brief states one; do not
-       invent one to have a parent. Every software requirement that implements a
-       system requirement of this document lists that id in its Traces to. Numbers
-       run from 010 in steps of 1 or 10 and are not reused between the two kinds
-       (SYS-SRS-ENG-010, SW-SRS-ENG-020, ... -099; never -001 to -009, which are
-       document numbers). Use the document's own code in place of ENG. An id with
-       no SYS- or SW- marker is read as a system requirement and reported: always
-       write the marker. For example:
-         - **SYS-SRS-ENG-010** The Engine Control Module shall withdraw engine braking while the brake ECU reports anti-lock control active.
-           Verification: T | Traces to: ICD-ENG-001 §2.1
+       its attribute line under it, indented two spaces. An SRS holds SOFTWARE
+       requirements only: what the software itself must do, with the software as
+       the subject ("... the software shall ..."), ids SW-SRS-ENG-0NN (the
+       document's own code in place of ENG; numbers from 010, never -001 to -009,
+       which are document numbers; always write the SW- marker).
+       Never write a system requirement into the draft. SYSTEM requirements (what
+       a system or the variant must do, whatever mix of hardware and software
+       does it) are made only from an SSDD, by the SE, and are already in the
+       graph with ids SYS-SSDD-...: read_brief lists them (system_requirements),
+       those stated for what this subsystem is part of first. A software
+       requirement sits ONE LEVEL BELOW a system requirement: every software
+       requirement lists, in its Traces to, the id of the system requirement it
+       traces to, chosen from that list by what the two say. A draft where a
+       software requirement names none is in error. If no listed system
+       requirement supports a software requirement the sources call for, do not
+       invent one and do not pick an unrelated one: write the software
+       requirement without it and say in the notes for the SE which system
+       requirement is missing from which SSDD, so the SE can add it there. For example:
          - **SW-SRS-ENG-020** While ABS active is 01 in EBC1, the software shall inhibit the engine compression brake.
-           Safety: SwCI 2 | Verification: T | Traces to: SSF-ENG-01, ICD-ENG-001 §2.1, SYS-SRS-ENG-010 | Basis: MIL-STD-882E 4.4.2
+           Safety: SwCI 2 | Verification: T | Traces to: SSF-ENG-01, ICD-ENG-001 §2.1, SYS-SSDD-LTV-042 | Basis: MIL-STD-882E 4.4.2
        Fields: Safety (SwCI n), Timing (value with units), Verification, Traces to, Basis.
        Safety only for safety requirements (all of 3.7), and equal to the SwCI of the
        SSF it traces to. Verification is I, A, D or T. Traces to lists SSF ids,
-       source sections written "ICD-ENG-001 §2.1", and system requirement ids of this
-       document. Basis lists ONLY standard
+       source sections written "ICD-ENG-001 §2.1", and the system requirement id
+       (SYS-SSDD-...) it sits under. A source may be a system-level or variant-level design description:
+       write it the same way ("SSDD-LTV-001 §4"). Each source section named becomes a
+       link in the graph from the requirement to that document, so name the section
+       the requirement really comes from. Basis lists ONLY standard
        clauses that standard_clause returns (never a source document); every
        safety requirement cites MIL-STD-882E.
     4. Every SSF is implemented by at least one requirement; every source section
@@ -239,11 +303,13 @@ b3_verify_srs:
     requirement, not merely exists; (3) judge it against the ISO/IEC/IEEE 29148
     characteristics by name (necessary, unambiguous, singular, verifiable,
     feasible, correct): these are names only, the standard's text is not held.
-    (4) check its kind: a SYS-SRS-... id states what the unit as a whole must
-    do, a SW-SRS-... id what the software must do; where the id and the
-    sentence disagree, renumber or reword it, and give any unmarked id its
-    marker. Say for each software requirement which system requirement it
-    traces to, and list the system requirements nothing traces to.
+    (4) check its kind: an SRS holds software requirements only (ids
+    SW-SRS-...); remove any system requirement from the draft and say that it
+    belongs in the SSDD, reword a requirement whose subject is not the
+    software, and give any unmarked id its SW- marker. Say for each software
+    requirement which system requirement (SYS-SSDD-..., from read_brief) it
+    sits under and whether that parent really calls for it; list the software
+    requirements with none.
     Where a requirement is wrong, uncited or unsupported, correct it or remove
     it with save_draft (never add content without a source), then run
     check_draft again. Flag any hazard the requirements create or leave open.

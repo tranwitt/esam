@@ -13,8 +13,8 @@ from esamkit.traceability import load_traceability
 
 # What the ingest gives today (python lessons/03_vector_store/ingest.py --reset): every listed
 # document that is on disk must appear here, or the integrity check reports it as not searchable.
-ALL_CHUNKS = {"ICD-BRK-001": 8, "SDD-BRK-001": 6, "SDD-DCL-001": 6, "SRS-BRK-001": 7, "SRS-DCL-001": 6,
-              "SSDD-PWR-001": 6, "SSDD-SUSP-001": 7}
+ALL_CHUNKS = {"ICD-BRK-001": 8, "SDD-BRK-001": 6, "SDD-DCL-001": 6, "SRS-BRK-001": 4, "SRS-DCL-001": 4,
+              "SSDD-PWR-001": 6, "SSDD-SUSP-001": 10}
 
 
 @pytest.fixture
@@ -40,11 +40,12 @@ def test_synth_ltv_report(graph, data):
     rep, c = run(graph, data)
     assert not rep["blocked"] and c[5]["status"] == "pass"
     assert [(f["where"], f["critical"]) for f in c[1]["findings"]] == [
-        ("SUB-BRK-ECU", True), ("SUB-DCL", False), ("SUB-ENG-ECM", False), ("SUB-J1939-BB", True)]
+        ("SUB-BRK-ECU", True), ("SUB-DCL", False), ("SUB-ENG-ECM", False), ("SUB-J1939-BB", True),
+        ("SYS-VETR", False), ("VAR-001", False)]          # every system and variant needs an SSDD (ontology rules 4, 5)
     assert len(c[3]["findings"]) == 1 and "candidate" in c[3]["findings"][0]["message"]
-    assert len(c[4]["findings"]) == 22                    # 16 software and 6 system requirements, none tested yet
+    assert len(c[4]["findings"]) == 21 + 5                # 16 software and 5 system requirements, none tested yet; 5 software requirements with no system requirement
     roll = {r["eid"]: (r["present"], r["required"], r["percent"]) for r in c[6]["rollup"]}
-    assert roll["V-001"] == (5, 9, 56) and roll["SYS-SUSP"] == (3, 4, 75) and roll["SYS-PWR"] == (0, 1, 0)
+    assert roll["V-001"] == (7, 13, 54) and roll["SYS-SUSP"] == (4, 5, 80) and roll["SYS-PWR"] == (1, 2, 50)
 
 
 def test_integrity_blocks_on_missing_or_orphan_chunks(graph, data):

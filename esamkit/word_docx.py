@@ -1,18 +1,15 @@
 """
-Read a Word .docx (Office Open XML) into blocks, with the standard library
-only: a .docx is a zip of XML parts, and carrying one less wheel across the
-air gap is worth the hundred lines.
+Read a Word .docx into blocks, with the standard library only (a .docx is a
+zip of XML parts).
 
-What is read: paragraphs in document order with their role (Title, Heading
-1-9 by style, by a style based on one, or by outline level; list items;
-captions), automatic numbers as Word displays them (numbered headings such
-as "1.2", "a)" list items), bold runs, line breaks, tables (also nested, as
-text), tracked insertions (deletions are left out), content controls,
-hyperlinks, and pictures: embedded images with their alt text, and the text
-inside drawings made of Word shapes, SmartArt and charts.
+Read: paragraphs in order with their role (title, headings, list items,
+captions), automatic numbers as Word shows them ("1.2", "a)"), bold runs,
+line breaks, tables (nested ones as text), tracked insertions, content
+controls, hyperlinks, embedded images with their alt text, and the text
+inside shapes, SmartArt and charts.
 
-What is not: headers and footers, footnotes, comments, the table of
-contents (it repeats the headings), text effects.
+Not read: headers and footers, footnotes, comments, the table of contents,
+tracked deletions, text effects.
 """
 
 import io
@@ -240,7 +237,7 @@ class _Reader:
         out: list[Picture] = []
         labels: list[str] = []
         shapes: list[tuple[tuple | None, str]] = []    # (where the shape sits, its text)
-        where: dict[int, tuple] = {}                   # text box element -> the box of the shape that holds it
+        where: dict[int, tuple] = {}  # text box element -> its shape's box
         for d in el.iter():
             if _ln(d.tag) == "wsp":
                 box = self._box(d)
@@ -369,7 +366,7 @@ class _Reader:
         drawn = self._seen.get("drawing", 0)
         self._walk(p, False, runs, pics)
         para = Para(runs=runs, pictures=merge_drawings(pics))
-        if len(para.pictures) != len(pics):                # shapes were joined: number the drawings without gaps
+        if len(para.pictures) != len(pics):  # shapes were joined: renumber the drawings
             for pic in para.pictures:
                 if not pic.data and pic.name.startswith("drawing"):
                     drawn += 1
@@ -431,14 +428,9 @@ class _Reader:
     def table(self, tbl) -> Table:
         """Rows of cell text, one entry per grid column.
 
-        Word merges cells two ways, and both would misplace text if a row were
-        read as a plain list of cells:
-          * gridSpan: a cell spanning n columns ("Grade 4" over Female, Male,
-            Total) is followed by n-1 empty entries, so the next cell lands in
-            its own column instead of under the wrong header;
-          * vMerge: a label merged down several rows ("Seat height" beside
-            Match, Mismatch, Above, Below) is repeated in each of them, so every
-            row says what it measures even when a chunk holds only some rows.
+        Merged cells are spread out so text stays under the right header:
+          * gridSpan: a cell spanning n columns is followed by n-1 empty entries;
+          * vMerge: a label merged down several rows is repeated in each row.
         gridBefore (columns skipped at the start of a row) is honoured too.
         """
         t = Table()

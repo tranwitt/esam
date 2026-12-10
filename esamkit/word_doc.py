@@ -1,41 +1,28 @@
 """
-Read a legacy Word .doc (the Word 97-2003 binary format) into blocks, with
-the standard library only.
+Read a legacy Word .doc (Word 97-2003) into blocks, with the standard library only.
 
-A .doc is an OLE2 "compound file": a small file system holding streams. The
-text is in the `WordDocument` stream, but not in order and not in one
-encoding: a PIECE TABLE (in the `0Table` / `1Table` stream) lists the pieces
-of text, each either 8-bit (Windows-1252) or UTF-16. Paragraph properties
-(style, table membership, list membership) and character properties (bold,
-"this character is a picture") are stored apart from the text, keyed by file
-offset. This module reads all of that:
+A .doc is an OLE2 compound file: a small file system of streams. The text is
+in the `WordDocument` stream in pieces, listed by a piece table, each piece
+8-bit (Windows-1252) or UTF-16. Paragraph and character properties are stored
+apart from the text, keyed by file offset.
 
-  * text of the main document, from the piece table (any piece order,
-    both encodings), with field codes removed and field results kept;
-  * headings (the built-in Heading 1-9 styles, styles based on them, and
-    outline levels), the Title and Caption styles, list items;
+What is read:
+  * the main text, with field codes removed and field results kept;
+  * headings, the Title and Caption styles, list items;
   * tables, row by row and cell by cell;
-  * bold runs (so `**SW-SRS-BRK-011**` requirement ids survive);
-  * pictures, where they appear in the text: inline pictures, pictures in
-    table cells, and FLOATING pictures (those the text wraps around),
-    which Word keeps in a separate drawing layer ("OfficeArt") and ties to
-    an anchor character. PNG, JPEG, BMP and TIFF as they are; EMF and WMF
-    drawings (and the preview of an embedded object such as a Visio
-    drawing or a chart) are taken out as metafiles, which ESAM can read
-    further only where LibreOffice is installed to render them;
-  * diagrams DRAWN in Word with shapes and text boxes: the text of the
-    shapes anchored in one paragraph, in reading order, as one drawing;
-  * a picture used several times is read each time; pictures in page
-    headers and footers (logos) are left out, and said so.
+  * bold runs (so `**SW-SRS-BRK-011**` survives);
+  * pictures where they appear: inline, in table cells, and floating ones
+    (kept by Word in a separate drawing layer). PNG, JPEG, BMP and TIFF as
+    they are; EMF and WMF as metafiles, which need LibreOffice to render;
+  * diagrams drawn with shapes and text boxes: their text, in reading order.
 
-What it cannot do, and LibreOffice (esamkit/readers.py) can: automatic
-numbers (numbered headings and lists show without their number), and
-password-protected files. Word 6/95 files give their text only. Anything
-in the drawing layer this reader cannot follow is still found by scanning
-for picture data, and placed at the end with a note.
+Pictures in page headers and footers are left out, and said so.
 
-References: [MS-CFB] Compound File Binary File Format and [MS-DOC] Word
-(.doc) Binary File Format, both published by Microsoft.
+What it cannot do (LibreOffice can, see esamkit/readers.py): automatic
+numbers on headings and lists, and password-protected files. Word 6/95 files
+give text only. A picture this reader cannot place is put at the end with a note.
+
+References: Microsoft's [MS-CFB] and [MS-DOC].
 """
 
 import struct
@@ -56,7 +43,8 @@ class DocError(ValueError):
 # ── The compound file (a FAT file system in a file) ──────────────────────────
 
 class CompoundFile:
-    def __init__(self, data: bytes):
+    def __init__(self, data: bytes, salvage: bool = False):
+        """`salvage`: do not trust the allocation table; find the directory and read every stream as one piece."""
         if data[:8] != OLE_MAGIC:
             raise DocError("not a Word .doc file (no OLE2 compound-file signature)")
         if len(data) < 512:
@@ -80,21 +68,96 @@ class CompoundFile:
         for s in difat:
             if s not in (_END, _FREE):
                 self.fat += struct.unpack_from(f"<{self.sector // 4}I", self._sector(s))
+        self.notes: list[str] = []
+        self.salvaged = False
         self.entries = self._directory(self._chain(first_dir))
         root = self.entries[0] if self.entries else None
-        if root is None:
-            raise DocError("the .doc file has no directory")
-        self._mini_stream = self._chain(root["start"])[: root["size"]]
+        if salvage or root is None or root["type"] != 5:
+            # The allocation table does not lead to the directory. Files cut short, or put together by
+            # tools that write the streams one after another, can still be read: find the directory by
+            # its first entry ("Root Entry") and take every stream as stored in one piece.
+            found = self._find_directory()
+            if found is None:
+                raise DocError("the .doc file has no directory: " + self.describe(first_dir, difat)
+                               + ". It is damaged or incomplete (copied while open, or cut short in transfer). "
+                                 "Get the file again (copy or download it completely), or open it in Word and save "
+                                 "it again, as .docx or .doc")
+            else:
+                self.salvaged = True
+                self.entries = self._directory(self._run(found, None))
+                root = self.entries[0]
+                self.notes.append("the file's allocation table is damaged: its contents were read as stored in one "
+                                  "piece each. Check the text against the original, or save the document again in Word")
+        self._mini_stream = self._chain(root["start"], root["size"])[: root["size"]]
         mini_fat_bytes = self._chain(first_mini) if first_mini not in (_END, _FREE) else b""
         self.mini_fat = list(struct.unpack_from(f"<{len(mini_fat_bytes) // 4}I", mini_fat_bytes))
         self.top = self._children(root)
+
+    def describe(self, first_dir: int | None = None, difat: list[int] | None = None) -> str:
+        """The facts of the file's header, for an error message (no document text)."""
+        (n_fat,) = struct.unpack_from("<I", self.data, 0x2C)
+        if first_dir is None:
+            (first_dir,) = struct.unpack_from("<I", self.data, 0x30)
+        sectors = max(0, (len(self.data) >> self.sector_shift) - 1)
+        return (f"{len(self.data)} bytes, {sectors} sectors of {self.sector} bytes, the header names {n_fat} allocation "
+                f"sector(s), {len(self.fat)} entries were read, and the directory should start in sector {first_dir}"
+                + (", which is past the end of the file" if first_dir not in (_END, _FREE) and first_dir >= sectors else "")
+                + self._emptiness())
+
+    def _emptiness(self) -> str:
+        """Says so when most of the file is zero bytes: the mark of a file only partly downloaded or copied."""
+        body = self.data[512:]
+        zeros = body.count(0)
+        if len(body) >= 1024 and zeros > 0.9 * len(body):
+            return (f"; {100 * zeros // len(body)}% of the file is empty (zero bytes), as in a file that was only partly "
+                    "downloaded or copied (a cloud-synced folder that has not fetched it yet?)")
+        return ""
+
+    def _find_directory(self) -> int | None:
+        """The sector where the directory starts (its first entry is "Root Entry"), or None.
+        A file can hold a stale copy of that sector: the one that lists the most entries beside it is taken."""
+        name = "Root Entry".encode("utf-16-le")
+        best, most = None, -1
+        for n in range(max(0, (len(self.data) >> self.sector_shift) - 1) + 1):
+            head = self._sector(n)[:128]
+            if head.startswith(name) and head[0x42] == 5:
+                used = sum(e["type"] in (1, 2) for e in self._directory(self._sector(n)))     # in this sector alone
+                if used > most:
+                    best, most = n, used
+        return best
+
+    def _is_directory_sector(self, sec: bytes) -> bool:
+        """Does every 128-byte entry of the sector read as a directory entry (and at least one is in use)?"""
+        used = 0
+        for off in range(0, self.sector, 128):
+            e = sec[off: off + 128]
+            (name_len,) = struct.unpack_from("<H", e, 0x40)
+            if e[0x42] not in (0, 1, 2, 5) or name_len > 64 or name_len % 2:
+                return False
+            if e[0x42]:
+                if name_len < 4 or e[name_len - 2: name_len] != b"\0\0":      # a name ends with a UTF-16 zero
+                    return False
+                used += 1
+        return used > 0
+
+    def _run(self, start: int, size: int | None) -> bytes:
+        """`size` bytes stored in one piece from sector `start`; with no size, the directory: the
+        sector `start` and every later sector that reads as directory entries, in file order."""
+        if size is not None:
+            off = (start + 1) << self.sector_shift
+            return self.data[off: off + size]
+        last = max(0, (len(self.data) >> self.sector_shift) - 1)
+        return b"".join(self._sector(n) for n in range(start, min(last, start + 200000) + 1)
+                        if n == start or self._is_directory_sector(self._sector(n)))
 
     def _sector(self, n: int) -> bytes:
         off = (n + 1) << self.sector_shift
         chunk = self.data[off: off + self.sector]
         return chunk + b"\0" * (self.sector - len(chunk))
 
-    def _chain(self, start: int) -> bytes:
+    def _chain(self, start: int, size: int | None = None) -> bytes:
+        if self.salvaged:
+            return self._run(start, size) if size is not None and start not in (_END, _FREE) else b""
         out, seen, s = [], set(), start
         while s not in (_END, _FREE) and s < len(self.fat) and s not in seen:
             seen.add(s)
@@ -142,8 +205,10 @@ class CompoundFile:
         if e is None or e["type"] != 2:
             return None
         if e["size"] < self.cutoff:
+            if self.salvaged:                          # the mini stream's own table is as unreliable
+                return self._mini_stream[e["start"] * 64: e["start"] * 64 + e["size"]]
             return self._mini_chain(e["start"], e["size"])
-        return self._chain(e["start"])[: e["size"]]
+        return self._chain(e["start"], e["size"])[: e["size"]]
 
 
 # ── Property modifiers ("sprms") ─────────────────────────────────────────────
@@ -284,8 +349,8 @@ def _styles(table: bytes, fc: int, lcb: int) -> dict[int, tuple[int, int]]:
 
 # Built-in style ids ("sti") that matter here.
 _STI_TITLE, _STI_CAPTION = 62, 34
-_STI_TOC = set(range(19, 28)) | {10, 11, 12, 13, 14, 15, 16, 17, 18, 32, 33, 35}      # TOC 1-9, index, table of figures
-_STI_LIST = set(range(47, 62))                                                     # List, List Bullet, List Number, ...
+_STI_TOC = set(range(19, 28)) | {10, 11, 12, 13, 14, 15, 16, 17, 18, 32, 33, 35}  # TOC 1-9, index, table of figures
+_STI_LIST = set(range(47, 62))  # List, List Bullet, List Number, ...
 
 
 def _style_role(styles: dict[int, tuple[int, int]], istd: int) -> tuple[str, int]:
@@ -454,7 +519,7 @@ class _DrawingLayer:
         pos, end = fc, min(fc + lcb, len(table))
         first = True
         while pos + 8 <= end:
-            if not first:                                    # each drawing is preceded by one byte: 0 main text, 1 headers
+            if not first:  # one byte before each drawing: 0 main text, 1 headers
                 where = table[pos]
                 pos += 1
                 if pos + 8 > end:
@@ -490,7 +555,7 @@ class _DrawingLayer:
 
     def _drawing(self, buf: bytes, pos: int, end: int) -> None:
         for ver, inst, kind, start, length in _records(buf, pos, end):
-            if kind == _SPGR:                                 # the drawing's own group: its children are the top-level shapes
+            if kind == _SPGR:  # the drawing's top group: its children are the top-level shapes
                 for v2, _, k2, s2, n2 in _records(buf, start, start + length):
                     if k2 == _SP:
                         self._shape(buf, s2, s2 + n2, None)
@@ -516,9 +581,9 @@ class _DrawingLayer:
             elif kind in (_FOPT, _TERTIARY):
                 for k in range(min(inst, length // 6)):
                     opid, value = struct.unpack_from("<HI", buf, start + 6 * k)
-                    if opid & 0x3FFF == 0x0104 and opid & 0x4000:      # pib: which stored picture the shape shows
+                    if opid & 0x3FFF == 0x0104 and opid & 0x4000:  # pib: which stored picture the shape shows
                         pib = value
-                    elif opid & 0x3FFF == 0x0080:                      # lTxid: which text box holds its text
+                    elif opid & 0x3FFF == 0x0080:  # lTxid: which text box holds its text
                         txbx = value >> 16
             elif kind == _CHILD_ANCHOR and length >= 16:
                 box = struct.unpack_from("<4i", buf, start)
@@ -550,7 +615,7 @@ def _anchors(table: bytes, fc: int, lcb: int) -> dict[int, tuple[int, int, int, 
 
 
 def _textboxes(table: bytes, fc: int, lcb: int) -> list[tuple[int, int, int]]:
-    """Text boxes in story order: [(first character, end character, shape id)], positions within the text-box text."""
+    """Text boxes in story order: [(first character, end character, shape id)]."""
     n = (lcb - 4) // 26
     if n <= 0 or fc + lcb > len(table):
         return []
@@ -625,20 +690,38 @@ def parse_doc(data: bytes) -> tuple[list, list[str]]:
     """(blocks, notes) for the bytes of a Word 97-2003 .doc file."""
     cf = CompoundFile(data)
     doc = cf.stream("WordDocument")
+    if (doc is None or len(doc) < 0x60 or doc[:2] != b"\xec\xa5") and not cf.salvaged:
+        # The directory was found but does not lead to a Word document: the allocation table may be damaged.
+        try:
+            again = CompoundFile(data, salvage=True)
+            found = again.stream("WordDocument")
+            if found is not None and found[:2] == b"\xec\xa5":
+                cf, doc = again, found
+        except DocError:
+            pass
     if doc is None or len(doc) < 0x60:
-        raise DocError("no WordDocument stream: this OLE file is not a Word document (an .xls or .ppt renamed?)")
+        if not cf.top or cf.salvaged:
+            raise DocError(f"the .doc file is damaged or incomplete: no document could be found in it ({cf.describe()}). "
+                           "Get the file again (copy or download it completely), or open it in Word and save it "
+                           "again, as .docx or .doc")
+        inside = ", ".join(sorted(repr(n) for n in cf.top)[:8])
+        raise DocError("no WordDocument stream: this OLE file is not a Word document (an .xls, .ppt or .msg renamed?). "
+                       f"It holds: {inside}")
     ident, nfib = struct.unpack_from("<HH", doc, 0)
     (flags,) = struct.unpack_from("<H", doc, 0x0A)
     if flags & 0x0100:
         raise DocError("the document is password-protected (encrypted): remove the password in Word and try again")
-    notes: list[str] = []
+    notes: list[str] = list(cf.notes)
+    if cf.salvaged and ident != 0xA5EC:
+        raise DocError("the .doc file is damaged: its text is stored in pieces that the damaged allocation table no "
+                       f"longer joins ({cf.describe()}). Open it in Word and save it again, as .docx or .doc")
     if ident != 0xA5EC or nfib < 0x00C1 or len(doc) < 0x1AA:
         return _word6(doc, notes)
 
     table = cf.stream("1Table" if flags & 0x0200 else "0Table") or cf.stream("0Table") or cf.stream("1Table")
     if table is None:
         raise DocError("the document's table stream is missing: the file is damaged")
-    ccp = struct.unpack_from("<8i", doc, 0x4C)          # text, footnotes, headers, macros, comments, endnotes, textboxes, header textboxes
+    ccp = struct.unpack_from("<8i", doc, 0x4C)  # character counts: text, footnotes, headers, macros, comments, endnotes, textboxes, header textboxes
     pair = lambda i: struct.unpack_from("<II", doc, 0x9A + 8 * i)  # noqa: E731
     pieces = _pieces(table, *pair(33))
     if not pieces:
@@ -681,7 +764,7 @@ def parse_doc(data: bytes) -> tuple[list, list[str]]:
         layer, anchors = None, {}
         notes.append("the drawing layer of this document could not be followed: floating pictures are placed "
                      "at the end")
-    # Text typed inside drawing shapes lives after the main text, footnotes, headers, macros, comments and endnotes.
+    # Text typed inside shapes is stored after all the other text.
     box_start = sum(ccp[:6])
     stray: list[str] = []
     if ccp[6] > 0:
@@ -726,7 +809,7 @@ def parse_doc(data: bytes) -> tuple[list, list[str]]:
     stored = [x for x in (layer.blips if layer else []) if x]
     loose = [x for x in stored + [(mime, blob) for _, mime, blob in carve(datastream) + carve(doc)]
              if x[1] not in placed and x[1] not in skip]
-    # a picture found by scanning that lies inside a stored one (a preview inside a metafile) is not a second picture
+    # A picture found by scanning that lies inside a stored one is not a second picture.
     loose = [x for x in dict.fromkeys(loose) if not any(x[1] != big and x[1] in big for big in placed | skip)]
     for i, (mime, blob) in enumerate(loose, 1):
         blocks.append(Para(pictures=[Picture(f"picture{len(placed) + i}.{EXTENSIONS.get(mime, 'bin')}", blob, mime)]))
@@ -787,7 +870,7 @@ def _blocks(main: str, fcs: list[int], papx: _Ranges, chpx: _Ranges, styles: dic
     runs: list[tuple[str, bool]] = []
     pics: list[Picture] = []
     field: list[bool] = []             # one entry per open field: True while in its instruction part
-    shape_text: list[tuple[tuple | None, list[str]]] = []   # the text of the shapes anchored in this paragraph
+    shape_text: list[tuple[tuple | None, list[str]]] = []  # text of the shapes anchored in this paragraph
     n_pics = n_drawings = 0
     have_props = bool(papx.items)
 
@@ -830,7 +913,7 @@ def _blocks(main: str, fcs: list[int], papx: _Ranges, chpx: _Ranges, styles: dic
                     notes.append(_UNREAD)
                 continue
             if ch == "\x08" and floating is not None and _u(props.get(SPRM_C_SPEC)):
-                found, texts = floating.at(i)                 # the anchor of a floating picture or a drawn shape
+                found, texts = floating.at(i)  # a floating picture or drawn shape is anchored here
                 pics += [picture(*x) for x in found]
                 shape_text += texts
                 continue
@@ -846,7 +929,7 @@ def _blocks(main: str, fcs: list[int], papx: _Ranges, chpx: _Ranges, styles: dic
         # A paragraph mark, a cell mark or a page / section break ends the paragraph.
         istd, pp = papx.at(fcs[i]) or (0, {})
         in_table = bool(_u(pp.get(SPRM_P_IN_TABLE)) or _u(pp.get(SPRM_P_ITAP))) or ch == _CELL
-        if shape_text:                     # the shapes drawn in this paragraph are one drawing, read row by row
+        if shape_text:  # the shapes drawn in this paragraph are one drawing
             n_drawings += 1
             labels = list(dict.fromkeys(x for found in reading_order(shape_text) for x in found))
             pics.append(Picture(f"drawing{n_drawings}", labels=labels))
@@ -912,3 +995,29 @@ def _word6(doc: bytes, notes: list[str]) -> tuple[list, list[str]]:
     notes.append("Word 6/95 file: text only (no headings, tables or pictures). Install LibreOffice, or save it as "
                  ".docx, for a full conversion")
     return [Para(runs=[(_clean(p), False)]) for p in paras if _clean(p).strip()], notes
+
+
+def inspect(data: bytes) -> str:
+    """What kind of file this is and what it holds, without any of its text: for reporting a file ESAM cannot read."""
+    lines = [f"{len(data)} bytes; starts with {data[:8].hex(' ')}"]
+    try:
+        cf = CompoundFile(data)
+    except DocError as e:
+        return "\n".join(lines + [f"not readable as a .doc: {e}"])
+    lines.append(cf.describe() + ("; read in salvage mode" if cf.salvaged else ""))
+    lines += [f"  {'stream ' if e['type'] == 2 else 'storage'} {e['name']!r}: {e['size']} bytes" for e in cf.top.values()]
+    try:
+        blocks, notes = parse_doc(data)
+        lines.append(f"read as a Word document: {len(blocks)} blocks" + "".join(f"\n  note: {n}" for n in notes))
+    except DocError as e:
+        lines.append(f"not readable as a Word document: {e}")
+    return "\n".join(lines)
+
+
+if __name__ == "__main__":
+    import sys
+    from pathlib import Path
+
+    if len(sys.argv) != 2:
+        sys.exit("usage: python -m esamkit.word_doc <file.doc>     (prints the file's structure, none of its text)")
+    print(inspect(Path(sys.argv[1]).read_bytes()))

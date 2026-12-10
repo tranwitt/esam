@@ -1,23 +1,21 @@
 #!/usr/bin/env python3
 """
-Lesson 00 — Stage the embedding model for an air-gapped machine.
+Lesson 00: stage the embedding model for an air-gapped machine.
 
-Run this ONCE on a machine WITH internet:
+Run once on a machine with internet:
 
     python lessons/00_setup/stage_model.py            # download + manifest
-    python lessons/00_setup/stage_model.py --verify   # check files (run on BOTH sides)
+    python lessons/00_setup/stage_model.py --verify   # check the files (run on both sides)
 
-What it does
-------------
-1. Downloads the model named by ESAM_EMBED_MODEL_ID (default
-   BAAI/bge-base-en-v1.5) into ESAM_EMBED_MODEL_DIR (default
-   esam/models/bge-base-en-v1.5).
-2. Skips the extra copies some repos ship (ONNX, OpenVINO, TF, Flax) — we
-   only need the PyTorch safetensors weights. Smaller media to carry across.
-3. Writes MANIFEST.sha256 listing a SHA-256 hash of every file, so the
-   receiving side can prove nothing was corrupted or altered in transit.
-4. Loads the model from the folder with networking forced OFF, which proves
-   the copy is self-contained before you rely on it on the other side.
+What it does:
+1. Downloads the model named by ESAM_EMBED_MODEL (default BAAI/bge-base-en-v1.5)
+   into ESAM_EMBED_MODEL_DIR (default models/bge-base-en-v1.5).
+2. Skips the extra copies some repos ship (ONNX, OpenVINO, TF, Flax): only
+   the PyTorch safetensors weights are needed.
+3. Writes MANIFEST.sha256, a SHA-256 hash of every file, so the receiving
+   side can check nothing changed in transit.
+4. Loads the model from the folder with networking off, to prove the copy is
+   complete.
 """
 
 import argparse

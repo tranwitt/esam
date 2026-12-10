@@ -1,10 +1,9 @@
 """
-Crew tools. Every tool wraps a tested esamkit function: agents never write
-SQL, never open a database connection and never see a secret.
+Crew tools. Each wraps a tested esamkit function: agents never write SQL,
+open a database connection or see a secret.
 
-Each tool records its own usage (duration, success) in the run's usage
-ledger, so a run's cost in tool calls is visible next to its LLM tokens.
-Tools are handed to agents only if step 0 enabled them for this environment
+Each tool records its own use (duration, success) in the run's usage ledger.
+A tool is given to agents only if the environment check enabled it
 (esamkit.environment.capabilities).
 """
 
@@ -17,7 +16,8 @@ from crewai.tools import BaseTool
 from pydantic import BaseModel, Field, PrivateAttr
 
 from esamkit.ontology import part_sets
-from esamkit.traceability import level_of_id
+from esamkit.coverage import document_needs
+from esamkit.traceability import derived_from, level_of_id, sources_of
 from esamkit.usage import UsageLedger
 
 
@@ -71,10 +71,9 @@ class InspectEnvironmentTool(TrackedTool):
 
 # ── Pipeline A and the interactive mode ─────────────────────────────────────
 #
-# Tools share one Workbench per run: the environment's settings and stores
-# (opened once, the embedding model loaded only if a tool needs it) and, for
-# an intake run, the incoming document and the run folder. The agent never
-# passes a file path or a database name; it can't point a tool elsewhere.
+# Tools share one Workbench per run: the settings and stores (opened once)
+# and, for an intake run, the incoming document and the run folder. An agent
+# never passes a file path or a database name.
 
 class Workbench:
     def __init__(self, settings, run_folder=None, state: dict | None = None):
@@ -114,8 +113,23 @@ class Workbench:
         (self.folder / "state.json").write_text(json.dumps(self.state, indent=1, default=str))
 
 
+# The tool running now and its run folder: a result too long for a model is cut for the agent and kept whole there.
+_NOW: dict = {"tool": "", "folder": None, "n": 0}
+
+
 def _dump(obj) -> str:
-    return json.dumps(obj, indent=1, default=str, ensure_ascii=False)
+    """A tool's result as the agent reads it: JSON, with long lists cut (esamkit/compact.py). When
+    anything was cut, the whole result is written to the run folder and the cut lists say where."""
+    from esamkit.compact import for_agent
+    folder = _NOW["folder"]
+    name = f"tool_{_NOW['tool'] or 'result'}_{_NOW['n']}.json"
+    compact, cut = for_agent(obj, where=str(Path(folder) / name) if folder else "")
+    if cut and folder:
+        try:
+            (Path(folder) / name).write_text(json.dumps(obj, indent=1, default=str, ensure_ascii=False))
+        except OSError:
+            pass
+    return json.dumps(compact, indent=1, default=str, ensure_ascii=False)
 
 
 class WorkbenchTool(TrackedTool):
@@ -128,6 +142,7 @@ class WorkbenchTool(TrackedTool):
         return self
 
     def _run(self, **kwargs: Any) -> str:
+        _NOW.update(tool=self.name, folder=self._wb.folder if self._wb else None, n=_NOW["n"] + 1)
         if self.needs_document and not (self._wb and self._wb.folder and self._wb.state.get("entry")):
             return f"{self.name} works only inside an intake run (python -m crew.main review <file>)."
         return super()._run(**kwargs)
@@ -193,13 +208,15 @@ class WalkGraphTool(WorkbenchTool):
 
 
 class SubsystemInput(BaseModel):
-    subsystem_id: str = Field(..., description="Subsystem id, e.g. SUB-BRK-ECU")
+    subsystem_id: str = Field(..., description="Subsystem id, e.g. SUB-BRK-ECU (or a system or vehicle id)")
 
 
 class CheckCoverageTool(WorkbenchTool):
     name: str = "check_coverage"
     description: str = ("Which documents the ontology's rules require for a subsystem, and which are present "
-                        "or MISSING; plus its requirements with no verifying test case.")
+                        "or MISSING; plus its requirements with no verifying test case. Also takes a system or "
+                        "vehicle id (SYS-PWR, V-001): the documents its rules require and whether it has them, "
+                        "is covered by one on what it is part of, or lacks them.")
     args_schema: type[BaseModel] = SubsystemInput
 
     def _call(self, subsystem_id: str, **_) -> str:
@@ -207,10 +224,18 @@ class CheckCoverageTool(WorkbenchTool):
         snap = wb.graph.snapshot()
         V = {v["eid"]: v for v in snap["vertices"]}
         sub = V.get(subsystem_id)
-        if not sub or sub["label"] != "Subsystem":
-            return f"{subsystem_id} is not a subsystem in the graph."
+        if sub and sub["label"] != "Subsystem":  # a system or variant: what its own rules ask for
+            entry = document_needs(snap, wb.onto).get(subsystem_id)
+            if entry is None:
+                return f"No rule of the ontology requires documents of a {sub['label']} ({subsystem_id})."
+            return _dump({"entry": subsystem_id, "class": entry["class"], "name": entry["name"],
+                          "required": {t: {"present": (r["documents"] or "MISSING") if not r["covered_by"] or r["documents"]
+                                           else f"covered by {', '.join(c['document'] + ' on ' + c['on'] for c in r['covered_by'])}",
+                                           "why": r["why"]} for t, r in entry["required"].items()}})
+        if not sub:
+            return f"{subsystem_id} is not a subsystem, system or vehicle in the graph."
         linked = any(subsystem_id in (e["from_eid"], e["to_eid"]) for e in snap["edges"] if e["type"] == "INTERFACES_WITH")
-        have: dict[str, list] = {}                # one subsystem may have several documents of a type (parts, or simply two)
+        have: dict[str, list] = {}  # an entry may have several documents of one type
         for e in snap["edges"]:
             if e["type"] == "HAS_ARTIFACT" and e["from_eid"] == subsystem_id:
                 p = V[e["to_eid"]]["props"]
@@ -232,19 +257,27 @@ class CheckCoverageTool(WorkbenchTool):
 
 
 class RequirementInput(BaseModel):
-    requirement_id: str = Field(..., description="Requirement id: SYS-SRS-BRK-040 (system), SW-SRS-BRK-011 (software); an unmarked SRS-BRK-011 is read as system")
+    requirement_id: str = Field(..., description="Requirement id: SYS-SSDD-SUSP-040 (a system requirement, stated in an SSDD), SW-SRS-BRK-011 (a software requirement, stated in an SRS). Or a document id (SSDD-SUSP-001) to list the requirements derived from it")
 
 
 class VerifiedByTool(WorkbenchTool):
     name: str = "verified_by"
     description: str = ("The requirement's text, its level (system or software), the test cases that verify it "
-                        "(none = untested), and its trace: the system requirements it derives from, or the "
-                        "software requirements that derive from it.")
+                        "(none = untested), and its trace: the system requirements it traces to, the "
+                        "software requirements that trace to it, and the documents it was derived from "
+                        "(e.g. a system or variant SSDD section). Given a DOCUMENT id instead (SSDD-LTV-001), "
+                        "the requirements derived from that document and the subsystem each is allocated to.")
     args_schema: type[BaseModel] = RequirementInput
 
     def _call(self, requirement_id: str, **_) -> str:
         g = self._wb.graph
         req = next((v for v in g.snapshot()["vertices"] if v["eid"] == requirement_id and v["label"] == "Requirement"), None)
+        doc = next((v for v in g.snapshot()["vertices"] if v["eid"] == requirement_id and v["label"] == "DesignArtifact"), None)
+        if doc:  # a document id: the requirements derived from it
+            found = derived_from(g.snapshot(), requirement_id)
+            return _dump({"document": requirement_id, "name": doc["props"].get("name"), "type": doc["props"].get("artifact_type"),
+                          "requirements_derived_from_it": found,
+                          "note": None if found else "no requirement names this document on its Traces to: line"})
         if not req:
             return f"{requirement_id} is not a requirement in the graph."
         edges = [e for e in g.snapshot()["edges"] if e["type"] == "TRACES_TO"]
@@ -252,9 +285,11 @@ class VerifiedByTool(WorkbenchTool):
                       "level_decided_by": req["props"].get("level_source"),
                       "text": req["props"].get("text"), "allocated_to": req["props"].get("subsystem"),
                       "document": req["props"].get("source_artifact"), "verified_by": g.verified_by(requirement_id),
-                      # software -> system: the higher-level requirements it is derived from, and what derives from it
+                      # TRACES_TO links run software -> system
                       "traces_to": sorted(e["to_eid"] for e in edges if e["from_eid"] == requirement_id),
-                      "traced_by": sorted(e["from_eid"] for e in edges if e["to_eid"] == requirement_id)})
+                      "traced_by": sorted(e["from_eid"] for e in edges if e["to_eid"] == requirement_id),
+                      # the documents on its Traces to: line
+                      "derived_from_documents": sources_of(g.snapshot(), requirement_id)})
 
 
 def health_summary(rep: dict) -> dict:
@@ -296,7 +331,14 @@ class ReviewDocumentTool(WorkbenchTool):
     name: str = "review_document"
     description: str = ("Read the incoming document deterministically: its sections and chunk count; for a test "
                         "description every test case with its method, pass criteria and the TEXT of each "
-                        "requirement it verifies; for an SRS every requirement. Lists the issues found. If the "
+                        "requirement it verifies; for an SRS every requirement; for an ICD the owner's interfaces in the "
+                        "baseline and whether the text defines them; for an SDD the subsystem's functions and "
+                        "requirements it mentions; for an SSDD the systems and subsystems under its owner that it "
+                        "covers; for an STP the requirements it plans to test; for an STR the result per test case "
+                        "and the requirements with a failed test. For every type: what it names that is not in "
+                        "the baseline, the requirements already derived from it, and (specification) the paragraphs the "
+                        "type's data item description gives such a document beside the headings this one has. "
+                        "Lists the issues found. If the "
                         "document arrived as a Word file or a picture, also how it was converted to markdown, "
                         "every picture with its description, and what the SE must check against the original; and, "
                         "when its diagrams were analysed for the vehicle baseline, the systems and subsystems they "
@@ -306,9 +348,13 @@ class ReviewDocumentTool(WorkbenchTool):
     def _call(self, **_) -> str:
         from esamkit.intake import review_document
         wb = self._wb
+        from esamkit.compact import review_for_agent
         res = review_document(wb.document_text(), wb.state["entry"], wb.graph, wb.s)
-        wb.state["review"] = res
+        wb.state["review"] = res                # whole, for the steps that follow; the agent reads the compact form
         wb.save()
+        if wb.folder:
+            (Path(wb.folder) / "review.json").write_text(json.dumps(res, indent=1, default=str, ensure_ascii=False))
+        res = review_for_agent(res, where=str(Path(wb.folder) / "review.json") if wb.folder else "")
         extra = {}
         db = wb.state.get("diagram_baseline")
         if db:                                # the diagrams were analysed for systems and subsystems
@@ -334,7 +380,7 @@ class IngestDocumentTool(WorkbenchTool):
 
     def _call(self, **_) -> str:
         from esamkit.health import report_for
-        from esamkit.intake import ingest, ontology_check, review_document
+        from esamkit.intake import IngestRefused, ingest, ontology_check, review_document
 
         wb = self._wb
         if (wb.folder / "manifest.json").exists():
@@ -350,15 +396,19 @@ class IngestDocumentTool(WorkbenchTool):
         proposal = None
         db = wb.state.get("diagram_baseline") or {}
         if db.get("apply") and original is not None:
-            # Made again against the baseline as it is NOW (it may have moved on since the review); the model's
-            # answer for an unchanged baseline comes from the cache.
+            # Made again against the baseline as it is now; an unchanged picture's answer comes from the cache.
             from esamkit.diagram_baseline import for_document
             from esamkit.readers import convert
             proposal = for_document(convert(original, wb.s, diagrams=False).pictures, wb.s, wb.state["entry"]["id"], wb.onto)
             approved = set((wb.state.get("approval") or {}).get("baseline_additions_approved") or [])
             proposal["additions"] = [a for a in proposal["additions"] if a["id"] in approved]   # only what the SE saw
-        manifest = ingest(wb.folder / wb.state["document"], wb.state["entry"], wb.emb, wb.store, wb.graph,
-                          wb.folder / "replaced", wb.s, original=original, baseline_proposal=proposal)
+        try:
+            manifest = ingest(wb.folder / wb.state["document"], wb.state["entry"], wb.emb, wb.store, wb.graph,
+                              wb.folder / "replaced", wb.s, original=original, baseline_proposal=proposal)
+        except IngestRefused as e:          # undone already: the baseline, the files and the stores are as before
+            wb.state["ingest_refusal"] = {"reason": e.reason, "at": time.strftime("%Y-%m-%dT%H:%M:%S"), **e.undone}
+            wb.save()
+            return f"REFUSED: {e}"
         (wb.folder / "manifest.json").write_text(_dump(manifest))
         wb.state["state"] = "ingested"
         wb.save()
@@ -368,22 +418,24 @@ class IngestDocumentTool(WorkbenchTool):
 class VerifyIngestionTool(WorkbenchTool):
     needs_document: bool = True
     name: str = "verify_ingestion"
-    description: str = ("Verify the ingest deterministically: chunks stored, document attached in the graph, its "
-                        "test cases / requirements and VERIFIES links present, search finds it, integrity passes; "
-                        "plus the health report before vs after (findings closed and opened). Takes no input.")
+    description: str = ("Verify the ingest deterministically, as two separate results. 'ingestion': is the document in "
+                        "(chunks stored, attached in the graph, its test cases / requirements and VERIFIES links present, "
+                        "search finds it). 'health': is the baseline healthy with it in (the integrity check, and the "
+                        "health findings this ingest closed and opened). 'summary' states both. Takes no input.")
 
     def _call(self, **_) -> str:
         from esamkit.health import report_for
-        from esamkit.intake import health_diff, verify_ingestion
+        from esamkit.intake import verification_state, verification_summary, verify_ingestion
 
         wb = self._wb
         if not (wb.folder / "manifest.json").exists():
             return "Nothing to verify: the document has not been ingested in this run."
         manifest = json.loads((wb.folder / "manifest.json").read_text())
         after = report_for(wb.graph, wb.s)
-        res = verify_ingestion(wb.state["entry"], wb.state["review"], manifest, wb.emb, wb.store, wb.graph, after, wb.s)
-        res["health"] = health_diff(wb.state["health_before"], after)
-        wb.state.update(verification=res, health_after=after, state="verified" if res["verified"] else "verification_failed")
+        res = verify_ingestion(wb.state["entry"], wb.state["review"], manifest, wb.emb, wb.store, wb.graph, after, wb.s,
+                               health_before=wb.state["health_before"])
+        res = {"summary": verification_summary(res, wb.state["entry"]["id"]), **res}
+        wb.state.update(verification=res, health_after=after, state=verification_state(res))
         wb.save()
         return _dump(res)
 
@@ -393,11 +445,10 @@ TOOLS = {t.model_fields["name"].default: t for t in (
     HealthReportTool, OntologyCheckTool, ReviewDocumentTool, IngestDocumentTool, VerifyIngestionTool)}
 
 
-# ── Pipeline B: SRS authoring ───────────────────────────────────────────────
+# ── Pipeline B: SRS authoring ───────────────────────────────────────────
 #
 # The brief and the draft live in the run folder; the agent passes text, never
-# paths. Every save is linted at once, so the author sees the findings and
-# fixes them before the reviewer starts.
+# paths. Every save is checked at once, so the author sees the findings first.
 
 def _authoring(wb: Workbench):
     """(brief, assessment, library, ontology) for this run, computed once."""
@@ -421,11 +472,15 @@ class ReadBriefTool(AuthoringTool):
     name: str = "read_brief"
     description: str = ("The SE's authoring brief, checked: the document to write, its sources, and each "
                         "safety-significant function (SSF) with the SwCI MIL-STD-882E Table V gives it, the level of "
-                        "rigor that SwCI requires, and the findings on the brief. Takes no input.")
+                        "rigor that SwCI requires, and the findings on the brief. Also system_requirements: the "
+                        "system requirements the SSDDs in the graph state (those of what this subsystem is part of "
+                        "first), which are the only ones a software requirement of the SRS may sit under. Takes no input.")
 
     def _call(self, **_) -> str:
+        from esamkit.srs import system_requirements_for
         brief, a, _, _ = _authoring(self._wb)
-        return _dump({"brief": {k: v for k, v in brief.items() if not k.startswith("_")}, "assessment": a})
+        return _dump({"brief": {k: v for k, v in brief.items() if not k.startswith("_")}, "assessment": a,
+                      "system_requirements": system_requirements_for(self._wb.graph, a["document"]["attached_to"])})
 
 
 class DocInput(BaseModel):
@@ -446,7 +501,7 @@ class ReadSourceTool(AuthoringTool):
 
 class CitationInput(BaseModel):
     citation: str = Field(..., description="'<standard> <clause>', e.g. 'MIL-STD-882E 4.4.2', 'MIL-STD-882E B.2.2.5a', "
-                                           "'MIL-STD-882E Table V', 'DI-IPSC-81433A 3.7'")
+                                           "'MIL-STD-882E Table V', 'DI-IPSC-81433A 3.7', 'DI-IPSC-81439 4.x.y.4'")
 
 
 class StandardClauseTool(WorkbenchTool):
@@ -467,7 +522,8 @@ class TermsInput(BaseModel):
 
 class SearchStandardsTool(WorkbenchTool):
     name: str = "search_standards"
-    description: str = "Find clauses in the standards library (MIL-STD-882E extract, DI-IPSC-81433A) containing all the words."
+    description: str = ("Find clauses in the standards library (MIL-STD-882E extract; the MIL-STD-498 data item "
+                        "descriptions for SRS, SDD, SSDD, IRS, IDD, STP, STD, STR) containing all the words.")
     args_schema: type[BaseModel] = TermsInput
 
     def _call(self, term: str, **_) -> str:

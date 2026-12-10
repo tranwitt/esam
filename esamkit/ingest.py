@@ -42,11 +42,18 @@ def make_chunks(text: str, rel: str, facts: dict, s: Settings = default_settings
 
 
 def ingest_file(path: Path, rel: str, facts: dict, emb: Embedder, store: VectorStore,
-                s: Settings = default_settings) -> tuple[int, int]:
-    """Returns (chunks stored, chunks removed from the previous version)."""
+                s: Settings = default_settings, stage: dict | None = None) -> tuple[int, int]:
+    """Returns (chunks stored, chunks removed from the previous version).
+    `stage["at"]` says how far it got ("embedding", "storing", "stored"), for a caller that has to undo."""
+    stage = stage if stage is not None else {}
+    stage["at"] = "embedding"
     chunks = make_chunks(read_document(path, s, diagrams=True), rel, facts, s)
-    # Remove whatever this file had before (it may now have FEWER chunks),
-    # then embed and store. Embedding is the slow part.
+    # Embed first: it is the slow part (minutes for a document of thousands of chunks) and the one that
+    # can fail. Until it is done the previous version stays searchable. Then remove what the file had
+    # before (it may now have FEWER chunks) and store the new chunks.
+    vectors = emb.embed_documents([c.text for c in chunks])
+    stage["at"] = "storing"
     removed = store.delete_source(rel)
-    store.upsert(chunks, emb.embed_documents([c.text for c in chunks]))
+    store.upsert(chunks, vectors)
+    stage["at"] = "stored"
     return len(chunks), removed

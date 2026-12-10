@@ -1,19 +1,15 @@
 """
-PostgreSQL + pgvector backend — what the ESAM pilot runs on VM-1.
+PostgreSQL + pgvector backend.
 
-Locally this talks to the docker-compose container (port 5433); on the
-pilot, point ESAM_PG_DSN at VM-1:
-    ESAM_PG_DSN=postgresql://esam_user:***@<vm-1>:5432/esam_pilot
+Locally this is the docker-compose container (port 5433); on the pilot,
+point ESAM_PG_DSN at VM-1.
 
-Differences from the earlier embeddings.py, on purpose:
-  * The vector column's dimension comes from the embedder (no hard-coded 768).
-  * A small `esam_collections` table records model_id/dim per collection —
-    the "model guard" from vectorstores/base.py.
-  * HNSW index instead of IVFFlat. IVFFlat clusters the rows that exist WHEN
-    THE INDEX IS BUILT; built on an empty table (as before) its clusters are
-    meaningless, and with the default probes=1 a search can return fewer than
-    k rows. HNSW needs no training data and is safe to create up front.
-    (Requires pgvector >= 0.5; the pilot has 0.8.)
+  * The vector column's size comes from the embedder.
+  * The `esam_collections` table records model_id and dim per collection
+    (the model guard in vectorstores/base.py).
+  * The index is HNSW, not IVFFlat: IVFFlat clusters the rows present when
+    the index is built, so one built on an empty table can return fewer than
+    k rows. HNSW needs no data up front. (Needs pgvector >= 0.5.)
 """
 
 import json
@@ -43,12 +39,9 @@ class PgVectorStore(VectorStore):
         self._conn = psycopg.connect(dsn, autocommit=True)
         self._conn.execute("CREATE EXTENSION IF NOT EXISTS vector")
         register_vector(self._conn)  # lets us pass Python lists as vectors
-        # Filtered search + HNSW: the index hands back its ~40 nearest
-        # candidates (hnsw.ef_search) and only THEN is the WHERE filter
-        # applied. A selective filter, e.g. one artifact among thousands, can
-        # leave fewer than k rows, or none. pgvector 0.8 can keep scanning
-        # the index until k rows pass the filter ("iterative scan").
-        # strict_order keeps results exactly ordered by distance.
+        # A WHERE filter is applied after the index returns its nearest
+        # candidates, so a selective filter can leave fewer than k rows.
+        # pgvector 0.8 can keep scanning until k rows pass ("iterative scan").
         try:
             self._conn.execute("SET hnsw.iterative_scan = strict_order")
         except psycopg.errors.Error:
@@ -148,9 +141,8 @@ class PgVectorStore(VectorStore):
 
 
 def chunk_counts(dsn: str, collection: str) -> dict[str, int]:
-    """{artifact_id: chunks stored} for a collection, without loading any
-    embedding model (the health report's integrity check uses this). An
-    absent collection counts as empty."""
+    """{artifact_id: chunks stored} for a collection, without loading an
+    embedding model. A missing collection counts as empty."""
     if not _SAFE_NAME.match(collection):
         raise ValueError(f"collection name must match {_SAFE_NAME.pattern}")
     import psycopg
@@ -175,9 +167,8 @@ def collection_model(dsn: str, collection: str) -> tuple[str, int] | None:
 
 
 def drop_collection(dsn: str, collection: str) -> int:
-    """Remove a collection and its record of the model it was built with,
-    WITHOUT opening it (so it works when the embedding model has changed and
-    opening would raise ModelMismatchError). Returns the chunks removed."""
+    """Remove a collection and its model record without opening it, so it
+    works after the embedding model changed. Returns the chunks removed."""
     if not _SAFE_NAME.match(collection):
         raise ValueError(f"collection name must match {_SAFE_NAME.pattern}")
     import psycopg
