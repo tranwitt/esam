@@ -426,9 +426,11 @@ def read_test_cases(text: str, artifact_id: str) -> Extracted:
     return out
 
 
-def extract(baseline: Baseline, documents_dir: Path, only: set[str] | None = None) -> Extracted:
+def extract(baseline: Baseline, documents_dir: Path, only: set[str] | None = None,
+            decisions: list[dict] | None = None) -> Extracted:
     """Requirements and test cases from every SRS, SSDD and STD in the baseline
-    (or only the artifact ids in `only`)."""
+    (or only the artifact ids in `only`), with the traces an SE confirmed
+    (`decisions`, esamkit/trace_decisions.py) added to their requirements."""
     out, rules = Extracted(), classification_rules()
     for rel, facts in baseline.artifact_index().items():
         if only is not None and facts["artifact_id"] not in only:
@@ -445,6 +447,9 @@ def extract(baseline: Baseline, documents_dir: Path, only: set[str] | None = Non
             continue
         out.vertices += part.vertices
         out.edges += part.edges
+    if decisions:
+        from .trace_decisions import apply
+        apply(out.vertices, out.edges, decisions)
     return out
 
 
@@ -459,16 +464,19 @@ def kept_links(edges: list[Edge], known: set[str], requirement_ids: set[str], do
 
 
 def load_traceability(graph: GraphStore, baseline: Baseline, documents_dir: Path,
-                      only: set[str] | None = None) -> dict:
+                      only: set[str] | None = None, decisions_path: Path | None = None) -> dict:
     """Replace what the given documents contribute to the graph. A link to a
     requirement that does not exist (a typo in a test) is not stored; it is
-    returned in `unresolved`. Returns counts and the unresolved references."""
-    ex = extract(baseline, documents_dir, only)
+    returned in `unresolved`. Returns counts and the unresolved references.
+    `decisions_path`: the SE's trace decisions (settings.trace_decisions_yaml)."""
+    from .trace_decisions import load as load_decisions
+    decisions = load_decisions(decisions_path)
+    ex = extract(baseline, documents_dir, only, decisions)
     if only is not None:
         # A link to one of these requirements may be written in a document that is not being reloaded: read those too.
         mine = {v.eid for v in ex.vertices}
         have = {(e.from_eid, e.type, e.to_eid) for e in ex.edges}
-        ex.edges += [e for e in extract(baseline, documents_dir).edges if e.type in ("TRACES_TO", "VERIFIES")
+        ex.edges += [e for e in extract(baseline, documents_dir, decisions=decisions).edges if e.type in ("TRACES_TO", "VERIFIES")
                      and (e.from_eid in mine or e.to_eid in mine) and (e.from_eid, e.type, e.to_eid) not in have]
     sources = {v.props["source_artifact"] for v in ex.vertices} | (only or set())
     for src in sources:
@@ -488,6 +496,7 @@ def load_traceability(graph: GraphStore, baseline: Baseline, documents_dir: Path
     return {"requirements": sum(v.label == "Requirement" for v in ex.vertices),
             "system_requirements": by_level("system"), "software_requirements": by_level("software"),
             "traces": sum(e.type == "TRACES_TO" for e in edges),
+            "traces_confirmed_by_se": sum(e.type == "TRACES_TO" and e.props.get("origin") == "se_decision" for e in edges),
             "sourced": sum(e.type == "SOURCED_FROM" for e in edges), "sources_not_in_graph": not_in_graph,
             "test_cases": sum(v.label == "TestCase" for v in ex.vertices),
             "verifies": sum(e.type == "VERIFIES" for e in edges), "unresolved": unresolved}

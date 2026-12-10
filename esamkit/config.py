@@ -217,6 +217,8 @@ class Settings:
     documents_dir: Path = _path("ESAM_DOCUMENTS_DIR", "data/documents")
     # The vocabulary the baseline is checked against (esamkit/ontology.py).
     ontology_yaml: Path = _path("ESAM_ONTOLOGY_YAML", "data/ontology/esam_ontology.yaml")
+    # The SE's decisions on suggested traces (esamkit/trace_decisions.py), applied whenever the graph is built.
+    trace_decisions_yaml: Path = _path("ESAM_TRACE_DECISIONS", "data/traceability/decisions.yaml")
 
     # ── Word documents (esamkit/readers.py) ─────────────────────────────────
     # How a legacy .doc is read (.docx always uses the built-in reader):

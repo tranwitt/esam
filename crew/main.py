@@ -31,6 +31,7 @@ ESAM crew runner. (Full guide: crew/README.md.)
 
     # Admin commands: no agent, no model
     python -m crew.main graph status | reload | reset --yes
+    python -m crew.main traces suggest | confirm REQ PARENT | reject REQ PARENT | decisions   # suggested traces
     python -m crew.main baseline edit | show [ID] | check | standard | add <kind> "Name" ... | set ID ... | remove ID | undo | history
     python -m crew.main ontology edit | show | check | add <kind> ... | set attribute ... | remove <kind> ... | undo | history
     python -m crew.main ingest status | reload [--only ID ...] [--fresh] [--with-graph] | reset --yes
@@ -61,7 +62,7 @@ sys.path.insert(0, str(ROOT))
 from esamkit.environment import apply_telemetry, inspect, load_profile, resolve  # noqa: E402
 from esamkit.usage import UsageLedger  # noqa: E402
 
-from crew import baseline_admin, graph_admin, ingest_admin, ontology_admin  # noqa: E402
+from crew import baseline_admin, graph_admin, ingest_admin, ontology_admin, traces_admin  # noqa: E402
 from crew.terminal_log import logged  # noqa: E402
 
 RUNS = ROOT / "work" / "runs"
@@ -412,6 +413,11 @@ def cmd_graph(args) -> int:
     return graph_admin.run(args)
 
 
+def cmd_traces(args) -> int:
+    """Suggested traces: list, confirm, reject (crew/traces_admin.py). No agent, no chat model."""
+    return traces_admin.run(args)
+
+
 def cmd_baseline(args) -> int:
     """Show, check or edit the vehicle baseline (crew/baseline_admin.py). No agent, no model."""
     return baseline_admin.run(args)
@@ -720,6 +726,8 @@ def main() -> None:
     b.add_argument("brief")
     g = add("graph", cmd_graph, "the graph: status, reload (rebuild from the baseline), reset (empty it)")
     graph_admin.add_arguments(g)
+    tr = add("traces", cmd_traces, "suggested traces for requirements with no parent: suggest, confirm, reject, decisions")
+    traces_admin.add_arguments(tr)
     bl = add("baseline", cmd_baseline, "the vehicle baseline: show, check, add (vehicle, system, subsystem, function ...), remove")
     baseline_admin.add_arguments(bl)
     on = add("ontology", cmd_ontology, "the ontology: show, check, add / set / remove (values, attributes, document types, rules, words)")
