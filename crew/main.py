@@ -150,17 +150,52 @@ def check_tools(crew, pipeline: str) -> None:
 
 
 def kickoff(crew, pipeline: str, wb, folder: Path, ledger: UsageLedger, inputs: dict) -> str:
+    """Run a pipeline's crew. If the run's budget runs out (crew/llm.py) the crew
+    stops where it is: the run is recorded as stopped, and the answer says so."""
+    from .llm import BudgetExceeded
+
     t = time.perf_counter()
     c = crew.pipeline_crew(pipeline, wb, folder)
-    result = c.kickoff(inputs=inputs)
+    try:
+        result = c.kickoff(inputs=inputs)
+    except BudgetExceeded as e:
+        return _stopped(crew, pipeline, wb, ledger, t, e)
+    except Exception as e:                      # CrewAI may wrap it
+        if not isinstance(e.__cause__ or e.__context__, BudgetExceeded):
+            raise
+        return _stopped(crew, pipeline, wb, ledger, t, e.__cause__ or e.__context__)
     for spec_name, out in zip(crew.PIPELINES[pipeline]["tasks"], result.tasks_output):
         (folder / f"{spec_name}.md").write_text(str(out.raw))
     usage = record_crew_usage(ledger, result, crew.llm.model.removeprefix("openai/"), f"crew:{pipeline}")
     routes = endpoint_report(crew.llm)
+    budget = budget_report(crew.llm)
     ledger.record("run", duration_ms=round((time.perf_counter() - t) * 1000),
-                  detail={"command": pipeline, **usage, **({"endpoints": routes} if routes else {})})
+                  detail={"command": pipeline, **usage, **({"endpoints": routes} if routes else {}),
+                          **({"budget": budget} if budget else {})})
     print(f"\nUsage: {usage}")
     return str(result.raw)
+
+
+def budget_report(llm) -> dict:
+    summary = getattr(llm, "budget_summary", None)
+    return (summary() or {}) if summary else {}
+
+
+def _stopped(crew, pipeline: str, wb, ledger: UsageLedger, t: float, error: Exception) -> str:
+    """Record a run its budget stopped, and say what happened."""
+    budget = budget_report(crew.llm)
+    usage = crew.llm.get_token_usage_summary()
+    record_crew_usage(ledger, type("Stopped", (), {"token_usage": usage})(), crew.llm.model.removeprefix("openai/"),
+                      f"crew:{pipeline}")
+    ledger.record("run", duration_ms=round((time.perf_counter() - t) * 1000),
+                  detail={"command": pipeline, "stopped": str(error), "budget": budget})
+    if wb is not None:
+        wb.state["stopped"] = str(error)
+        wb.save()
+    message = (f"STOPPED: {error}. The run's work so far is in its folder; nothing after this point was done. "
+               "Raise the limit in the profile (limits) or with the variable named above, then run it again.")
+    print(f"\n{message}\nBudget: {budget}")
+    return message
 
 
 def endpoint_report(llm) -> dict:
