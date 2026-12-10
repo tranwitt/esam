@@ -33,6 +33,13 @@ Branch `feature/word-diagrams-endpoint-failover` (not merged).
   `paged()` for long lists, `kinds()` groups health findings, `find()` + `#finder` search, link indexes on `M`
   (`tracesTo`, `tracedBy`, `verifiedBy`, `verifiesOf`), flow-down per-SSDD `<tbody>` opened on demand. Checked in Chrome with
   a 10,296-vertex snapshot: load 0.7 s (was 2.6 s), 1,900 DOM nodes (was 102,780), no console errors.
+- **Approving with a note left the Cockpit stuck** (fixed): `typing()` counted any decision note with text, and an
+  approval against the recommendation needs one, so neither `renderTasks` nor `loadLive` ran again. Now
+  `typing()` is the finder only; notes and the "against" tick live in `drafts` (run id -> values) and are restored
+  with focus and caret on each `renderTasks`; after a decision the draft is dropped, `refreshTasks()` awaited and
+  `watch()` kicked. A run with a queued or running `approve` task shows a status line instead of the form
+  (`decisionCard(r, pending)`). Reproduced on the old page and checked on the new one in Chrome
+  (`/tmp/ck/approve.py`, not in the repo).
 - **Clicking a stack opens it** (Cockpit): `openStack(doc)` adds `STEP` (24) to `opened[doc]`, selects the document
   and redraws; `viewModel` keeps the first `opened` entries beside the ones in focus and drops the stack when
   nothing is hidden; `closeStack` (panel button "Fold them into a stack") undoes it and `drawAll`. Before, a click

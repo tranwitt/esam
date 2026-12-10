@@ -38,8 +38,11 @@ short fingerprints (`cockpit/version.py`):
   decisions are refreshed.
 
 A change is acted on once the fingerprint has stopped moving, because a graph reload empties the graph before it
-fills it; so a change shows after 4 to 10 seconds. The page does not draw again while you are typing a decision
-note or in the finder, and does not ask while its browser tab is hidden. If the server or the database goes
+fills it; so a change shows after 4 to 10 seconds. The page does not draw again while you are typing in the finder,
+and does not ask while its browser tab is hidden. A decision note you are writing is kept when the Tasks tab is
+drawn again, cursor included. Once you approve, the run's card says the approval is waiting for a worker (or
+being ingested), without the form, and goes when the run is done; the graph and the dashboard then show the
+document. If the server or the database goes
 away, the pill at the top says "Not connected", what was loaded stays on the page, and it catches up when they
 are back. The server also reads the ontology file again when it changes, so an ontology edit needs no restart.
 **Refresh** still fetches at once. A snapshot does not update.
