@@ -192,10 +192,10 @@ def _stopped(crew, pipeline: str, wb, ledger: UsageLedger, t: float, error: Exce
     if wb is not None:
         wb.state["stopped"] = str(error)
         wb.save()
-    message = (f"STOPPED: {error}. The run's work so far is in its folder; nothing after this point was done. "
-               "Raise the limit in the profile (limits) or with the variable named above, then run it again.")
-    print(f"\n{message}\nBudget: {budget}")
-    return message
+    # The command prints the returned answer, so only the budget is printed here.
+    print(f"\nBudget used: {budget}")
+    return (f"STOPPED: {error}. The run's work so far is in its folder; nothing after this point was done. "
+            "Raise the limit in the profile (limits) or with the variable named above, then run it again.")
 
 
 def endpoint_report(llm) -> dict:
