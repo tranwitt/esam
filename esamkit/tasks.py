@@ -15,6 +15,9 @@ same task.
     traces    suggest a parent for every requirement     {"only": document id or "", "k": 3, "min_score": 0.3}
               that has none (no agent, no chat model);
               an SE confirms or rejects each in the Cockpit
+    autolink  link the clear cases automatically, as     {"only": document id or "", "level": strict | standard |
+              one batch that can be undone; with         loose, "preview": bool}
+              "preview" it only says what it would do
 
 Statuses: queued → running → done | failed; queued → cancelled. A task that
 ends waiting for a person (a review awaiting approval) is `done`, and its
@@ -33,7 +36,7 @@ import socket
 import traceback
 from typing import Callable
 
-KINDS = ("review", "approve", "author", "ask", "env", "traces")
+KINDS = ("review", "approve", "author", "ask", "env", "traces", "autolink")
 FINISHED = ("done", "failed", "cancelled")      # the history: tasks no worker will touch again
 
 SCHEMA = """

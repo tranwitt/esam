@@ -34,7 +34,14 @@ the numbers and terms both state, and whether both sit on the same subsystem. **
 in the graph, and in the Graph tab, at once); **Reject** keeps the pair from being suggested again; a note is
 optional. **Undo**, on the card or in the list of every decision, takes either back. The score only ranks the
 candidates of one requirement: when none fits, the parent may not be written yet, and the right decision is to
-reject. `POST /api/traces/decide` and `/api/traces/undo` are the endpoints; `crew.main traces` does the same
+reject.
+
+For a large backlog, "Preview automatic linking" and "Link requirements automatically" (also under **Add a
+task**, with how sure a link has to be) link the clear cases as one batch without asking. The panel shows the
+last preview, with how often the rule picked the stated parent on this baseline, and every batch with an
+**Undo batch** button; each automatic link is also in the list of decisions, marked as automatic, with its own
+**Undo**. Automatic links count as traces at once and the Graph tab marks them "linked automatically".
+`POST /api/traces/undo-batch` is the endpoint. `POST /api/traces/decide` and `/api/traces/undo` are the endpoints; `crew.main traces` does the same
 from the command line.
 
 ## Decisions and their reasons

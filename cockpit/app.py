@@ -262,6 +262,7 @@ def tasks_api(runs_dsn: str = Depends(get_runs_dsn)) -> dict:
 @app.post("/api/tasks")
 def add_task(kind: str = Body(...), arg: str = Body(""), by: str = Body(...), note: str = Body(""),
              against_recommendation: bool = Body(False), priority: int = Body(0),
+             level: str = Body("standard"), preview: bool = Body(False),
              runs_dsn: str = Depends(get_runs_dsn)) -> dict:
     by, arg = by.strip(), arg.strip()
     if not by:
@@ -281,6 +282,13 @@ def add_task(kind: str = Body(...), arg: str = Body(""), by: str = Body(...), no
         if arg and arg not in _requirement_documents():
             raise HTTPException(422, f"{arg!r} is not a document of the baseline that states requirements with a parent level")
         payload = {"only": arg, "k": 3, "min_score": 0.3}
+    elif kind == "autolink":        # link the clear cases as one batch; `level` says how sure; `preview` links nothing
+        from esamkit import trace_work
+        if arg and arg not in _requirement_documents():
+            raise HTTPException(422, f"{arg!r} is not a document of the baseline that states requirements with a parent level")
+        if level not in trace_work.RULES:
+            raise HTTPException(422, f"the strictness is one of {', '.join(trace_work.RULES)}")
+        payload = {"only": arg, "level": level, "preview": preview}
     elif kind == "approve":
         if not crew_runs.valid_run_id(arg):
             raise HTTPException(404, f"no run {arg!r}")
@@ -307,6 +315,18 @@ def decide_trace(requirement: str = Body(...), parent: str = Body(...), decision
         return trace_work.decide(graph, settings, requirement.strip(), parent.strip(), decision, by, note)
     except ValueError as e:
         raise HTTPException(422, str(e)) from None
+
+
+@app.post("/api/traces/undo-batch")
+def undo_trace_batch(batch: str = Body(...), by: str = Body(...), graph: GraphStore = Depends(get_graph)) -> dict:
+    """Take a whole automatic batch back: every link of it that still stands leaves the graph."""
+    from esamkit import trace_work
+    if not by.strip():
+        raise HTTPException(422, "say who takes the batch back")
+    try:
+        return trace_work.undo_batch(graph, settings, batch.strip(), by)
+    except LookupError as e:
+        raise HTTPException(404, str(e)) from None
 
 
 @app.post("/api/traces/undo")

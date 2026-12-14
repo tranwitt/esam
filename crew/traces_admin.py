@@ -7,6 +7,9 @@ No agent, no chat model.
     python -m crew.main traces confirm SW-SRS-BRK-010 SYS-SSDD-SUSP-040 [--note "..."]
     python -m crew.main traces reject  SW-SRS-BRK-010 SYS-SSDD-SUSP-043 [--note "..."]
     python -m crew.main traces undo    SW-SRS-BRK-010 SYS-SSDD-SUSP-040   # take a decision back
+    python -m crew.main traces autolink [--level strict|standard|loose] [--only SRS-BRK-001] [--dry-run]
+                                                             # link the clear cases without asking, as one batch
+    python -m crew.main traces undo-batch auto-20261214-123000   # take a whole batch back
     python -m crew.main traces decisions                     # every decision so far
     python -m crew.main tasks add traces [SRS-BRK-001]       # the same suggestions as a task for a worker;
                                                              # decide them in the Cockpit (Tasks tab)
@@ -54,13 +57,16 @@ TEST_SUGGESTIONS = ROOT / "work" / "traces" / "test_links.json"
 
 
 def add_arguments(p: argparse.ArgumentParser) -> None:
-    p.add_argument("action", choices=["suggest", "confirm", "reject", "undo", "decisions"])
+    p.add_argument("action", choices=["suggest", "confirm", "reject", "undo", "autolink", "undo-batch", "decisions"])
     p.add_argument("pair", nargs="*", metavar="ID", help="confirm/reject/undo: the requirement, then the parent")
     p.add_argument("--k", type=int, default=3, help="suggest: candidates per requirement (default 3)")
     p.add_argument("--min-score", type=float, default=0.3, help="suggest: lowest wording score shown (default 0.3)")
     p.add_argument("--only", default=None, help="suggest: only requirements of this document (SRS-BRK-001)")
     p.add_argument("--by", default=getpass.getuser(), help="confirm/reject: who decides (default: your login)")
     p.add_argument("--note", default="")
+    p.add_argument("--level", choices=["strict", "standard", "loose"], default="standard",
+                   help="autolink: how sure a candidate has to be (default standard)")
+    p.add_argument("--dry-run", action="store_true", help="autolink: say what would be linked; link nothing")
 
 
 def run(args, graph: GraphStore | None = None, s: Settings | None = None, embed=None) -> int:
@@ -80,11 +86,23 @@ def run(args, graph: GraphStore | None = None, s: Settings | None = None, embed=
     if not reqs:
         print("The graph holds no requirements. Load it first: python -m crew.main graph reload")
         return 1
-    if args.action == "suggest":
+    if args.action in ("suggest", "autolink"):
         if embed is None:
             from esamkit.factory import get_embedder
             embed = get_embedder(s).embed_documents
-        return _suggest(args, reqs, s, embed)
+        return _suggest(args, reqs, s, embed) if args.action == "suggest" else _autolink(args, reqs, graph, s, embed)
+    if args.action == "undo-batch":
+        if len(args.pair) != 1:
+            print("undo-batch takes the batch's name (python -m crew.main traces decisions lists them)")
+            return 2
+        try:
+            res = trace_work.undo_batch(graph, s, args.pair[0], args.by, requirements=reqs)
+        except LookupError as e:
+            print(f"Nothing to undo: {e}")
+            return 1
+        print(f"Undone: batch {res['batch']}, {res['undone']} link(s) taken out of the graph "
+              f"({', '.join(res['documents']) or 'no document'} rebuilt).")
+        return 0
     return _decide(args, reqs, graph, s)
 
 
@@ -137,15 +155,30 @@ def _decide(args, reqs: dict, graph: GraphStore, s: Settings) -> int:
     return 0
 
 
+def _autolink(args, reqs: dict, graph: GraphStore, s: Settings, embed) -> int:
+    res = trace_work.auto_link(graph, s, embed, args.level, args.only, args.by, dry_run=getattr(args, "dry_run", False),
+                               requirements=reqs)
+    rule = res["rule"]
+    print(f"Rule ({res['level']}): score at least {rule['score']:.2f}, at least {rule['margin']:.2f} ahead of the next candidate"
+          + (", and a shared number or branch of the baseline." if rule["evidence"] else "."))
+    print(trace_work.describe(res))
+    for x in res["links"][:12]:
+        print(f"  {x['requirement']} -> {x['parent']}  {x['score']:.2f} (+{x['margin']:.2f})  {'; '.join(x['evidence'])}")
+    if len(res["links"]) > 12:
+        print(f"  ... and {len(res['links']) - 12} more")
+    return 0
+
+
 def _decisions(s: Settings) -> int:
     loaded = td.load(s.trace_decisions_yaml)
     traces, tests = list(td.latest(loaded).values()), list(td.latest_verifies(loaded).values())
     if not (traces or tests):
         print(f"No decisions yet ({s.trace_decisions_yaml}).")
         return 0
-    note = lambda d: f"  ({d['note']})" if d.get("note") else ""  # noqa: E731
+    note = lambda d: (f"  [{d['batch']}]" if d.get("batch") else "") + (f"  ({d['note']})" if d.get("note") else "")  # noqa: E731
     for d in traces:
-        print(f"trace  {d['decision']:<9} {d['requirement']} -> {d['parent']}  by {d.get('by', '?')} on {d.get('at', '?')}{note(d)}")
+        how = "auto" if d.get("origin") == "auto" else d["decision"]       # linked automatically, not decided by an SE
+        print(f"trace  {how:<9} {d['requirement']} -> {d['parent']}  by {d.get('by', '?')} on {d.get('at', '?')}{note(d)}")
     for d in tests:
         print(f"test   {d['decision']:<9} {d['test_case']} verifies {d['requirement']}  by {d.get('by', '?')} on {d.get('at', '?')}{note(d)}")
     return 0

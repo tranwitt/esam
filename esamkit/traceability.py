@@ -506,6 +506,7 @@ def load_traceability(graph: GraphStore, baseline: Baseline, documents_dir: Path
             "system_requirements": by_level("system"), "software_requirements": by_level("software"),
             "traces": sum(e.type == "TRACES_TO" for e in edges),
             "traces_confirmed_by_se": sum(e.type == "TRACES_TO" and e.props.get("origin") == "se_decision" for e in edges),
+            "traces_linked_automatically": sum(e.type == "TRACES_TO" and e.props.get("origin") == "auto" for e in edges),
             "sourced": sum(e.type == "SOURCED_FROM" for e in edges), "sources_not_in_graph": not_in_graph,
             "test_cases": sum(v.label == "TestCase" for v in ex.vertices),
             "verifies": sum(e.type == "VERIFIES" for e in edges),

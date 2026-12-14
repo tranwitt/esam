@@ -171,6 +171,40 @@ and **Reject** on every candidate and an optional note. A confirmed trace is a l
 rejected pair is not suggested again. Decisions are recorded under the name in "Your name" and listed below the
 suggestions.
 
+**Linking automatically, for a large backlog.** When there are more untraced requirements than an SE can decide
+one by one, the clear cases can be linked without asking:
+
+```bash
+python -m crew.main traces autolink --dry-run [--level strict|standard|loose] [--only SRS-BRK-001]   # what it would do
+python -m crew.main traces autolink [--level standard] --by "T. Witt"                               # do it, as one batch
+python -m crew.main traces undo-batch auto-20261214-124200                                          # take the batch back
+python -m crew.main tasks add autolink [SRS-BRK-001] [--level strict] [--preview]                   # the same, as a task
+```
+
+A wording score alone does not say a trace exists, so a candidate has to pass a rule to be linked:
+
+| Level | Score of the best candidate | Ahead of the next candidate by | A shared fact |
+|---|---|---|---|
+| `strict` | at least 0.70 | at least 0.15 | required |
+| `standard` (default) | at least 0.60 | at least 0.10 | required |
+| `loose` | at least 0.50 | at least 0.05 | not required |
+
+A shared fact is a number with its unit that both state ("15 ms"), the same subsystem, or the requirement's
+subsystem being part of the system (or subsystem) the candidate is allocated to. The variant and the vehicle do
+not count: everything is part of them. What does not pass stays in the suggestions for an SE.
+
+- **They count at once.** An automatic link is a `TRACES_TO` link like any other: the requirement is no longer
+  untraced, in the health report, the coverage and the Cockpit. It is marked `origin: auto` (an SE's is
+  `se_decision`), with its batch and score, and the Graph tab says "linked automatically" beside it.
+- **Measured on your baseline.** Every run, preview or not, also checks the rule against what your documents
+  state: it hides the parents they name, lets the rule pick, and reports "of N requirements whose parent a
+  document states, the rule links M and K of those are the stated parent (P%)". Preview first and choose the
+  level by that figure, not by the level's name. With few stated parents the figure says little, and it says so.
+- **Undo.** A batch can be taken back whole (`traces undo-batch`, or **Undo batch** in the Cockpit), and any one
+  link on its own. A link an SE has confirmed since is the SE's and stays. Undone links are untraced again.
+- In the Cockpit: under *Add a task*, "Preview automatic linking" and "Link requirements automatically", with the
+  level and the document. The Suggested traces panel shows the last preview and every batch.
+
 **Undo.** Every decision can be taken back, from its card, from the list of decisions, or with `traces undo`:
 a confirmed link leaves the graph again, and a rejected pair can be suggested again (queue the job once more
 to see it). What was taken back, by whom and when, is kept under `undone:` in the decisions file.

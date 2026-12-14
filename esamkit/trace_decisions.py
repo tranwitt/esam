@@ -33,6 +33,12 @@ Test links (esamkit/test_suggestions.py) are kept in the same file, marked
 A confirmed one is a VERIFIES link like one an STD's `Verifies:` line states,
 marked `origin: se_decision`. An entry with no `link` is a trace.
 
+A trace can also be linked automatically (esamkit/trace_work.auto_link), for a baseline with more
+requirements than an SE can decide one by one. Such a decision is `confirmed` like an SE's, so the link
+counts at once, but it says where it came from: `origin: auto`, the `batch` it was made in, its score and
+the rule it passed. Its link in the graph is marked `origin: auto`, not `se_decision`. A whole batch can be
+taken back at once (`remove_batch`).
+
 A trace decision can be taken back (`remove`): the pair is as if never decided, so
 a confirmed link leaves the graph at the next rebuild and a rejected pair can
 be suggested again. What was taken back, by whom and when, is kept under
@@ -91,8 +97,24 @@ def verifies_pairs(decisions: list[dict], decision: str) -> set[tuple[str, str]]
 
 
 def record(path: Path | str, requirement: str, parent: str, decision: str, by: str,
-           note: str = "", score: float | None = None, today: str | None = None) -> dict:
+           note: str = "", score: float | None = None, today: str | None = None, extra: dict | None = None) -> dict:
     """Write a decision, replacing any earlier one on the same pair. Returns it."""
+    return record_many(path, [{"requirement": requirement, "parent": parent, "decision": decision, "by": by, "note": note,
+                               "score": score, **(extra or {})}], today)[0]
+
+
+def record_many(path: Path | str, entries: list[dict], today: str | None = None) -> list[dict]:
+    """Write several trace decisions in one go (an automatic batch may hold thousands). Each replaces any
+    earlier decision on its pair. Returns them as written."""
+    written = [_entry(today=today, **e) for e in entries]
+    pairs_ = {(e["requirement"], e["parent"]) for e in written}
+    kept = [d for d in load(path) if _is_test_link(d) or (d["requirement"], d["parent"]) not in pairs_]
+    _write(path, kept + written, undone(path))
+    return written
+
+
+def _entry(requirement: str, parent: str, decision: str, by: str, note: str = "", score: float | None = None,
+           today: str | None = None, **extra) -> dict:
     if decision not in (CONFIRMED, REJECTED):
         raise ValueError(f"decision must be {CONFIRMED} or {REJECTED}")
     if requirement == parent:
@@ -101,9 +123,7 @@ def record(path: Path | str, requirement: str, parent: str, decision: str, by: s
              "at": today or _dt.date.today().isoformat(), "note": note}
     if score is not None:
         entry["score"] = round(float(score), 3)
-    kept = [d for d in load(path) if _is_test_link(d) or (d["requirement"], d["parent"]) != (requirement, parent)]
-    _write(path, kept + [entry], undone(path))
-    return entry
+    return {**entry, **{k: v for k, v in extra.items() if v not in (None, "")}}
 
 
 def record_verifies(path: Path | str, test_case: str, requirement: str, decision: str, by: str,
@@ -138,6 +158,18 @@ def remove(path: Path | str, requirement: str, parent: str, by: str = "", today:
     return was
 
 
+def remove_batch(path: Path | str, batch: str, by: str = "", today: str | None = None) -> list[dict]:
+    """Take back every decision that still stands from an automatic batch. A pair an SE has decided since
+    is no longer the batch's and is left alone. Returns the decisions taken back."""
+    was = [d for d in load(path) if d.get("batch") == batch]
+    if not was:
+        return []
+    kept = [d for d in load(path) if d.get("batch") != batch]
+    stamp = {"undone_by": by, "undone_at": today or _dt.date.today().isoformat()}
+    _write(path, kept, undone(path) + [{**d, **stamp} for d in was])
+    return was
+
+
 def _write(path: Path | str, decisions: list[dict], taken_back: list[dict] | tuple = ()) -> None:
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -165,9 +197,12 @@ def apply(vertices: list, edges: list, decisions: list[dict]) -> list[tuple[str,
             continue
         props = by_id[child].props
         props["traces_to"] = list(dict.fromkeys([*(props.get("traces_to") or []), parent]))
-        props["traces_confirmed_by_se"] = list(dict.fromkeys([*(props.get("traces_confirmed_by_se") or []), parent]))
-        edges.append(Edge(child, parent, "TRACES_TO", {"origin": "se_decision", "by": d.get("by", ""),
-                                                        "at": str(d.get("at", ""))}))
+        auto = d.get("origin") == "auto"                          # linked automatically, not decided by an SE
+        key = "traces_linked_automatically" if auto else "traces_confirmed_by_se"
+        props[key] = list(dict.fromkeys([*(props.get(key) or []), parent]))
+        edges.append(Edge(child, parent, "TRACES_TO", {"origin": "auto" if auto else "se_decision", "by": d.get("by", ""),
+                                                        "at": str(d.get("at", "")),
+                                                        **({"batch": d.get("batch", ""), "score": d.get("score")} if auto else {})}))
         applied.append((child, parent))
     tests = {v.eid: v for v in vertices if v.label == "TestCase"}
     for (test, requirement), d in sorted(latest_verifies(decisions).items()):

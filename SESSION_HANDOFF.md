@@ -47,6 +47,18 @@ Branch `feature/word-diagrams-endpoint-failover` (not merged).
   after the sentence (`_id_only`), on a labelled line below, and in a table's requirement cell or an id column
   with an unknown heading. Fixture `tests/fixtures/word/requirements_loose.doc` (+ `make_loose_requirements.py`);
   tests `tests/test_find_requirements.py`. `restructure` CLI output shows the new layout names.
+- **Automatic linking** (`trace_work.auto_link`): for each untraced requirement the best of its two top
+  candidates is linked when it passes `RULES[level]` (score, margin over the runner-up, and for strict/standard
+  a shared fact: a number both state, same subsystem, or `branches()`: the requirement's subsystem is part of
+  the System/Subsystem the candidate is allocated to). Recorded with `td.record_many` as `confirmed`, `origin:
+  auto`, `batch: auto-YYYYMMDD-HHMMSS`, `rule`; `td.apply` marks the edge `origin: auto` and lists it under
+  `traces_linked_automatically` (counted by `load_traceability`). `measure()` hides document-stated parents and
+  reports precision/reach; `describe()` puts it in the task outcome. `undo_batch` / `td.remove_batch` take a batch
+  back except pairs an SE re-decided. Task kind `autolink` (payload `only`, `level`, `preview`), CLI `traces
+  autolink|undo-batch`, `POST /api/traces/undo-batch`, page options `autolink-preview` / `autolink` with
+  `#tf-level`. With the stand-in embedder the sample baseline links nothing at strict/standard and measures 50%
+  at loose; the real model was not run here. A page-wide `[hidden] { display: none !important }` was added
+  (labels and chips with their own display ignored `hidden`).
 - **Suggested traces are a job with decisions and undo**: task kind `traces` (`tasks.KINDS`; payload `only`, `k`,
   `min_score`; worker handler `_suggest_traces` -> `esamkit/trace_work.run_task`). `esamkit/trace_work.py` is
   shared by the CLI (`crew/traces_admin.py`, new `traces undo`), the worker and the Cockpit: `make_suggestions`,

@@ -332,7 +332,7 @@ footer { color: var(--ink-2); font-size: 12px; }
 .decide + .decide { margin-top: 10px; }
 .decide h3 { margin: 0; font: 600 14px var(--f-display); letter-spacing: 0.02em; }
 .decide .meta { color: var(--ink-2); font-size: 12.5px; }
-#traces-count[hidden] { display: none; }
+[hidden] { display: none !important; }   /* an element's own display rule must not bring a hidden one back */
 .trace { border: 1px solid var(--line, #d8dde3); border-radius: 8px; padding: 10px 12px; margin-top: 10px; display: grid; gap: 6px; }
 .trace .head { font-size: 13px; } .trace .cand { display: grid; grid-template-columns: 1fr auto; gap: 4px 12px; align-items: start; padding-top: 6px; border-top: 1px dashed var(--line, #d8dde3); }
 .trace .cand .why { font-size: 12px; color: var(--ink-2); } .trace .cand .acts { display: flex; gap: 6px; align-items: center; white-space: nowrap; }
@@ -509,11 +509,19 @@ footer { color: var(--ink-2); font-size: 12px; }
                   <option value="review">Review a document for ingestion</option>
                   <option value="author">Draft an SRS from a brief</option>
                   <option value="traces">Suggest traces for requirements with no parent</option>
+                  <option value="autolink-preview">Preview automatic linking (links nothing)</option>
+                  <option value="autolink">Link requirements automatically (clear cases)</option>
                   <option value="env">Check the environment</option>
                 </select></label>
               <label id="tf-arg-label"><span id="tf-arg-name">Question</span>
                 <textarea id="tf-question" placeholder="Which brake requirements have no test?"></textarea>
                 <select id="tf-file" hidden></select></label>
+              <label id="tf-level-label" hidden>How sure a link has to be
+                <select id="tf-level">
+                  <option value="strict">Strict: a high score, far ahead of the next, and a shared fact</option>
+                  <option value="standard" selected>Standard: a good score, ahead of the next, and a shared fact</option>
+                  <option value="loose">Loose: a fair score, just ahead of the next</option>
+                </select></label>
               <label>Your name <input type="text" id="tf-by" autocomplete="name" placeholder="e.g. A. Engineer"></label>
               <div class="row2"><button class="btn primary" type="submit" id="tf-submit">Queue task</button>
                 <span class="msg" id="tf-msg" role="status"></span></div>
@@ -1468,7 +1476,10 @@ function renderDetails() {
     const reqItem = (id) => h("li", {}, nodeLink(id), " ", h("span.note", {}, M.byId.get(id)?.props.name || ""));
     parts.push(h("h4", {}, "Level"), h("p", {}, h("span.chip.t-req", {}, LEVELS[lv].code), " ", LEVELS[lv].name,
       h("span.note", {}, " (" + ({ document: "its document says so: an SSDD states system requirements, an SRS software requirements", id: "from its id", stated: "stated on its Level: line", wording: "from the subject of its \"shall\"", assumed: "assumed: neither stated nor clear from its wording" }[v.props.level_source] || "not recorded; reload the graph") + ")")));
-    if (up.length) parts.push(h("h4", {}, "Traces to system requirement"), h("ul", {}, up.map((e) => reqItem(e.to_eid))));
+    // how the trace came about: stated by a document (nothing said), confirmed by an SE, or linked automatically
+    const how = (e) => (e.props?.origin === "auto" ? h("span.note", { title: e.props.batch || "" }, ` · linked automatically${e.props.score != null ? ` (score ${Number(e.props.score).toFixed(2)})` : ""}: undo it under Tasks, Suggested traces`)
+      : e.props?.origin === "se_decision" ? h("span.note", {}, ` · confirmed by ${e.props.by || "an SE"}`) : null);
+    if (up.length) parts.push(h("h4", {}, "Traces to system requirement"), h("ul", {}, up.map((e) => h("li", {}, nodeLink(e.to_eid), " ", h("span.note", {}, M.byId.get(e.to_eid)?.props.name || ""), how(e)))));
     else if (lv === "software" && [...M.byId.values()].some((x) => levelOf(x) === "system"))
       parts.push(h("h4", {}, "Traces to system requirement"), h("p", {}, h("span.state.miss", {}, "none"),
         h("span.note", {}, " A software requirement traces to a system requirement, which an SSDD states: name it on the Traces to: line of either.")));
@@ -1513,7 +1524,7 @@ function renderDetails() {
 
 // ── Tasks tab ────────────────────────────────────────────────────────────────
 let TASKS = null, SNAPSHOT = false, tasksTimer = null;
-const KIND_NAME = { ask: "Question", review: "Review", intake: "Review", approve: "Approval", author: "SRS draft", env: "Environment", traces: "Suggest traces" };
+const KIND_NAME = { ask: "Question", review: "Review", intake: "Review", approve: "Approval", author: "SRS draft", env: "Environment", traces: "Suggest traces", autolink: "Link automatically" };
 const stamp = (iso) => { const d = new Date(iso); return isNaN(d) ? (iso || "") : d.toLocaleString(undefined, { dateStyle: "short", timeStyle: "short" }); };
 const STATE_NAME = { verified: "ingested · health passed", ingested_health_blocked: "ingested · health blocked", ingestion_failed: "ingestion failed" };
 const st = (s) => h("span.st." + (s || "none"), {}, STATE_NAME[s] || (s || "—").replace(/_/g, " "));
@@ -1554,9 +1565,10 @@ async function decideTrace(x, c, decision, msg) {
   const by = whoIs();
   if (!by) { msg.className = "msg bad"; msg.textContent = "Type your name in “Add a task” first: decisions are recorded under it."; $("#tf-by").focus(); return; }
   try {
-    if (decision === "undo") await post("api/traces/undo", { requirement: x.requirement, parent: c.parent, by });
+    if (decision === "undo-batch") await post("api/traces/undo-batch", { batch: x.batch, by });
+    else if (decision === "undo") await post("api/traces/undo", { requirement: x.requirement, parent: c.parent, by });
     else await post("api/traces/decide", { requirement: x.requirement, parent: c.parent, decision, by, note: traceNotes.get(x.requirement) || "" });
-    if (decision !== "undo") traceNotes.delete(x.requirement);
+    if (decision === "confirmed" || decision === "rejected") traceNotes.delete(x.requirement);
     await refreshTasks();
     if (watching) watch();             // a confirmed trace is a link in the graph: draw it
   } catch (e) { msg.className = "msg bad"; msg.textContent = e.message; }
@@ -1590,6 +1602,19 @@ function renderTraces() {
     ? [`Suggestions made `, stamp(X.made_at), `: ${X.suggestions.length} requirement${X.suggestions.length === 1 ? "" : "s"} with no parent, ${X.open} still to decide. `,
        "A new document or a changed graph is not in them: queue “Suggest traces” again to refresh."]
     : "No suggestions yet. Choose “Suggest traces for requirements with no parent” under Add a task: a worker makes them, with the local embedding model (no agent, no chat model)."));
+  // Automatic linking: what a preview found, and the batches made, each of which can be taken back whole.
+  const pct = (m) => (m && m.tested && m.linked ? `Checked on this baseline: of ${m.tested} requirements whose parent a document states, the rule links ${m.linked} and ${m.right} of those are the stated parent (${Math.round(100 * m.precision)}%).`
+    : "The rule could not be checked on this baseline: too few requirements have a stated parent that passes it.");
+  if (X.preview) parts.push(h("div.trace", { id: "autolink-preview" }, h("div.head", {}, h("strong", {}, "Preview of automatic linking"), " ", h("span.note", {}, `${X.preview.level} · ${X.preview.only || "every document"} · `, stamp(X.preview.at))),
+    h("div", {}, `${X.preview.linked} of ${X.preview.untraced} requirements with no parent would be linked; ${X.preview.left} would be left to decide. `, pct(X.preview.measured)),
+    h("div.why", {}, "Nothing was linked. To link them, queue “Link requirements automatically” with the same strictness.")));
+  if ((X.batches || []).length) parts.push(h("div.trace", { id: "autolink-batches" }, h("div.head", {}, h("strong", {}, "Linked automatically"), " ",
+      h("span.note", {}, `${X.linked_automatically} link${X.linked_automatically === 1 ? "" : "s"} stand. They count as traces; each is marked as automatic and can be undone, one by one below or a batch at a time.`)),
+    ...X.batches.map((b) => { const msg = h("span.msg", { role: "status" }); return h("div.cand", { "data-batch": b.batch },
+      h("div", {}, h("span.mono", {}, b.batch), " ", h("span.note", {}, `${b.level || ""} · by ${b.by || "—"} · ${b.at}`),
+        h("div.why", {}, b.standing ? `${b.linked} linked, ${b.standing} still stand` : `${b.linked} linked, all taken back`)),
+      h("div.acts", {}, b.standing && !SNAPSHOT ? h("button.btn.small.danger", { type: "button", title: "Take every link of this batch out of the graph again",
+        on: { click: () => decideTrace(b, {}, "undo-batch", msg) } }, `Undo batch (${b.standing})`) : null, msg)); })));
   parts.push(...open.slice(0, tracesShown).map(traceCard));
   if (open.length > tracesShown) parts.push(h("div.row2", {}, h("button.btn.small", { type: "button", on: { click: () => { tracesShown += 8; renderTraces(); } } },
     `Show ${Math.min(8, open.length - tracesShown)} more`), h("span.note", {}, `${open.length - tracesShown} more to decide`)));
@@ -1598,7 +1623,7 @@ function renderTraces() {
     h("div.scroll", {}, h("table.decisions", {},
       h("thead", {}, h("tr", {}, ...["Decision", "Requirement", "Parent", "By", "Note", ""].map((c) => h("th", {}, c)))),
       h("tbody", {}, X.decisions.map((d) => { const msg = h("span.msg", { role: "status" }); return h("tr", { "data-pair": d.requirement + ">" + d.parent },
-        h("td", {}, h("span.st." + (d.decision === "confirmed" ? "verified" : "rejected"), {}, d.decision)),
+        h("td", {}, h("span.st." + (d.decision === "confirmed" ? "verified" : "rejected"), { title: d.batch || "" }, d.origin === "auto" ? "linked automatically" : d.decision)),
         h("td.mono", {}, d.requirement), h("td.mono", {}, d.parent),
         h("td", {}, h("div.who", {}, d.by || "—", h("small", {}, d.at || ""))),
         h("td", {}, d.note ? h("q", {}, d.note) : h("span.note", {}, "—")),
@@ -1687,7 +1712,8 @@ function renderTasks() {
   }
 
   const hasLog = (id) => !!id && T.runs.some((r) => r.run_id === id && r.files.includes("terminal.html"));
-  const what = (t) => t.payload.question || t.payload.file || t.payload.brief || t.payload.run || (t.kind === "traces" ? (t.payload.only || "every document") : "");
+  const what = (t) => t.payload.question || t.payload.file || t.payload.brief || t.payload.run || (t.kind === "traces" ? (t.payload.only || "every document")
+    : t.kind === "autolink" ? `${t.payload.preview ? "preview · " : ""}${t.payload.level} · ${t.payload.only || "every document"}` : "");
   renderTraces();
   $("#task-table").replaceChildren(
     h("thead", {}, h("tr", {}, ...["#", "Status", "Task", "", "Added", "Outcome", ""].map((c) => h("th", {}, c)))),
@@ -1754,10 +1780,12 @@ function alertRow(e) { const m = $("#tf-msg"); m.className = "msg bad"; m.textCo
 function fillFiles(kind) {
   const isFile = kind === "review" || kind === "author";
   $("#tf-question").hidden = kind !== "ask";
-  $("#tf-file").hidden = !isFile && kind !== "traces";
+  const linking = kind === "traces" || kind.startsWith("autolink");
+  $("#tf-file").hidden = !isFile && !linking;
+  $("#tf-level-label").hidden = !kind.startsWith("autolink");
   $("#tf-arg-label").hidden = kind === "env";
-  $("#tf-arg-name").textContent = kind === "ask" ? "Question" : kind === "review" ? "Document (inbox or staged)" : kind === "traces" ? "Requirements of" : "Brief";
-  if (kind === "traces") {       // every document, or the requirements of one
+  $("#tf-arg-name").textContent = kind === "ask" ? "Question" : kind === "review" ? "Document (inbox or staged)" : linking ? "Requirements of" : "Brief";
+  if (linking) {                 // every document, or the requirements of one
     const docs = (TASKS && TASKS.choices.requirement_documents) || [];
     $("#tf-file").replaceChildren(h("option", { value: "" }, "every document"), ...docs.map((d) => h("option", { value: d }, d)));
   }
@@ -1774,7 +1802,9 @@ $("#task-form").addEventListener("submit", async (e) => {
   const kind = $("#tf-kind").value, msg = $("#tf-msg");
   const arg = kind === "ask" ? $("#tf-question").value : kind === "env" ? "" : $("#tf-file").value;      // traces: "" = every document
   try {
-    const r = await post("api/tasks", { kind, arg, by: whoIs() });
+    const r = await post("api/tasks", kind.startsWith("autolink")
+      ? { kind: "autolink", arg, by: whoIs(), level: $("#tf-level").value, preview: kind === "autolink-preview" }
+      : { kind, arg, by: whoIs() });
     msg.className = "msg good"; msg.textContent = `Task ${r.id} queued.`;
     if (kind === "ask") $("#tf-question").value = "";
     refreshTasks();

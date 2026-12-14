@@ -23,6 +23,7 @@ def bench(tmp_path, monkeypatch):
     graph.edges = list(base.edges)
     load_traceability(graph, base, settings.documents_dir)
     monkeypatch.setattr(trace_work, "SUGGESTIONS", tmp_path / "suggestions.json")
+    monkeypatch.setattr(trace_work, "PREVIEW", tmp_path / "autolink_preview.json")
     return graph, dataclasses.replace(settings, trace_decisions_yaml=tmp_path / "decisions.yaml")
 
 
@@ -104,7 +105,9 @@ def test_a_decision_that_cannot_stand_is_refused_with_the_reason(bench):
 
 def test_the_overview_the_cockpit_draws(bench):
     graph, s = bench
-    assert trace_work.overview(s) == {"made_at": None, "suggestions": [], "open": 0, "decisions": [], "undone": 0}
+    empty = trace_work.overview(s)
+    assert {k: empty[k] for k in ("made_at", "suggestions", "open", "decisions", "undone", "batches", "preview", "linked_automatically")} == {
+        "made_at": None, "suggestions": [], "open": 0, "decisions": [], "undone": 0, "batches": [], "preview": None, "linked_automatically": 0}
     trace_work.run_task({"min_score": 0.0}, graph, s, embed)
     saved = trace_work.saved()
     first, second = saved[0], saved[1]
@@ -156,3 +159,176 @@ def test_a_decision_made_elsewhere_refreshes_the_tab(bench):
     trace_work.decide(graph, s, x["requirement"], x["candidates"][0]["parent"], td.CONFIRMED, "ana")
     assert len({before, made, version._traces(s)}) == 3            # each step changes what the page watches
     assert '"traces": _traces(s)' in (PROJECT_ROOT / "cockpit" / "version.py").read_text()
+
+
+# ── Linking automatically ────────────────────────────────────────────────────
+
+def clear(graph):
+    """A stand-in embedder under which every untraced requirement has one candidate far ahead of the rest:
+    its text is given the same vector as one system requirement of its own branch."""
+    reqs = trace_work.requirements_in(graph)
+    above = trace_work.branches(graph)
+    system = sorted(i for i, p in reqs.items() if p["level"] == "system")
+    axis = {u: n for n, u in enumerate(system)}
+
+    def target(i):
+        mine = reqs[i].get("subsystem")
+        return next((u for u in system if reqs[u].get("subsystem") in above.get(mine, ())), system[0])
+    by_text = {reqs[i]["text"]: (axis[i] if i in axis else axis[target(i)], i in axis) for i in reqs}
+
+    def embed_(texts):
+        out = []
+        for t in texts:
+            k, is_parent = by_text[t]
+            v = [0.02] * len(system)
+            v[k] = 1.0
+            out.append(v)
+        return out
+    return embed_, target
+
+
+def test_clear_cases_are_linked_as_one_batch_and_count_as_traces(bench):
+    graph, s = bench
+    embed_, target = clear(graph)
+    untraced = [x["requirement"] for x in trace_work._ranked(trace_work.requirements_in(graph), s, embed_, None, set())]
+    assert untraced
+    res = trace_work.auto_link(graph, s, embed_, "loose", by="T. Witt")
+    assert res["linked"] == len(untraced) and res["left"] == 0 and res["batch"].startswith("auto-") and not res["dry_run"]
+    for x in res["links"]:
+        made = link(graph, x["requirement"], x["parent"])
+        assert x["parent"] == target(x["requirement"]) and len(made) == 1
+        assert made[0].props["origin"] == "auto" and made[0].props["batch"] == res["batch"]       # a link, marked as automatic
+    props = trace_work.requirements_in(graph)[untraced[0]]
+    assert props["traces_linked_automatically"] and not props.get("traces_confirmed_by_se")
+    from esamkit.traceability import without_parent
+    assert not set(untraced) & set(without_parent(trace_work.requirements_in(graph)))             # they count: no longer untraced
+    d = td.load(s.trace_decisions_yaml)[0]
+    assert (d["decision"], d["origin"], d["batch"], d["rule"], d["by"]) == ("confirmed", "auto", res["batch"], "loose", "T. Witt")
+    assert d["note"].startswith("linked automatically (loose): score ")
+    assert trace_work.batches(s) == [{"batch": res["batch"], "at": d["at"], "by": "T. Witt", "level": "loose",
+                                      "linked": len(untraced), "standing": len(untraced)}]
+    assert "linked automatically (loose), batch " + res["batch"] in trace_work.describe(res)
+
+
+def test_a_whole_batch_can_be_undone_and_so_can_one_link(bench):
+    graph, s = bench
+    embed_, _ = clear(graph)
+    before = {(e.from_eid, e.to_eid) for e in graph.edges if e.type == "TRACES_TO"}
+    res = trace_work.auto_link(graph, s, embed_, "loose", by="T. Witt")
+    assert res["linked"] >= 2
+    one = res["links"][0]
+    trace_work.undo(graph, s, one["requirement"], one["parent"], "ana")                        # a single link
+    assert link(graph, one["requirement"], one["parent"]) == []
+    assert trace_work.batches(s)[0]["standing"] == res["linked"] - 1 and trace_work.batches(s)[0]["linked"] == res["linked"]
+    # an SE confirms one of them: it is the SE's now, and undoing the batch leaves it alone
+    kept = res["links"][1]
+    trace_work.decide(graph, s, kept["requirement"], kept["parent"], td.CONFIRMED, "ana", "checked")
+    out = trace_work.undo_batch(graph, s, res["batch"], "ana")
+    assert out["undone"] == res["linked"] - 2
+    assert {(e.from_eid, e.to_eid) for e in graph.edges if e.type == "TRACES_TO"} == before | {(kept["requirement"], kept["parent"])}
+    assert link(graph, kept["requirement"], kept["parent"])[0].props["origin"] == "se_decision"
+    assert trace_work.batches(s)[0]["standing"] == 0
+    with pytest.raises(LookupError, match="no link of batch"):
+        trace_work.undo_batch(graph, s, res["batch"], "ana")
+    # after the undo the requirements are untraced again and can be linked anew
+    again = trace_work.auto_link(graph, s, embed_, "loose", by="T. Witt")
+    assert again["linked"] == res["linked"] - 1
+
+
+def test_what_is_not_clear_is_left_for_an_se(bench):
+    graph, s = bench
+    reqs = trace_work.requirements_in(graph)
+    res = trace_work.auto_link(graph, s, embed, "standard", by="T. Witt")                      # a model that cannot tell them apart
+    assert res["linked"] == 0 and res["batch"] is None and res["left"] == res["untraced"] > 0
+    assert td.load(s.trace_decisions_yaml) == [] and not any(e.props.get("origin") == "auto" for e in graph.edges)
+    assert all(x["why_not"] for x in res["left_examples"])
+    assert "no requirement was clear enough to link automatically (standard)" in trace_work.describe(res)
+    # each condition is one that can fail
+    found = [{"requirement": "A", "candidates": [{"parent": "P", "score": 0.9, "reasons": ["similar wording (0.90)", "both state 15 ms"]},
+                                                 {"parent": "Q", "score": 0.3, "reasons": []}]}]
+    assert trace_work.pick(found, trace_work.RULES["strict"])[0][0]["parent"] == "P"
+    for change, why in (({"score": 0.65}, "under 0.70"), ({"second": 0.8}, "ahead of the next"), ({"reasons": ["similar wording (0.90)", "shared terms: brake"]}, "share no number")):
+        f = [{"requirement": "A", "candidates": [{**found[0]["candidates"][0], **{k: v for k, v in change.items() if k != "second"}},
+                                                 {"parent": "Q", "score": change.get("second", 0.3), "reasons": []}]}]
+        links, rest = trace_work.pick(f, trace_work.RULES["strict"])
+        assert links == [] and why in rest[0]["why_not"][0]
+    assert trace_work.pick([{"requirement": "A", "candidates": [{"parent": "P", "score": 0.55, "reasons": ["similar wording (0.55)"]}]}],
+                           trace_work.RULES["loose"])[0]                                        # loose asks for no shared fact
+    with pytest.raises(ValueError, match="one of strict, standard, loose"):
+        trace_work.rule_of("reckless")
+    assert reqs
+
+
+def test_a_preview_links_nothing_and_measures_the_rule_on_this_baseline(bench):
+    graph, s = bench
+    embed_, _ = clear(graph)
+    edges = len(graph.edges)
+    res = trace_work.auto_link(graph, s, embed_, "loose", dry_run=True)
+    assert res["dry_run"] and res["linked"] > 0 and res["batch"] is None
+    assert len(graph.edges) == edges and td.load(s.trace_decisions_yaml) == []               # nothing was linked
+    assert trace_work.preview()["linked"] == res["linked"] and trace_work.overview(s)["preview"]["level"] == "loose"
+    assert trace_work.describe(res).startswith(f"PREVIEW (loose): {res['linked']} of {res['untraced']}") and "Nothing was linked." in trace_work.describe(res)
+    # the measurement hides the parents the documents state and sees whether the rule finds them again
+    m = res["measured"]
+    assert m["tested"] >= 10 and m["linked"] <= m["tested"] and m["right"] <= m["linked"]
+    assert m["precision"] == round(m["right"] / m["linked"], 3) and m["reach"] == round(m["linked"] / m["tested"], 3)
+    assert f"the same rule links {m['linked']} and {m['right']} of those are the stated parent" in trace_work.describe(res)
+    # links made by a decision are not counted as "stated by a document"
+    trace_work.auto_link(graph, s, embed_, "loose", by="T. Witt")
+    assert trace_work.measure(trace_work.requirements_in(graph), embed_, trace_work.RULES["loose"], trace_work.branches(graph))["tested"] == m["tested"]
+
+
+def test_autolink_is_a_kind_of_task(bench):
+    graph, s = bench
+    embed_, _ = clear(graph)
+    assert "autolink" in tasks.KINDS
+    out = trace_work.run_autolink_task({"only": "", "level": "loose", "preview": True}, graph, s, embed_, by="T. Witt")
+    assert out["ok"] and out["outcome"].startswith("PREVIEW (loose)") and out["result"]["dry_run"] and out["result"]["batch"] is None
+    out = trace_work.run_autolink_task({"only": "", "level": "loose", "preview": False}, graph, s, embed_, by="T. Witt")
+    assert out["ok"] and out["result"]["batch"] and out["result"]["linked"] > 0 and "To take the batch back" in out["outcome"]
+    assert trace_work.saved() == []                                    # the suggestions were refreshed: nothing is left to decide
+    trace_work.undo_batch(graph, s, out["result"]["batch"], "T. Witt")
+    with pytest.raises(ValueError, match="say who starts"):
+        trace_work.auto_link(graph, s, embed_, "loose", by=" ")     # a batch is always under a name
+
+
+def test_the_command_line_links_and_undoes_a_batch(bench, capsys, monkeypatch):
+    from crew import traces_admin
+    graph, s = bench
+    embed_, _ = clear(graph)
+    a = args("autolink")
+    a.level, a.dry_run = "loose", True
+    assert traces_admin.run(a, graph, s, embed=embed_) == 0
+    out = capsys.readouterr().out
+    assert "Rule (loose): score at least 0.50, at least 0.05 ahead of the next candidate." in out and "PREVIEW" in out
+    a.dry_run = False
+    assert traces_admin.run(a, graph, s, embed=embed_) == 0
+    batch = trace_work.batches(s)[0]["batch"]
+    assert f"batch {batch}" in capsys.readouterr().out
+    assert traces_admin.run(args("decisions"), graph, s) == 0 and f"[{batch}]" in capsys.readouterr().out
+    assert traces_admin.run(args("undo-batch", batch), graph, s) == 0 and "Undone: batch" in capsys.readouterr().out
+    assert traces_admin.run(args("undo-batch", batch), graph, s) == 1
+
+
+def test_the_branch_of_the_baseline_counts_as_a_shared_fact(bench):
+    graph, s = bench
+    above, reqs = trace_work.branches(graph), trace_work.requirements_in(graph)
+    assert above["SUB-BRK-ECU"] == {"SYS-SUSP"} and "VAR-001" not in above["SUB-BRK-ECU"]      # the variant holds everything: it says nothing
+    brake = next(i for i, p in reqs.items() if p["level"] == "software" and p["subsystem"] == "SUB-BRK-ECU")
+    cluster = next(i for i, p in reqs.items() if p["level"] == "software" and p["subsystem"] != "SUB-BRK-ECU"
+                   and "SYS-SUSP" not in above.get(p["subsystem"], ()))
+    parent = next(i for i, p in reqs.items() if p["level"] == "system" and p["subsystem"] == "SYS-SUSP")
+    found = [{"requirement": r, "candidates": [{"parent": parent, "score": 0.9, "reasons": ["similar wording (0.90)"]}]} for r in (brake, cluster)]
+    links, rest = trace_work.pick(found, trace_work.RULES["standard"], reqs, above)
+    assert [x["requirement"] for x in links] == [brake] and links[0]["evidence"] == [f"SUB-BRK-ECU is part of SYS-SUSP, which {parent} is allocated to"]
+    assert [x["requirement"] for x in rest] == [cluster] and "no branch of the baseline" in rest[0]["why_not"][0]   # another system's requirement: not linked unasked
+
+
+def test_the_cockpit_offers_automatic_linking_and_batch_undo():
+    assert '<option value="autolink">Link requirements automatically (clear cases)</option>' in PAGE
+    assert '<option value="autolink-preview">Preview automatic linking (links nothing)</option>' in PAGE and 'id="tf-level"' in PAGE
+    assert 'post("api/traces/undo-batch", { batch: x.batch, by })' in PAGE and "`Undo batch (${b.standing})`" in PAGE
+    assert '"linked automatically"' in PAGE and "Preview of automatic linking" in PAGE
+    app = (PROJECT_ROOT / "cockpit" / "app.py").read_text()
+    assert '@app.post("/api/traces/undo-batch")' in app and 'elif kind == "autolink":' in app
+    assert '"autolink": lambda t: _suggest_traces(t, auto=True)' in (PROJECT_ROOT / "crew" / "main.py").read_text()

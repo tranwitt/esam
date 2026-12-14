@@ -697,17 +697,22 @@ def _handlers() -> dict:
         "ask": lambda t: run(cmd_ask, t, question=t["payload"]["question"]),
         "env": lambda t: run(cmd_env, t, no_network=False),
         "traces": _suggest_traces,
+        "autolink": lambda t: _suggest_traces(t, auto=True),
     }
 
 
-def _suggest_traces(task: dict) -> dict:
+def _suggest_traces(task: dict, auto: bool = False) -> dict:
     """A `traces` task: make the suggestions (esamkit/trace_work.py). No agent, no chat model, no run folder.
-    The SE confirms or rejects each one afterwards, in the Cockpit or with `crew.main traces`."""
+    The SE confirms or rejects each one afterwards, in the Cockpit or with `crew.main traces`.
+    An `autolink` task (`auto`) links the clear cases as one batch, under the name of who queued it."""
     from esamkit import trace_work
     from esamkit.environment import load_profile, settings_for
     from esamkit.factory import get_embedder, get_graph_store
     s = settings_for(load_profile(task["environment"] or None))
-    return trace_work.run_task(task["payload"], get_graph_store(s), s, get_embedder(s).embed_documents)
+    graph, embed = get_graph_store(s), get_embedder(s).embed_documents
+    if auto:
+        return trace_work.run_autolink_task(task["payload"], graph, s, embed, by=task["created_by"])
+    return trace_work.run_task(task["payload"], graph, s, embed)
 
 
 def cmd_tasks(args) -> int:
@@ -718,10 +723,11 @@ def cmd_tasks(args) -> int:
         if not args.rest or args.rest[0] not in KINDS:
             sys.exit(f"tasks add <kind> ...: kind is one of {', '.join(KINDS)}")
         args.kind, arg = args.rest[0], " ".join(args.rest[1:])
-        if not arg and args.kind not in ("env", "traces"):
+        if not arg and args.kind not in ("env", "traces", "autolink"):
             sys.exit(f"tasks add {args.kind} needs its argument (a file, brief, run id or question)")
         payload = {"review": lambda: {"file": arg, "set": args.set or []}, "author": lambda: {"brief": arg},
                    "ask": lambda: {"question": arg}, "env": lambda: {}, "traces": lambda: {"only": arg, "k": 3, "min_score": 0.3},
+                   "autolink": lambda: {"only": arg, "level": args.level, "preview": args.preview},
                    "approve": lambda: {"run": arg, "note": args.note,
                                        "against_recommendation": args.against_recommendation}}[args.kind]()
         for key in ("file", "brief"):
@@ -847,6 +853,9 @@ def main() -> None:
                     help="clear: also start task numbers again (the next task is 1 when none is left in the list)")
     tk.add_argument("--set", action="append", metavar="KEY=VALUE")
     tk.add_argument("--against-recommendation", action="store_true")
+    tk.add_argument("--level", choices=["strict", "standard", "loose"], default="standard",
+                    help="add autolink: how sure a candidate has to be to be linked without asking")
+    tk.add_argument("--preview", action="store_true", help="add autolink: only say what would be linked")
     w = add("worker", cmd_worker, "process the task list")
     w.add_argument("--once", action="store_true", help="one task, then stop")
     w.add_argument("--drain", action="store_true", help="stop when the list is empty")

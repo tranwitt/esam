@@ -67,7 +67,7 @@ def _runs(folder: Path) -> str:
 def _traces(s: Settings) -> str:
     """The suggested traces and the SE's decisions on them (the Tasks tab's Suggested traces panel)."""
     from esamkit import trace_work
-    return _digest(_file(trace_work.SUGGESTIONS), _file(s.trace_decisions_yaml))
+    return _digest(_file(trace_work.SUGGESTIONS), _file(trace_work.PREVIEW), _file(s.trace_decisions_yaml))
 
 
 def version_of(graph, dsn: str, s: Settings = default_settings) -> dict:
