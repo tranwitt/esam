@@ -77,3 +77,118 @@ def test_an_error_that_would_repeat_anywhere_is_raised_as_it_is():
     with pytest.raises(ValueError):
         llm.call([{"role": "user", "content": "hi"}])
     assert made["fallback 1"].calls == 0
+
+
+# ── The run's budget: model calls and tokens for the whole run ──────────────
+
+def test_the_budget_counts_calls_and_tokens_for_the_whole_run():
+    from crew.llm import BudgetExceeded, RunBudget
+
+    made = {}
+
+    def make(route):
+        made[route.name] = Inner(route)
+        return made[route.name]
+
+    budget = RunBudget(max_calls=3, max_tokens=25)
+    llm = FailoverLLM.over([A], make=make, budget=budget, log=lambda *_: None)
+    llm.call([{"role": "user", "content": "1"}])
+    llm.call([{"role": "user", "content": "2"}])
+    assert budget.summary() == {"calls": 2, "max_calls": 3, "tokens": 20, "max_tokens": 25}
+    llm.call([{"role": "user", "content": "3"}])            # 20 < 25 tokens: allowed, now 30
+    with pytest.raises(BudgetExceeded, match="3 model calls"):
+        llm.call([{"role": "user", "content": "4"}])
+    assert made["primary"].calls == 3                       # the refused call never reached the endpoint
+
+    tokens = RunBudget(max_calls=10, max_tokens=15)
+    llm = FailoverLLM.over([A], make=Inner, budget=tokens, log=lambda *_: None)
+    llm.call([]), llm.call([])
+    with pytest.raises(BudgetExceeded, match="15 tokens, with 20 used"):
+        llm.call([])
+
+
+def test_a_fallback_retry_is_one_call():
+    from crew.llm import RunBudget
+
+    def make(route):
+        return Inner(route, EndpointError(route.base_url, 503, "down") if route is A else None)
+
+    budget = RunBudget(max_calls=1)
+    llm = FailoverLLM.over([A, B], cooldown=60, make=make, budget=budget, log=lambda *_: None)
+    assert llm.call([]) == "answer from fallback 1"
+    assert budget.calls == 1
+
+
+def test_limits_come_from_the_profile_or_the_environment(monkeypatch):
+    from crew.llm import RunBudget
+
+    profile = {"limits": {"max_llm_calls_per_run": 60, "max_tokens_per_run": 400000}}
+    monkeypatch.delenv("ESAM_MAX_LLM_CALLS", raising=False)
+    monkeypatch.delenv("ESAM_MAX_TOKENS_PER_RUN", raising=False)
+    assert (RunBudget.from_profile(profile).max_calls, RunBudget.from_profile(profile).max_tokens) == (60, 400000)
+    monkeypatch.setenv("ESAM_MAX_LLM_CALLS", "5")
+    assert RunBudget.from_profile(profile).max_calls == 5
+    assert RunBudget.from_profile({}).max_tokens is None                 # no limits: no budget
+    assert isinstance(build_llm([A], budget=RunBudget(max_calls=5)), FailoverLLM)   # one route, but budgeted
+
+
+def test_a_crew_stops_when_the_budget_runs_out(monkeypatch):
+    from crewai import Agent, Crew, Process, Task
+
+    from crew.llm import BudgetExceeded, RunBudget
+    from esamkit.environment import apply_telemetry
+
+    # A real crew, with a stand-in model: CrewAI's telemetry and trace offer off, as in every ESAM run.
+    for name in ("CREWAI_DISABLE_TELEMETRY", "CREWAI_TRACING_ENABLED", "OTEL_SDK_DISABLED"):
+        monkeypatch.setenv(name, "")
+    apply_telemetry({"telemetry": {"crewai": "off"}})
+
+    class ReAct(Inner):
+        def call(self, messages, **kw):
+            self.calls += 1
+            return "Thought: I know it.\nFinal Answer: done"
+
+        def supports_function_calling(self):
+            return False
+
+    budget = RunBudget(max_calls=1)
+    llm = FailoverLLM.over([A], make=ReAct, budget=budget, log=lambda *_: None)
+    agent = Agent(role="r", goal="g", backstory="b", llm=llm, verbose=False, max_iter=5)
+    tasks = [Task(description=d, expected_output="x", agent=agent) for d in ("one", "two")]
+    with pytest.raises(BudgetExceeded):
+        Crew(agents=[agent], tasks=tasks, process=Process.sequential, verbose=False).kickoff()
+    assert budget.calls == 1
+
+
+def test_a_stopped_run_is_recorded_and_says_so(tmp_path):
+    from crew import main
+    from crew.llm import BudgetExceeded, RunBudget
+
+    class Ledger:
+        def __init__(self):
+            self.rows = []
+
+        def record(self, kind, **kw):
+            self.rows.append((kind, kw))
+
+    class Workbench:
+        def __init__(self):
+            self.state, self.saved = {}, 0
+
+        def save(self):
+            self.saved += 1
+
+    class Stops:
+        def kickoff(self, inputs):
+            raise BudgetExceeded("the run reached its limit of 2 model calls")
+
+    budget = RunBudget(max_calls=2)
+    budget.calls = 2
+    crew = type("C", (), {"llm": FailoverLLM.over([A], make=Inner, budget=budget, log=lambda *_: None),
+                          "pipeline_crew": lambda self, *a: Stops()})()
+    ledger, wb = Ledger(), Workbench()
+    out = main.kickoff(crew, "author", wb, tmp_path, ledger, {})
+    assert out.startswith("STOPPED: the run reached its limit of 2 model calls")
+    assert wb.state["stopped"].startswith("the run reached") and wb.saved == 1
+    run = [kw for kind, kw in ledger.rows if kind == "run"][0]
+    assert run["detail"]["stopped"].startswith("the run reached") and run["detail"]["budget"]["calls"] == 2

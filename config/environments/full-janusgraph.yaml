@@ -67,9 +67,11 @@ telemetry:
   crewai: off
   crew_memory: off
 
+# For one whole run: every agent and task together. A run that reaches either
+# limit stops and is recorded as stopped (crew/llm.py, RunBudget).
 limits:
-  max_llm_calls_per_run: 40
-  max_tokens_per_run: 200000
+  max_llm_calls_per_run: 40          # ESAM_MAX_LLM_CALLS overrides it
+  max_tokens_per_run: 200000          # ESAM_MAX_TOKENS_PER_RUN overrides it
 
 usage:
   sink: database

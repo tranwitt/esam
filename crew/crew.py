@@ -16,6 +16,7 @@ from esamkit.environment import load_profile, resolve, role_routes
 from esamkit.usage import UsageLedger
 
 from .custom_tools import TOOLS, InspectEnvironmentTool, Workbench
+from .llm import RunBudget
 
 CONFIG = Path(__file__).parent / "config"
 
@@ -24,24 +25,24 @@ def _yaml(name: str) -> dict:
     return yaml.safe_load((CONFIG / name).read_text())
 
 
-def role_llm(profile: dict, role: str):
-    """A CrewAI model for one of the profile's roles, with its API (`api:`) and
-    its fallbacks (crew/llm.py). None when the role is not configured."""
+def role_llm(profile: dict, role: str, budget=None):
+    """A CrewAI model for one of the profile's roles, with its API (`api:`), its
+    fallbacks and the run's budget (crew/llm.py). None when the role is not configured."""
     from .llm import build_llm
 
     routes = role_routes(profile, role)
     if not routes:
         return None
     cooldown = (profile.get("llm") or {}).get("failover_cooldown_s", default_settings.llm_failover_cooldown)
-    return build_llm(routes, float(cooldown))
+    return build_llm(routes, float(cooldown), budget=budget)
 
 
-def reasoning_llm(profile: dict):
+def reasoning_llm(profile: dict, budget=None):
     """The profile's reasoning model (OpenAI on the laptop, the IL5 API
     Gateway on the pilot): what every agent of this crew thinks with."""
     from esamkit.config import env
 
-    llm = role_llm(profile, "reasoning")
+    llm = role_llm(profile, "reasoning", budget)
     if llm is None:  # not configured: the environment check reports it
         role = resolve(profile)["roles"]["reasoning"]
         return LLM(model=f"openai/{role['model']}", base_url=role["base_url"], api_key=env(role["api_key_env"]))
@@ -83,12 +84,15 @@ class EsamCrew:
         self.env_report = env_report
         self.agents_cfg = _yaml("agents.yaml")
         self.tasks_cfg = _yaml("tasks.yaml")
-        self.llm = reasoning_llm(self.profile)
+        # One budget for the whole run: every agent and task of this crew draws on it.
+        self.budget = RunBudget.from_profile(self.profile)
+        self.llm = reasoning_llm(self.profile, self.budget)
 
     def agent(self, name: str, tools: list) -> Agent:
         return Agent(config=self.agents_cfg[name], llm=self.llm, tools=[t.bind(self.ledger, name) for t in tools],
                      memory=False, allow_delegation=False, verbose=True,
-                     max_iter=(self.profile.get("limits") or {}).get("max_llm_calls_per_run", 40))
+                     # A ceiling per agent and task; the run's total is the budget's.
+                     max_iter=self.budget.max_calls or 40)
 
     def task(self, name: str, agent: Agent, context: list[Task] | None = None, output_file: str | None = None) -> Task:
         cfg = dict(self.tasks_cfg[name])
