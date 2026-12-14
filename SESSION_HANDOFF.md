@@ -47,6 +47,12 @@ Branch `feature/word-diagrams-endpoint-failover` (not merged).
   after the sentence (`_id_only`), on a labelled line below, and in a table's requirement cell or an id column
   with an unknown heading. Fixture `tests/fixtures/word/requirements_loose.doc` (+ `make_loose_requirements.py`);
   tests `tests/test_find_requirements.py`. `restructure` CLI output shows the new layout names.
+- **Decision reasons are listed in the Cockpit**: `runs.record_decision(state, decision)` (used by `cmd_approve`
+  and `runs.reject`) sets `state["approval"]` and appends to `state["decisions"]`; `runs.decisions_of` /
+  `summary()["decisions"]` give who, when, which, note, against_recommendation (old runs with only `approval`
+  still list it). The page's `decisionsOf(r)` renders them in Recent runs and on decision cards; approve tasks
+  show `payload.note` in the task list and on the pending card. Before, the page said only "approved by X".
+  Checked in Chrome (`/tmp/ck/reasons.py`, not in the repo). Tests: `tests/test_decision_reasons.py`.
 - **Candidates are converted by default** (`settings.convert_candidates`, `ESAM_CONVERT_CANDIDATES`, default on;
   `review --no-convert-candidates` / `--convert-candidates`; `receive(convert_candidates=None)` follows the
   setting). A converted `weak` statement, or a `prose` one in a document with other requirements, has

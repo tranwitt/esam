@@ -332,6 +332,11 @@ footer { color: var(--ink-2); font-size: 12px; }
 .decide + .decide { margin-top: 10px; }
 .decide h3 { margin: 0; font: 600 14px var(--f-display); letter-spacing: 0.02em; }
 .decide .meta { color: var(--ink-2); font-size: 12.5px; }
+.decided { font-size: 12.5px; color: var(--ink-2); margin-top: 4px; }
+.decided strong { color: var(--ink); }
+.decided[data-decision="rejected"] strong { color: var(--bad, #a33); }
+.reason { font-size: 12.5px; color: var(--ink); margin-top: 2px; white-space: normal; overflow-wrap: anywhere; max-width: 60ch; }
+.reason q { font-style: italic; }
 .links { display: flex; flex-wrap: wrap; gap: 4px 12px; font-size: 12.5px; }
 .links a { color: var(--accent); }
 .form { display: grid; gap: 10px; }
@@ -1529,6 +1534,15 @@ async function post(url, body) {
 // A note being written for a run, and its "against the recommendation" tick, kept while the Tasks tab is drawn
 // again (it is drawn again whenever the task list changes), and dropped once the decision is made.
 const drafts = new Map();
+// The decisions an SE made on a run, each with who, when and the reason given. The reason is shown in full:
+// it is why a document was let in against the reviewer's advice, or kept out.
+function decisionsOf(r) {
+  const made = r.decisions || (r.approval ? [r.approval] : []);
+  return made.map((d) => h("div.decided", { "data-decision": d.decision },
+    h("strong", {}, d.decision === "rejected" ? "Rejected" : "Approved"), d.against_recommendation ? " against the recommendation" : "",
+    " by ", d.by || "—", d.at ? [" · ", stamp(d.at)] : null,
+    h("div.reason", {}, d.note ? ["Reason: ", h("q", {}, d.note)] : h("span.note", {}, "No reason was given."))));
+}
 function decisionCard(r, pending) {
   const draft = drafts.get(r.run_id) || {};
   const keep = () => drafts.set(r.run_id, { note: note.value, against: against.checked });
@@ -1557,12 +1571,14 @@ function decisionCard(r, pending) {
     fileLinks(r),
     r.converted_requirements ? h("p.note", {}, h("strong", {}, `${r.converted_requirements} requirement${r.converted_requirements === 1 ? " was" : "s were"} converted to ESAM's form. `),
       "The document states them in another layout (a table, numbered paragraphs, its own ids); ESAM wrote them in its form, word for word, so they reach the graph. Approving ingests the converted text: read “converted requirements” first.") : null,
+    decisionsOf(r),                                         // an earlier decision on this run, e.g. an approval whose ingest was refused
     r.refusal ? h("p.note", {}, h("strong", {}, "The last ingest was refused: "), r.refusal.reason, ". ",
       r.refusal.undone ? "It was undone: the document is not in the baseline. Fix the cause, then approve again."
                        : "It could NOT be fully undone: " + r.refusal.left.join("; ")) : null,
     disabled ? h("p.note", {}, "Snapshot: decide in the live Cockpit or with crew.main approve / reject.")
     : pending ? h("p.note", { role: "status" }, h("strong", {}, pending.status === "running" ? "Approved: being ingested and verified now" : "Approved: waiting for a worker to ingest and verify it"),
-        ` (task ${pending.id}${pending.payload.against_recommendation ? ", against the recommendation" : ""}). This card goes when it is done; the outcome shows in the list below.`) : [
+        ` (task ${pending.id}${pending.payload.against_recommendation ? ", against the recommendation" : ""}). This card goes when it is done; the outcome shows in the list below.`,
+        pending.payload.note ? h("div.reason", {}, "Reason: ", h("q", {}, pending.payload.note)) : null) : [
       h("div.form", {}, note,
         recommended ? null : h("label", { style: "display:flex;gap:6px;align-items:center" }, against, "Approve against the recommendation (needs a note)")),
       h("div.row2", {},
@@ -1599,7 +1615,9 @@ function renderTasks() {
     h("thead", {}, h("tr", {}, ...["#", "Status", "Task", "", "Added", "Outcome", ""].map((c) => h("th", {}, c)))),
     h("tbody", {}, T.tasks.length ? T.tasks.map((t) => h("tr", {},
       h("td.mono", {}, t.id), h("td", {}, st(t.status)),
-      h("td", {}, h("div.who", {}, h("strong", {}, KIND_NAME[t.kind] || t.kind), h("small", { title: what(t) }, fit(String(what(t)), 60)))),
+      h("td", {}, h("div.who", {}, h("strong", {}, KIND_NAME[t.kind] || t.kind), h("small", { title: what(t) }, fit(String(what(t)), 60))),
+        t.kind === "approve" && (t.payload.note || t.payload.against_recommendation) ? h("div.reason", {},
+          t.payload.against_recommendation ? "Against the recommendation. " : "", t.payload.note ? ["Reason: ", h("q", {}, t.payload.note)] : null) : null),
       h("td", {}, t.priority ? h("span.chip", { title: "priority" }, "P" + t.priority) : ""),
       h("td", {}, h("div.who", {}, stamp(t.created_at), h("small", {}, "by " + (t.created_by || "—")))),
       h("td.outcome", {}, t.outcome || (t.status === "running" ? `running on ${t.worker}` : ""),
@@ -1638,7 +1656,7 @@ function renderTasks() {
         r.undone && r.state !== "undone" ? h("div.note", {}, "undone automatically: not in the baseline") : null,
         r.refusal ? h("div.note", { title: r.refusal.reason }, r.refusal.undone ? "undone: not in the baseline" : "NOT fully undone") : null, r.verdict ? h("div.note", {}, "reviewer: " + r.verdict) : null,
         r.lint ? h("div.note", {}, `lint ${r.lint.errors} errors / ${r.lint.warnings} warnings`) : null,
-        r.approval ? h("div.note", {}, `${r.approval.decision} by ${r.approval.by}`) : null),
+        decisionsOf(r)),
       h("td.mono", {}, r.document || ""),
       h("td", {}, fileLinks(r))))));
 

@@ -416,8 +416,9 @@ def cmd_approve(args) -> int:
     run_id, ledger = state["run_id"], new_run_ledger(state, profile)
     crew = EsamCrew(profile["name"], ledger, report)
     check_tools(crew, "ingest")
-    state["approval"] = {"decision": "approved", "by": args.by, "at": _now(), "note": args.note,
-                         "against_recommendation": state.get("recommendation") != "INGEST"}
+    from esamkit.runs import record_decision
+    record_decision(state, {"decision": "approved", "by": args.by, "at": _now(), "note": args.note,
+                            "against_recommendation": state.get("recommendation") != "INGEST"})
     if getattr(args, "apply_baseline", None) is not None:        # the SE's choice overrides the run's mode
         if args.apply_baseline and not state.get("diagram_baseline"):
             sys.exit("--apply-baseline: this run did not analyse its diagrams. Review the document again with "

@@ -25,6 +25,21 @@ uvicorn cockpit.app:app --port 8080          # then open http://127.0.0.1:8080
 
 The graph must be loaded first (`python lessons/04_graph/load_graph.py`). It already is if you've done lesson 04.
 
+## Decisions and their reasons
+
+Every decision on a run is listed with who made it, when, and the reason they gave, in full:
+
+- **Recent runs** shows it under the run's state: "Approved against the recommendation by T. Witt · …" or
+  "Rejected by …", then `Reason: "…"`. A decision made without a note says "No reason was given."
+- **The task list** shows the reason on an approval's row, and whether it goes against the recommendation.
+- **A decision card** whose approval is queued or running shows the reason too, and a run that is waiting
+  again (its ingest was refused and undone) shows the earlier decision.
+
+A rejection always needs a reason, and so does an approval against the reviewer's recommendation; a plain
+approval may have one. A run can be decided more than once; each decision is kept (`decisions` in the run's
+`state.json`), and the list shows them in order. `crew.main approve --note` and `reject --note` record the
+same thing.
+
 ## It follows changes by itself
 
 The live page does not need reloading. Every few seconds it asks `GET /api/version`, which answers with two
