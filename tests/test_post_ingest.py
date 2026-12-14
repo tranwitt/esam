@@ -347,3 +347,26 @@ def test_graph_reload_applies_confirmed_test_links(pg_dsn, documents):
     edge = next(x for x in g.snapshot()["edges"] if (x["from_eid"], x["to_eid"], x["type"]) == ("TC-BRK-010", "SW-SRS-BRK-010", "VERIFIES"))
     assert edge["props"]["origin"] == "se_decision"
     assert "SW-SRS-BRK-010" not in {r["eid"] for r in g.untested_requirements()}
+
+
+# ── After an approved ingest ─────────────────────────────────────────────────
+
+def test_the_analysis_runs_after_an_ingest_and_never_fails_it(documents, tmp_path):
+    from crew import main
+
+    s = documents
+    base = load_baseline(s.baseline_yaml)
+    g = Graph(list(base.vertices))
+    g.edges = list(base.edges)
+    load_traceability(g, base, s.documents_dir)
+    wb = type("WB", (), {"graph": g, "emb": type("E", (), {"embed_documents": staticmethod(embed)})(), "s": s})()
+    state = {"entry": {"id": "STD-BRK-001"}, "state": "ingested_health_blocked"}
+    assert "ingested_health_blocked" in main.INGESTED and "verified" in main.INGESTED
+    line = main._analyse_after_ingest(wb, tmp_path, state)
+    assert line.startswith("Analysis: 1 test case(s) linked to nothing") and (tmp_path / "analysis" / "analysis.md").exists()
+    assert state["analysis"]["report"].endswith("analysis.md")
+
+    wb.graph = None                                                     # the analysis breaks: the approval stands
+    state = {"entry": {"id": "STD-BRK-001"}, "state": "verified"}
+    assert main._analyse_after_ingest(wb, tmp_path / "x", state).startswith("Post-ingest analysis failed")
+    assert "error" in state["analysis"]

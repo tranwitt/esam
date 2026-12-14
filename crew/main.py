@@ -400,11 +400,15 @@ def cmd_approve(args) -> int:
     _undo_a_failed_ingestion(wb, folder, state)
     lines = _verification_lines(state)
     (folder / "verification_report.md").write_text("```\n" + "\n".join(lines) + "\n```\n\n" + out)
-    analysis = _analyse_after_ingest(wb, folder, state) if state["state"] == "verified" else ""
+    # The document is in whether or not health passed (health may be blocked by findings older than this ingest).
+    analysis = _analyse_after_ingest(wb, folder, state) if state["state"] in INGESTED else ""
     wb.save()
     print(f"\n{out}\n\n" + "\n".join(lines) + f"\n\nRun {run_id}: {state['state'].replace('_', ' ')}. "
           f"Report: {folder / 'verification_report.md'}" + (f"\n{analysis}" if analysis else ""))
     return 0 if state["state"] == "verified" else 1
+
+
+INGESTED = ("verified", "ingested_health_blocked")
 
 
 def _analyse_after_ingest(wb, folder: Path, state: dict) -> str:
