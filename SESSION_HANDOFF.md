@@ -47,6 +47,12 @@ Branch `feature/word-diagrams-endpoint-failover` (not merged).
   after the sentence (`_id_only`), on a labelled line below, and in a table's requirement cell or an id column
   with an unknown heading. Fixture `tests/fixtures/word/requirements_loose.doc` (+ `make_loose_requirements.py`);
   tests `tests/test_find_requirements.py`. `restructure` CLI output shows the new layout names.
+- **Every reviewed requirement is analysed for an original id**: `read_requirements` sets `original_id` from the
+  `Original id:` line, else from the statement (`restructure.original_id_in`, the strict form of `_id_within`:
+  a tag must have a requirement stem or a label), with `original_id_from` ("its Original id: line" | "its
+  statement") and `original_id_note` when several ids are named. The text is not changed. `review_document` rows
+  carry `original_id` (None when there is none), the result has `original_ids` counts and a note naming those
+  read from the statement. It is a graph property; the Cockpit labels it. Tests in `tests/test_find_requirements.py`.
 - **Decision reasons are listed in the Cockpit**: `runs.record_decision(state, decision)` (used by `cmd_approve`
   and `runs.reject`) sets `state["approval"]` and appends to `state["decisions"]`; `runs.decisions_of` /
   `summary()["decisions"]` give who, when, which, note, against_recommendation (old runs with only `approval`

@@ -593,6 +593,13 @@ def review_document(text: str, entry: dict, graph: GraphStore, s: Settings = def
                    "text": p["text"], "section": p["section"], "traces_to": named, "derived_from": sources}
             if p.get("verification"):
                 row["verification"] = p["verification"]
+            # The id the source document gave it: from its Original id: line, or read out of the statement.
+            row["original_id"] = p.get("original_id") or None
+            if p.get("original_id"):
+                row["original_id_from"] = p["original_id_from"]
+                if p.get("original_id_note"):
+                    row["original_id_note"] = p["original_id_note"]
+                    out["notes"] = out.get("notes", []) + [f"{v.eid}: its statement {p['original_id_note']}. Check which id is its own"]
             if level_above(level, rules):
                 row["parents"] = [upper for lower, upper in links if lower == v.eid]  # the system requirements above it
             else:
@@ -648,6 +655,18 @@ def review_document(text: str, entry: dict, graph: GraphStore, s: Settings = def
             # an SSDD with no requirement lines is still a design description: said, not an issue
             out["notes"] = [f"no system requirement lines ('- **{form}** The <system> shall …') in this document: "
                             "software requirements can only sit under system requirements an SSDD states"]
+        # Every requirement's statement was looked at for the id its source document gave it: say what was found.
+        rows = out["requirements"]
+        from_statement = [r for r in rows if r.get("original_id_from") == "its statement"]
+        out["original_ids"] = {"analysed": len(rows), "found": sum(bool(r["original_id"]) for r in rows),
+                               "from_the_statement": len(from_statement),
+                               "from_an_original_id_line": sum(r.get("original_id_from") == "its Original id: line" for r in rows),
+                               "none": sum(not r["original_id"] for r in rows)}
+        if from_statement:
+            out["notes"] = out.get("notes", []) + [
+                f"{len(from_statement)} requirement(s) carry their original id in the statement itself, and it was taken as "
+                "their original id: " + ", ".join(f"{r['id']} ← {r['original_id']}" for r in from_statement[:8])
+                + (" …" if len(from_statement) > 8 else "") + ". Check each is that requirement's own id and not a reference"]
         # Requirements read from lines that are not exactly in ESAM's form: read, and said, so the SE can confirm.
         if read.loose:
             first = {}                                              # id -> the first line it was read from

@@ -185,15 +185,27 @@ def _id_only(fragment: str) -> str:
     return _own(m["own"] or m["bare"]) if m else ""
 
 
-def _id_within(sentence: str) -> tuple[str, str, list[str]]:
+def original_id_in(statement: str) -> tuple[str, list[str]]:
+    """The original id a requirement statement carries, for a requirement that is already written in ESAM's
+    form and has no `Original id:` line: (the id or "", notes). Stricter than for a statement that is being
+    converted, because this one has an id already: only a tag or label that names a requirement counts,
+    "[REQ-12]", "(BRK-REQ-7)", "(ID: X-9)", "Req ID: X-9". "(GW-1)" at the end of a sentence is a thing
+    the requirement speaks of."""
+    own, _, notes = _id_within(statement, strict=True)
+    return own, notes
+
+
+def _id_within(sentence: str, strict: bool = False) -> tuple[str, str, list[str]]:
     """The document's own id written inside a statement: (the id or "", the statement's words, flags).
     A tag or label at the start or the end is taken off the words; one in the middle stays, so that the
-    words remain the document's, word for word. With several ids, the first is the statement's own."""
+    words remain the document's, word for word. With several ids, the first is the statement's own.
+    `strict`: a tag at the start or the end must also look like a requirement's id, or be labelled."""
     words = sentence
+    labelled = lambda m: bool(re.match(rf"\s*[\[({{]?\s*{_LABEL}", m[0]))  # noqa: E731
+    sure = lambda m: bool(m) and bool(_own(m["own"])) and (not strict or labelled(m) or bool(_REQ_STEM.search(m["own"])))  # noqa: E731
     first, last = _TAG_FIRST.match(words) or _LABEL_FIRST.match(words), _TAG_LAST.search(words)
-    first = first if first and _own(first["own"]) else None
-    last = last if last and _own(last["own"]) and not (first and last.start() < first.end()) else None
-    labelled = lambda m: bool(re.match(rf"[\[({{]?\s*{_LABEL}", m[0]))  # noqa: E731
+    first = first if sure(first) else None
+    last = last if sure(last) and not (first and last.start() < first.end()) else None
     middle = sorted((m for m in list(_TAG_ANY.finditer(words)) + list(_LABELLED.finditer(words))
                      if _own(m["own"]) and (labelled(m) or _REQ_STEM.search(m["own"]))
                      and not (first and m.start() < first.end()) and not (last and m.start() >= last.start())), key=lambda m: m.start())

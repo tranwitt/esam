@@ -107,7 +107,13 @@ a2_document_review:
     added on approval (added_on_approval), and name anything not proposed and
     why. Judge each addition against the picture's description: question a
     name that looks like a signal, a function or a duplicate of an existing
-    entry. They are candidates for the SE to confirm, never facts. If
+    entry. They are candidates for the SE to confirm, never facts. Each
+    requirement in the result has original_id: the id its source document
+    gave it, taken from its "Original id:" line or read out of the statement
+    itself (original_id_from says which); original_ids counts them. Report
+    how many requirements have an original id and how many do not, and name
+    any whose original id was read from the statement so the SE can confirm
+    it. If
     review_document returns requirements_converted_to_esam_form, some of the
     requirements you are reviewing were stated by the document in another
     layout and written in ESAM's form by ESAM, word for word: say how many,

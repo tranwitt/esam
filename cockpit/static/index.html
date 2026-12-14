@@ -1400,7 +1400,7 @@ function renderNetwork() {
 
 // ── Details panel ────────────────────────────────────────────────────────────
 const HIDE = new Set(["id", "name", "level", "level_source", "tier"]);      // the last three are said in words under "Level"
-const LABEL = { traces_to: "traces to", source_artifact: "stated in", subsystem: "allocated to", artifact_type: "type", original_id: "original id" };
+const LABEL = { traces_to: "traces to", source_artifact: "stated in", subsystem: "allocated to", artifact_type: "type", original_id: "original id", original_id_from: "original id found in", original_id_note: "original id note" };
 const fmt = (v) => (v === true ? "yes" : v === false ? "no" : Array.isArray(v) ? v.join(", ") : typeof v === "object" ? JSON.stringify(v) : String(v));
 function renderDetails() {
   const box = $("#details");

@@ -326,6 +326,15 @@ def read_requirements(text: str, artifact_id: str, subsystem: str, rules: dict |
             body = " ".join(cur["lines"]).strip()
             level, how = (of_document, "document") if of_document else classify(body, cur["attrs"], rules, cur["id"])
             attrs = {k: v for k, v in cur["attrs"].items() if k != "level"}
+            if attrs.get("original_id"):
+                attrs["original_id_from"] = "its Original id: line"
+            else:                                               # no such line: the statement itself may carry the id
+                from .restructure import original_id_in
+                own, notes = original_id_in(body)
+                if own:
+                    attrs.update(original_id=own, original_id_from="its statement")
+                    if notes:
+                        attrs["original_id_note"] = notes[0]
             said, said_by = classify(body, cur["attrs"], rules)  # the cross-checks
             if cur["attrs"].get("level") and said_by != "stated":
                 attrs["level_as_written"] = cur["attrs"]["level"]  # e.g. "Level: hardware"

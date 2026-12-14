@@ -837,6 +837,13 @@ Requirements in another layout:
   that has no id column. An id that is a reference is not taken: an id ESAM follows (`SYS-SSDD-SUSP-040`,
   `ICD-BRK-001`), a baseline node (`VAR-001`), a standard or a bus (`ISO-26262`, `CAN-2`), or a bare id in
   running text ("as in REQ-12"). With several ids in one statement the first is its own and the rest are flagged.
+- **Requirements already in ESAM's form are analysed too.** At review every requirement's statement is looked
+  at for an original id, not only the ones being converted. A requirement with no `Original id:` line whose
+  statement carries one (`… shall hold. [REQ-12]`, `(BRK-REQ-7)`, `(ID: X-9)`) gets it as its original id; the
+  words are left as they are. Here the tag has to name a requirement or be labelled, so "(GW-1)" at the end
+  of a sentence is not taken. Each requirement in the review has `original_id` and where it was found, the
+  review counts them (`original_ids`), and a note names the ones read from the statement for you to confirm.
+  The original id is a property of the requirement in the graph and shows in the Cockpit.
 - **Flags.** A converted statement that says must or will, not shall, or that holds more than one requirement
   sentence under one id, is converted whole and flagged for a look.
 - **Word for word, insert-only.** Each converted line is added directly after the statement it comes from, with

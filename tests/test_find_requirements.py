@@ -324,3 +324,64 @@ def test_a_type_that_states_none_has_its_statements_listed_with_their_ids(tmp_pa
     assert [(x["original_id"], x["text"]) for x in conv["left_as_text"]] == [
         ("IF-012", "The bus shall run at 500 kbit/s."), ("IF-1", "The frame shall be 8 bytes."), ("IF-77", "The node shall answer in 10 ms.")]
     assert f"a document of type {doc_id.split('-')[0].lower()} states no requirements under the ontology" in conversion_summary(conv)[0]
+
+
+# ── A requirement that is already in ESAM's form: its statement is analysed too ──
+
+READ = {
+    "a tag at the end": ("The software shall hold brake pressure. [REQ-12]", "REQ-12"),
+    "a tag before the stop": ("The software shall hold brake pressure (BRK-REQ-7).", "BRK-REQ-7"),
+    "a tag at the start": ("[REQ-13] The software shall hold brake pressure.", "REQ-13"),
+    "a tag in the middle": ("The software (REQ-14) shall hold brake pressure.", "REQ-14"),
+    "a labelled id": ("The software shall hold brake pressure (ID: X-9).", "X-9"),
+    "a label at the start": ("Req ID: X-10 The software shall hold brake pressure.", "X-10"),
+    "a thing it speaks of": ("The software shall report to the gateway (GW-1).", None),
+    "a parent, a standard, a node": ("The software shall hold (SYS-SSDD-SUSP-040) per (ISO-26262) for the variant (VAR-001).", None),
+    "a reference in running text": ("The software shall behave as in REQ-12 when cold.", None),
+    "nothing": ("The software shall hold brake pressure.", None),
+}
+
+
+@pytest.mark.parametrize("statement, own", READ.values(), ids=READ.keys())
+def test_a_readable_requirements_statement_is_analysed_for_its_original_id(statement, own):
+    text = HEAD + f"- **SW-SRS-BRK-070** {statement}\n  Verification: T | Traces to: SYS-SSDD-SUSP-040\n"
+    props = read_requirements(text, "SRS-BRK-002", "SUB-BRK-ECU").vertices[0].props
+    assert props.get("original_id") == own and props["text"] == statement          # the words are left as they are
+    assert props.get("original_id_from") == ("its statement" if own else None)
+    assert rs.find(text) == []                                                     # and it is not converted again
+
+
+def test_an_original_id_line_comes_first():
+    text = HEAD + "- **SW-SRS-BRK-070** The software shall hold. [REQ-12]\n  Verification: T | Original id: PDU-REQ-001\n"
+    props = read_requirements(text, "SRS-BRK-002", "SUB-BRK-ECU").vertices[0].props
+    assert (props["original_id"], props["original_id_from"]) == ("PDU-REQ-001", "its Original id: line")
+
+
+def test_the_review_reports_the_original_ids(tmp_path, s):
+    from esamkit import intake
+    from test_requirement_levels import Graph
+    graph = Graph()
+    intake.reload_graph(graph, s)
+    text = (HEAD + "- **SW-SRS-BRK-070** The software shall hold brake pressure. [REQ-12]\n  Verification: T | Traces to: SYS-SSDD-SUSP-040\n"
+            "- **SW-SRS-BRK-071** The software shall release it.\n  Verification: T | Traces to: SYS-SSDD-SUSP-040 | Original id: REQ-13\n"
+            "- **SW-SRS-BRK-072** The software shall log it.\n  Verification: T | Traces to: SYS-SSDD-SUSP-040\n"
+            "- **SW-SRS-BRK-073** The software shall hold (REQ-86), replacing (REQ-15).\n  Verification: T | Traces to: SYS-SSDD-SUSP-040\n")
+    review = intake.review_document(text, {**intake.read_header(text), "attached_to": "SUB-BRK-ECU"}, graph, s)
+    rows = {r["id"]: r for r in review["requirements"]}
+    assert [(r["original_id"], r.get("original_id_from")) for r in rows.values()] == [
+        ("REQ-12", "its statement"), ("REQ-13", "its Original id: line"), (None, None), ("REQ-86", "its statement")]
+    assert review["original_ids"] == {"analysed": 4, "found": 3, "from_the_statement": 2, "from_an_original_id_line": 1, "none": 1}
+    note = next(n for n in review["notes"] if "carry their original id in the statement itself" in n)
+    assert "SW-SRS-BRK-070 ← REQ-12, SW-SRS-BRK-073 ← REQ-86" in note
+    assert any(n.startswith("SW-SRS-BRK-073: its statement names other ids too (REQ-15)") for n in review["notes"])
+
+
+def test_the_original_id_reaches_the_graph_and_keeps_the_id_in_the_next_revision(tmp_path, s):
+    first = HEAD + "- **SW-SRS-BRK-070** The software shall hold brake pressure. [REQ-12]\n  Verification: T\n"
+    v = read_requirements(first, "SRS-BRK-002", "SUB-BRK-ECU").vertices[0]
+    assert v.props["original_id"] == "REQ-12"                                      # a property of the requirement in the graph
+    # the next revision states REQ-12 in a table: it is the same requirement, so it keeps the id
+    before = rs.ids_before(first, {"id": "SRS-BRK-002", "type": "srs"})
+    res = rs.restructure(HEAD.replace("Revision: A", "Revision: B") + "| ID | Requirement |\n|---|---|\n| REQ-12 | The software shall hold brake pressure for 2 s. |\n",
+                         {"id": "SRS-BRK-002", "type": "srs", "revision": "B"}, revision="B", before=before)
+    assert [(st.own_id, st.id) for st in res["statements"]] == [("REQ-12", "SW-SRS-BRK-070")]
