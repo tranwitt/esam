@@ -192,7 +192,7 @@ def _stopped(crew, pipeline: str, wb, ledger: UsageLedger, t: float, error: Exce
                       f"crew:{pipeline}")
     ledger.record("run", duration_ms=round((time.perf_counter() - t) * 1000),
                   detail={"command": pipeline, "stopped": str(error), "budget": budget})
-    if wb is not None:
+    if wb is not None and wb.state.get("run_id"):         # a pipeline run: its state.json says it stopped
         wb.state["stopped"] = str(error)
         wb.save()
     # The command prints the returned answer, so only the budget is printed here.
@@ -343,11 +343,18 @@ def cmd_inbox(args) -> int:
 
 
 def cmd_runs(args) -> int:
-    rows = [json.loads((p / "state.json").read_text()) for p in sorted(RUNS.glob("*")) if (p / "state.json").exists()]
+    rows = []
+    for p in sorted(RUNS.glob("*")):
+        try:
+            s = json.loads((p / "state.json").read_text())
+        except (OSError, ValueError):
+            continue
+        if s.get("state"):                                   # a pipeline run (review, author); not an ask
+            rows.append({**s, "run_id": s.get("run_id") or p.name})
     if not rows:
         print("No pipeline runs yet.")
     for s in rows:
-        print(f"  {s['run_id']:<44} {s['state']:<20} {s.get('entry', {}).get('id', ''):<13} "
+        print(f"  {s['run_id']:<44} {s['state']:<20} {(s.get('entry') or {}).get('id', ''):<13} "
               f"recommendation: {s.get('recommendation', '-')}")
     return 0
 
