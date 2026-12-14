@@ -557,7 +557,7 @@ comparison ESAM defines, not a rule of the DID), and only the top-level paragrap
 agents are told to say, from the text, whether each paragraph without a heading is covered elsewhere, and can
 quote what a paragraph must contain with `standard_clause` (`DI-IPSC-81439 4.x.y.4`).
 
-**Word documents and pictures.** `review` and `inbox` take `.md .txt .docx .doc .rtf` and picture files.
+**Word documents, PDFs and pictures.** `review` and `inbox` take `.md .txt .docx .docm .doc .rtf .odt .pdf` and picture files.
 The file is converted to markdown once, when it arrives (`esamkit/readers.py`); the agents review that
 markdown, the approval request says it was converted and by what, and lists every picture with how it was
 read (described by a model: compare with the picture; not described: its content is not searchable). On
@@ -815,6 +815,15 @@ Requirements in another layout:
   3 more sentence(s) read like requirements and were left as text for you to judge (1 with 'shall' outside a requirements section, 2 with must, should or the like); …
 ```
 
+- **Every file format.** The conversion works on the text ESAM reads from the file, so it is the same for
+  `.doc`, `.docx`, `.docm`, `.rtf`, `.odt`, `.md`, `.txt` and `.pdf`. Formats that keep tables (`.doc`, `.docx`,
+  `.rtf`, `.odt`, `.md`) keep what a table says about each requirement. A `.pdf` or `.txt` gives one table cell
+  per line: the requirement and an id on the line above are still found, its verification column is not.
+- **Every document type that states requirements.** An SSDD's become system requirements (`SYS-SSDD-…`), an
+  SRS's software requirements (`SW-SRS-…`); the ontology says which types state requirements. For any other type
+  (ICD, SDD, STD, STP, STR) nothing is converted, because there is no requirement id of that type to give, but
+  the statements the document marks as requirements are listed with their original ids, so you see they are
+  there and can move them to an SRS or SSDD.
 - **It also looks for anything else that reads like a requirement.** In the same pass, a "shall" sentence outside
   a requirements section, and sentences that say must, should, is required to, needs to, has to (or "The … will
   …"), are listed with their line and why they were found. They are not converted unasked, because most are

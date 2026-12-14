@@ -115,8 +115,9 @@ class Statement:
 
 
 def _plain(text: str) -> str:
-    """Text as it is compared: emphasis marks dropped, whitespace as single spaces."""
-    return " ".join(re.sub(r"[*_`]", "", text).split())
+    """Text as it is compared: emphasis marks dropped, whitespace as single spaces, and no bullet glyph
+    a PDF left at its start."""
+    return " ".join(re.sub(r"[*_`]|^[\s\ue000-\uf8ff•·▪◦‣○]+", "", text).split())
 
 
 def _cells(line: str) -> list[str] | None:
@@ -169,6 +170,13 @@ def _own(token: str) -> str:
     document), not a standard or a bus."""
     token = (token or "").strip("[](){}").rstrip(".:")
     return "" if not token or trace._ID.fullmatch(token) or _NOT_AN_ID.match(token) else token
+
+
+def _a_sentence(text: str) -> bool:
+    """Words before its 'shall' and a few in all: "Shall Statement", a table heading, is not a requirement."""
+    words = _plain(text).split()
+    said = (_MODAL.search(_plain(text)) or [""])[0]
+    return len(words) >= 4 and not _MODAL.match(words[0]) and not (said.istitle() and not _plain(text).isupper())
 
 
 def _id_only(fragment: str) -> str:
@@ -287,13 +295,13 @@ def find(text: str, weak: bool = False) -> list[Statement]:
                 elif x.strip():
                     parts.append([x, ""])
             made: list[Statement] = []
-            unmarked = sum(1 for x, tag in parts if _SHALL.search(x) and not tag and not _id_within(x)[0])
+            unmarked = sum(1 for x, tag in parts if _SHALL.search(x) and _a_sentence(x) and not tag and not _id_within(x)[0])
             for x, tag in parts:
                 own, words, flags = _id_within(x)
                 own = own or tag
                 if own and _MODAL.search(words):                # the document gives it an id of its own
                     made.append(Statement(_plain(words), start + 1, i - 1, section, "numbered", own, flags=_modal_flag(words) + flags))
-                elif _SHALL.search(x):
+                elif _SHALL.search(x) and _a_sentence(x):
                     # a numbered heading with one requirement under it gives that requirement its number
                     made.append(Statement(_plain(x), start + 1, i - 1, section, ("list" if item else "paragraph") if stated() else "prose",
                                           number if unmarked == 1 else "", flags=_modal_flag(x)))

@@ -117,11 +117,19 @@ def test_it_can_be_switched_off(tmp_path, s):
     assert len(got["requirement_conversion"]["converted"]) == 4
 
 
-def test_a_document_type_that_states_no_requirements_is_left_alone(tmp_path, s):
+def test_a_document_type_that_states_no_requirements_is_not_converted_but_what_it_states_is_listed(tmp_path, s):
     sdd = "# SDD-BRK-002 — Brake ECU software design\n\nRevision: A\n\n## 2. Design\n\n| ID | Requirement |\n|---|---|\n| D-1 | The task shall run at 100 Hz. |\n"
     got, folder = arrive(tmp_path, s, sdd)
-    assert got["entry"]["type"] == "sdd" and got["requirement_conversion"] is None
-    assert (folder / got["document"]).read_text() == sdd
+    conv = got["requirement_conversion"]
+    assert got["entry"]["type"] == "sdd" and conv["converted"] == [] and conv["states_requirements"] is False
+    assert (folder / got["document"]).read_text() == sdd and got["original"] is None           # ingested as it came
+    assert [(x["original_id"], x["text"]) for x in conv["left_as_text"]] == [("D-1", "The task shall run at 100 Hz.")]
+    line = conversion_summary(conv)[0]
+    assert line.startswith("1 statement(s) in this document read like requirements (1 with an id of their own)")
+    assert "a document of type sdd states no requirements under the ontology" in line
+    assert "| D-1 | The task shall run at 100 Hz. |" in (folder / conv["report"]).read_text()
+    plain = "# SDD-BRK-003 — Brake ECU software design\n\nRevision: A\n\n## 2. Design\n\nThe scheduler runs at 100 Hz.\n"
+    assert arrive(tmp_path, s, plain, name="p.md")[0]["requirement_conversion"] is None        # nothing to say
 
 
 def test_a_requirement_keeps_its_id_in_the_next_revision(tmp_path, s):

@@ -144,18 +144,39 @@ def convert_stated_requirements(incoming: Path, entry: dict, s: Settings = defau
 
     The staged file `incoming/<ID>.md` becomes the converted text; the text as it came is kept in
     `incoming/as_received/`, and `incoming/requirement_conversion.md` lists every converted line
-    beside its source for the SE. Returns None when the type states no requirements, else
+    beside its source for the SE.
+
+    A document type that states no requirements under the ontology (an ICD, an SDD, a test document) is
+    not converted, whatever its layout: there is no requirement id of that type to give. The statements
+    it marks as requirements are listed all the same ("states_requirements": False).
+
+    Returns None when there is nothing to say, else
     {"converted": [...], "left_as_text": [...], "already", "as_received", "report",
     "not_converted": why, if it was not}."""
     from . import restructure as rs
     from .traceability import classification_rules, level_of_document
     rules = classification_rules()
     dtype = (entry.get("type") or entry["id"].split("-")[0]).lower()
-    if level_of_document(dtype, rules) is None:
-        return None
     staged = incoming / entry["file"]
     text = staged.read_text()
-    out = {"converted": [], "left_as_text": [], "already": 0, "as_received": None, "report": None, "not_converted": ""}
+    out = {"converted": [], "left_as_text": [], "already": 0, "as_received": None, "report": None, "not_converted": "",
+           "states_requirements": level_of_document(dtype, rules) is not None, "type": dtype}
+    if not out["states_requirements"]:
+        # An ICD, an SDD, a test document: the ontology has no requirements of theirs, so there is no id to
+        # give one and nothing is converted. What the document marks as a requirement is still found and
+        # listed, so the SE sees that it holds such statements (and can move them to an SRS or SSDD).
+        try:
+            marked = [st for st in rs.find(text) if st.layout != "prose" or st.own_id]
+        except Exception:
+            return None
+        if not marked:
+            return None
+        why = f"a document of type {dtype} states no requirements under the ontology"
+        out["left_as_text"] = [{"line": st.line, "section": st.section, "text": st.text, "original_id": st.own_id, "why": why}
+                               for st in marked]
+        out["report"] = f"{incoming.name}/requirement_conversion.md"
+        (incoming / "requirement_conversion.md").write_text(conversion_report(entry, out))
+        return out
     try:
         previous = s.documents_dir / entry["file"]
         before = rs.ids_before(previous.read_text() if previous.exists() else "", entry, rules)
@@ -197,6 +218,12 @@ def conversion_summary(conv: dict | None, document: str = "") -> list[str]:
         return [f"Requirements in another layout were NOT converted: {conv['not_converted']}. The review is of the document "
                 "as it came; `python -m crew.main restructure` can still be tried on it."]
     done, left = conv["converted"], conv.get("left_as_text") or []
+    if conv.get("states_requirements") is False:
+        own = sum(bool(x.get("original_id")) for x in left)
+        return [f"{len(left)} statement(s) in this document read like requirements ({own} with an id of their own), "
+                f"e.g. line {left[0]['line']}: \"{left[0]['text'][:80]}{'…' if len(left[0]['text']) > 80 else ''}\". None were "
+                f"converted: a document of type {conv['type']} states no requirements under the ontology (an SRS or an SSDD "
+                f"does), so they stay text that can be searched, not requirements in the graph. Listed in {conv['report']}."]
     shall = sum("'shall'" in x["why"] and "not 'shall'" not in x["why"] for x in left)
     aside = ([f"{len(left)} more sentence(s) read like requirements and were left as text for you to judge "
               f"({shall} with 'shall' outside a requirements section, {len(left) - shall} with must, should or the like); "
@@ -235,6 +262,17 @@ def conversion_summary(conv: dict | None, document: str = "") -> list[str]:
 def conversion_report(entry: dict, conv: dict) -> str:
     esc = lambda x: str(x).replace("|", "\\|")  # noqa: E731
     done = conv["converted"]
+    if conv.get("states_requirements") is False:
+        left = conv["left_as_text"]
+        return "\n".join(
+            [f"# Statements that read like requirements: {entry['id']}", "",
+             f"{len(left)} statement(s) in this document are marked or worded as requirements. None were converted: a document "
+             f"of type {conv['type']} states no requirements under the ontology, so ESAM has no requirement id of this type to "
+             "give them. They are ingested as text and can be searched. If they are requirements of the baseline, they belong "
+             "in an SRS or an SSDD (or the ontology has to say that this type states requirements).", "",
+             "| Line | Section | Original id | Text |", "|---|---|---|---|"]
+            + [f"| {x['line']} | {esc(x['section']) or '—'} | {esc(x['original_id']) or '—'} | {esc(x['text'])} |" for x in left[:500]]
+            + (["", f"… and {len(left) - 500} more."] if len(left) > 500 else [])) + "\n"
     out = [f"# Requirements converted to ESAM's form: {entry['id']}", "",
            f"{len(done)} requirement(s) were stated in a layout ESAM does not read and were written in its form so that they "
            f"reach the graph; {conv['already']} already readable as written. The wording is the document's own. Each converted "

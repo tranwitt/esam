@@ -200,3 +200,90 @@ def test_several_ids_in_one_statement():
     found = rs.find(HEAD + "The software shall hold (REQ-86), replacing (REQ-12).\n")
     assert found[0].own_id == "REQ-86" and found[0].text == "The software shall hold (REQ-86), replacing (REQ-12)."
     assert found[0].flags == ["names other ids too (REQ-12): REQ-86, the first, was taken as its own"]
+
+
+# ── Every file format, and every document type ───────────────────────────────
+
+import shutil as _shutil  # noqa: E402
+
+from esamkit import readers  # noqa: E402
+
+ALL_ELEVEN = {"The software shall release the brake on throttle.", "The software shall dim the lamp. The software shall then confirm it.",
+              "The software shall beep twice.", "The software shall chirp.", "The software shall log every fault.",
+              "The software shall time-stamp every fault.", "The software shall hold the brake on a slope.",
+              "The software shall start in 2 s.", "The software must stop in 1 s.", "The software shall latch the fault.",
+              "In normal operation the software shall poll the sensor at 100 Hz."}
+NEEDS = {".odt": lambda: _shutil.which("soffice") or _shutil.which("libreoffice"),
+         ".pdf": lambda: _shutil.which("pdftotext") or __import__("importlib").util.find_spec("pypdf")}
+
+
+@pytest.mark.parametrize("ext", [".doc", ".docx", ".rtf", ".odt", ".pdf", ".txt"])
+def test_the_same_document_in_every_file_format(tmp_path, s, ext):
+    if ext in NEEDS and not NEEDS[ext]():
+        pytest.skip(f"{ext} needs a tool that is not installed here")
+    got = receive(WORD / f"requirements_loose{ext}", tmp_path / "incoming", s)
+    conv = got["requirement_conversion"]
+    assert got["entry"]["id"] == "SRS-BRK-002" and got["entry"]["revision"] == "A" and conv["not_converted"] == ""
+    done = {c["text"]: c for c in conv["converted"]}
+    assert set(done) == ALL_ELEVEN                                  # every requirement, whatever the format
+    own = {c["original_id"] for c in conv["converted"]}
+    assert {"REQ-012", "BRK-REQ-13", "REQ-77", "Requirement 14", "3.2.1", "R-1", "R-2"} <= own
+    assert done["The software shall release the brake on throttle."]["attributes"] == {"Verification": "T", "Traces to": "SYS-SSDD-SUSP-040"}
+    assert [x["text"] for x in conv["left_as_text"]] == ["The supplier shall deliver a build every month.",
+                                                         "The harness must be shielded.", "The driver should be seated."]
+    # a format that keeps tables keeps what the table said about each requirement
+    if ext not in (".pdf", ".txt"):
+        assert done["The software shall start in 2 s."]["attributes"] == {"Verification": "T"} and "BRK-9" in own
+    reqs = read_requirements((tmp_path / got["document"]).read_text(), "SRS-BRK-002", "SUB-BRK-ECU").vertices
+    assert len(reqs) == 11 and (tmp_path / got["original"]).exists()
+
+
+def test_plain_text_gets_its_structure_marked():
+    text, marked = readers.plain_structure((WORD / "requirements_loose.txt").read_text(encoding="utf-8-sig"))
+    assert marked and text.startswith("# SRS-BRK-002 Brake ECU software requirements, increment 2\n\nRevision: A\n")
+    assert "\n## 3. Requirements\n" in text and "\n#### 3.2.1 Brake hold\n" in text and "\n- The software shall log every fault.\n" in text
+    # text that shows no structure, or is markdown already, comes back as it is
+    for same in ("Just a note.\nNothing more.\n", "# Title\n\n3. Requirements\n\nText.\n", "The value 3.5 is used here.\n"):
+        assert readers.plain_structure(same) == (same, False)
+    # a sentence that starts with a number is not a heading
+    assert readers.plain_structure("SRS-BRK-002 X\n3 The software shall hold.\n")[0].count("#") == 1
+
+
+def test_a_pdf_without_text_and_a_file_that_is_not_a_pdf_are_refused_with_the_reason(tmp_path):
+    fake = tmp_path / "scan.pdf"
+    fake.write_bytes(b"not a pdf at all")
+    with pytest.raises(readers.UnsupportedDocument, match="is not a PDF file"):
+        readers.convert(fake)
+    assert readers.is_supported(Path("x.pdf")) and readers.is_supported(Path("x.odt"))
+
+
+TYPES = {"SSDD-SUSP-002": ("ssdd", "system", "SYS-SSDD-SUSP-"), "SRS-BRK-003": ("srs", "software", "SW-SRS-BRK-")}
+
+
+@pytest.mark.parametrize("doc_id", TYPES)
+def test_every_document_type_that_states_requirements_is_converted(tmp_path, s, doc_id):
+    dtype, _, form = TYPES[doc_id]
+    body = ("## 3. Requirements\n\nREQ-012: The unit shall release the brake on throttle.\n\nVerification: Test\n\n"
+            "| ID | Requirement |\n|---|---|\n| R-1 | The unit shall start in 2 s. |\n\nThe unit shall log every fault. [REQ-77]\n\n- The unit shall stamp faults.\n")
+    f = tmp_path / "d.md"
+    f.write_text(f"# {doc_id} — A document\n\nRevision: A\n\n" + body)
+    got = receive(f, tmp_path / "incoming", s)
+    conv = got["requirement_conversion"]
+    assert got["entry"]["type"] == dtype and conv["states_requirements"]
+    assert [c["original_id"] for c in conv["converted"]] == ["REQ-012", "R-1", "REQ-77", ""]
+    assert all(c["id"].startswith(form) for c in conv["converted"])                 # ids of that type's own level
+
+
+@pytest.mark.parametrize("doc_id", ["ICD-BRK-002", "SDD-BRK-002", "STD-BRK-002", "STP-BRK-002", "STR-BRK-002"])
+def test_a_type_that_states_none_has_its_statements_listed_with_their_ids(tmp_path, s, doc_id):
+    text = (f"# {doc_id} — A document\n\nRevision: A\n\n## 3. Interface requirements\n\nIF-012: The bus shall run at 500 kbit/s.\n\n"
+            "| ID | Requirement |\n|---|---|\n| IF-1 | The frame shall be 8 bytes. |\n\nThe node shall answer in 10 ms. [IF-77]\n\n"
+            "## 4. Notes\n\nThe harness shall be shielded.\n")
+    f = tmp_path / "d.md"
+    f.write_text(text)
+    got = receive(f, tmp_path / "incoming", s)
+    conv = got["requirement_conversion"]
+    assert conv["converted"] == [] and conv["states_requirements"] is False and (tmp_path / got["document"]).read_text() == text
+    assert [(x["original_id"], x["text"]) for x in conv["left_as_text"]] == [
+        ("IF-012", "The bus shall run at 500 kbit/s."), ("IF-1", "The frame shall be 8 bytes."), ("IF-77", "The node shall answer in 10 ms.")]
+    assert f"a document of type {doc_id.split('-')[0].lower()} states no requirements under the ontology" in conversion_summary(conv)[0]

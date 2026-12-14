@@ -294,6 +294,7 @@ def review_one(path: Path, args) -> int:
         state["requirement_conversion"] = {**got["requirement_conversion"], "summary": converted}
         if got["requirement_conversion"]["converted"]:
             state.setdefault("original", got["original"])
+        if got["requirement_conversion"]["report"]:       # also when nothing was converted but statements were listed
             shutil.copy2(folder / got["requirement_conversion"]["report"], folder / "requirement_conversion.md")
         if converted:
             print("Requirements in another layout:")

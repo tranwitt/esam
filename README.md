@@ -55,9 +55,9 @@ esam/
 │   ├── chunking.py           documents -> heading-labelled chunks
 │   ├── chat.py               the chat model for lessons 05/06 (a thin wrapper over llm.py)
 │   ├── llm.py                model endpoints: Chat Completions + Responses API, fallback endpoints
-│   ├── readers.py            any supported file -> markdown (.md .txt .docx .doc .rtf, pictures)
+│   ├── readers.py            any supported file -> markdown (.md .txt .docx .doc .rtf .odt .pdf, pictures)
 │   ├── word_docx.py, word_doc.py, docmodel.py   built-in Word readers (.docx and legacy .doc), no dependencies
-│   ├── office.py             optional LibreOffice conversion for .doc / .rtf
+│   ├── office.py             optional LibreOffice conversion for .doc / .rtf / .odt
 │   ├── diagrams.py           picture diagrams -> searchable text (vision model, SVG labels, OCR)
 │   ├── diagram_baseline.py   optional: the systems and subsystems a diagram shows -> baseline candidates
 │   ├── embedders/
@@ -178,10 +178,13 @@ markdown the rest of ESAM already understands:
 
 | File | Read by |
 |---|---|
-| `.md`, `.txt` | as is |
+| `.md` | as is |
 | `.docx` | built-in reader (headings, lists, tables, bold requirement ids, captions, pictures, diagrams drawn with Word shapes) |
 | `.doc` (Word 97-2003) | LibreOffice when installed (`ESAM_DOC_CONVERTER=auto`), otherwise the built-in binary reader; both give the same requirements, test cases, pictures and drawings on the test corpus |
 | `.rtf` | LibreOffice, otherwise text only |
+| `.odt` | LibreOffice (required) |
+| `.pdf` | text only, by `pdftotext` (poppler-utils) or the `pypdf` package; no pictures, no table layout, nothing from a scan |
+| `.txt` | as it is; numbered headings and a first line with the document id are marked as headings |
 | `.png .jpg .gif .webp .bmp .tif .svg` | a picture diagram, see below |
 
 ```bash

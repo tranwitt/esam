@@ -4,11 +4,16 @@ Document readers: every supported file becomes markdown.
 The rest of ESAM works on markdown. This module is the one place that knows
 about file formats:
 
-    .md .markdown .txt      read as they are
+    .md .markdown           read as they are
+    .txt                    read as it is; when it has numbered headings ("3. Requirements") or opens with the
+                            document's id, those are marked as markdown headings (plain_structure)
     .docx .docm             built-in reader (word_docx.py)
     .doc                    LibreOffice when installed, else the built-in reader
                             (word_doc.py); ESAM_DOC_CONVERTER = auto | libreoffice | builtin
     .rtf                    LibreOffice when installed, else text only
+    .odt                    LibreOffice (needed)
+    .pdf                    its text, by pdftotext (poppler) or the pypdf package, whichever is there; no
+                            pictures, no table layout, nothing from a scanned page
     .png .jpg .jpeg .gif .webp .bmp .tif .tiff .svg
                             a picture is a document of one figure
 
@@ -34,12 +39,13 @@ from .config import Settings, settings as default_settings
 from .docmodel import Para, Picture, to_markdown
 
 TEXT = (".md", ".markdown", ".txt")
-WORD = (".docx", ".docm", ".doc", ".rtf")
+WORD = (".docx", ".docm", ".doc", ".rtf", ".odt")
+PDF = (".pdf",)
 PICTURES = (".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp", ".tif", ".tiff", ".svg")
-SUPPORTED = TEXT + WORD + PICTURES
+SUPPORTED = TEXT + WORD + PDF + PICTURES
 
 _MD_IMAGE = re.compile(r"!\[(?P<alt>[^\]]*)\]\(\s*<?(?P<src>[^)\s>]+)>?(?:\s+[\"'][^\"']*[\"'])?\s*\)")
-_ZIP, _OLE, _RTF = b"PK\x03\x04", b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1", b"{\\rtf"
+_ZIP, _OLE, _RTF, _PDF = b"PK\x03\x04", b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1", b"{\\rtf", b"%PDF"
 
 
 class UnsupportedDocument(ValueError):
@@ -76,8 +82,14 @@ def document_files(folder: Path) -> list[Path]:
 
 
 def kind_of(path: Path, head: bytes) -> str:
-    """docx | doc | rtf | picture | text, from the content first."""
+    """docx | doc | rtf | odt | pdf | picture | text, from the content first."""
     ext = path.suffix.lower()
+    if head.startswith(_PDF):
+        return "pdf"
+    if ext in PDF:
+        raise UnsupportedDocument(f"{path.name} has a PDF extension but is not a PDF file.")
+    if head.startswith(_ZIP) and ext == ".odt":
+        return "odt"
     if head.startswith(_OLE):
         return "doc"
     if head.startswith(_RTF):
@@ -125,6 +137,13 @@ def _word(data: bytes, kind: str, s: Settings, figures: _Figures) -> tuple[str, 
     from .word_docx import DocxError, parse_docx
 
     notes: list[str] = []
+    if kind == "odt":
+        try:
+            blocks, more = parse_docx(office.convert(data, ".odt", "docx", s))
+        except (RuntimeError, DocxError) as e:
+            raise UnsupportedDocument(f"an .odt file is read through LibreOffice, and that did not work: {e}. "
+                                      "Save it as .docx.") from None
+        return to_markdown(blocks, figures), "LibreOffice (.odt to .docx), then the built-in .docx reader", notes + more
     try:
         if kind == "docx":
             blocks, more = parse_docx(data)
@@ -217,10 +236,25 @@ def convert(path: Path, s: Settings = default_settings, diagrams: bool = True, t
     figures = _Figures(s, diagrams)
     if kind == "text":
         original = data.decode("utf-8-sig", "replace")
-        text = _markdown(original, path.parent, s, figures) if path.suffix.lower() != ".txt" else original
-        return Converted(text, "text" if path.suffix.lower() == ".txt" else "markdown", "read as it is",
-                         figures.records, [], changed=text != original or original.encode() != data,
-                         pictures=figures.pictures)
+        if path.suffix.lower() == ".txt":
+            text, marked = plain_structure(original)
+            return Converted(text, "text", "read as it is" + ("; its title and numbered headings marked as headings" if marked else ""),
+                             [], [], changed=text != original or original.encode() != data)
+        text = _markdown(original, path.parent, s, figures)
+        return Converted(text, "markdown", "read as it is", figures.records, [],
+                         changed=text != original or original.encode() != data, pictures=figures.pictures)
+    if kind == "pdf":
+        raw, how = _pdf_text(data, s)
+        if not raw.strip():
+            raise UnsupportedDocument(f"{path.name}: no text could be read from this PDF. A scanned PDF holds pictures of "
+                                      "pages, not text; export it from its source as .docx, or run it through OCR first.")
+        text, _ = plain_structure(raw)
+        notes = ["PDF: only the text was read. Pictures are not looked at, a table loses its layout, and page headers and "
+                 "footers stay in the text. A .docx of the same document reads better."]
+        if how.startswith("pypdf"):
+            notes.append("pdftotext is not installed, so pypdf read it: table cells run together on a line. Install "
+                         "poppler-utils for a cleaner reading.")
+        return Converted(text, "pdf", how, [], notes)
     if kind == "picture":
         block = figures(Picture(path.name, data), 1)
         return Converted(f"# {title or path.stem}\n\n{block}\n", "picture", "a picture read as a one-figure document",
@@ -246,6 +280,88 @@ def read_document(path: Path, s: Settings = default_settings, diagrams: bool = F
         if "![" not in text:
             return text
     return convert(path, s, diagrams).text
+
+
+# ── Plain text and PDF ───────────────────────────────────────────────────────
+
+_DOC_ID = re.compile(r"\b(?:ICD|SRS|SDD|SSDD|STD|STP|STR)-[A-Z0-9]+-\d{3}\b")
+_NUMBERED = re.compile(r"^(?P<n>\d{1,2}(?:\.\d{1,3}){0,5})\.?\s+(?P<title>[A-Z][^.!?:;|]{1,70})$")
+_HEADING_WORDS = re.compile(r"\b(shall|must|will|should|is|are)\b", re.I)
+_DOTS = re.compile(r"^\s*[•·▪◦‣○]\s+")
+
+
+def plain_structure(text: str) -> tuple[str, bool]:
+    """Plain text with the structure it shows marked as markdown, so the rest of ESAM sees a title and
+    sections: (the text, whether anything was marked). A first line that carries the document's id becomes
+    the title; a line that is a section number and a short title ("3. Requirements", "3.2.1 Brake hold")
+    becomes a heading; a line per paragraph becomes paragraphs; "•" becomes a list item. Text that already
+    has markdown headings, or shows none of this, comes back as it is."""
+    text = text.replace("\f", "\n\n")
+    lines = text.splitlines()
+    if any(re.match(r"^#{1,6}\s+\S", ln) for ln in lines):
+        return text, False
+    filled = [k for k, ln in enumerate(lines) if ln.strip()]
+    if not filled:
+        return text, False
+    heading = lambda ln: (m := _NUMBERED.match(ln.strip())) and len(m["title"].split()) <= 9 \
+        and not _HEADING_WORDS.search(m["title"]) and m  # noqa: E731
+    title = filled[0] if _DOC_ID.search(lines[filled[0]]) and len(lines[filled[0]]) <= 200 else None
+    if title is None and not any(heading(lines[k]) for k in filled):
+        return text, False
+    # one line per paragraph (an export from a word processor), or paragraphs set apart by blank lines?
+    per_line = (len(lines) - len(filled)) < 0.15 * len(filled)
+    if title is not None:                                    # a title wrapped onto a second line
+        more = next((k for k in (title + 1, title + 2) if k < len(lines) and lines[k].strip()), None)
+        if more is not None and lines[more].lstrip()[:1].islower() and not lines[title].rstrip().endswith((".", ":")):
+            lines[title:more + 1] = [lines[title].rstrip() + " " + lines[more].strip(), ""]
+    # Where blank lines set paragraphs apart, a block may still hold several: a line that ends a sentence, or is
+    # short and not carried on in lower case, ends its paragraph (text taken from a PDF comes like this).
+    width = sorted(len(ln) for ln in lines if ln.strip())[int(0.9 * (len([ln for ln in lines if ln.strip()]) - 1))]
+    ends = lambda ln, nxt: ln.rstrip().endswith((".", ";", ":", "!", "?", "]", ")")) \
+        or (len(ln.strip()) < 0.6 * width and not nxt.lstrip()[:1].islower())  # noqa: E731
+    carried = lambda ln, nxt: nxt.lstrip()[:1].islower() and not ln.rstrip().endswith((".", ";", ":", "!", "?"))  # noqa: E731
+    out = []
+    for k, ln in enumerate(lines):
+        if k == title:
+            out += [f"# {ln.strip()}", ""]
+        elif m := heading(ln):
+            out += ["", "#" * min(6, m["n"].count(".") + 2) + " " + ln.strip(), ""]
+        elif ln.strip():
+            out.append(_DOTS.sub("- ", ln) if _DOTS.match(ln) else ln)
+            if not _DOTS.match(ln) and k + 1 < len(lines) and lines[k + 1].strip() and (ends(ln, lines[k + 1]) if not per_line
+                                                                                           else not carried(ln, lines[k + 1])):
+                out.append("")
+        else:
+            out.append("")
+    return re.sub(r"\n{3,}", "\n\n", "\n".join(out)).strip("\n") + "\n", True
+
+
+def _pdf_text(data: bytes, s: Settings) -> tuple[str, str]:
+    """A PDF's text and how it was read. pdftotext (poppler) when it is installed, else the pypdf package."""
+    import shutil
+    import tempfile
+    if exe := shutil.which("pdftotext"):
+        with tempfile.TemporaryDirectory(prefix="esam-pdf-") as tmp:
+            src = Path(tmp) / "input.pdf"
+            src.write_bytes(data)
+            try:
+                code, out, err = proc.run([exe, "-enc", "UTF-8", "-nopgbrk", str(src), "-"], s.soffice_timeout, "reading the PDF")
+            except (proc.Timeout, OSError) as e:
+                raise UnsupportedDocument(f"pdftotext could not read the PDF: {e}") from None
+            if code == 0:
+                return out.decode("utf-8", "replace"), "pdftotext (text only)"
+            raise UnsupportedDocument(f"pdftotext could not read the PDF: {err.decode('utf-8', 'replace').strip()[:200]}")
+    try:
+        import io
+
+        from pypdf import PdfReader
+    except ImportError:
+        raise UnsupportedDocument("reading a PDF needs pdftotext (the poppler-utils package) or the Python package pypdf; "
+                                  "neither is installed. Or export the document as .docx.") from None
+    try:
+        return "\n\n".join(page.extract_text() or "" for page in PdfReader(io.BytesIO(data)).pages), "pypdf (text only)"
+    except Exception as e:
+        raise UnsupportedDocument(f"pypdf could not read the PDF: {type(e).__name__}: {e}") from None
 
 
 # ── RTF, text only ───────────────────────────────────────────────────────────

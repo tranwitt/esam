@@ -1,4 +1,5 @@
-"""Writes requirements_loose.doc: an SRS whose requirements are stated every way but ESAM's.
+"""Writes requirements_loose.doc, .docx, .rtf, .odt, .pdf and .txt: an SRS whose requirements are stated every
+way but ESAM's.
 Run it where python-docx and LibreOffice are installed:  python tests/fixtures/word/make_loose_requirements.py"""
 
 import subprocess
@@ -46,9 +47,11 @@ def build(path: Path) -> None:
 
 
 if __name__ == "__main__":
+    # the same document in every format ESAM reads through a converter or as text
     with tempfile.TemporaryDirectory() as tmp:
         docx = Path(tmp) / "requirements_loose.docx"
         build(docx)
-        subprocess.run(["soffice", "--headless", "--convert-to", "doc:MS Word 97", "--outdir", str(HERE), str(docx)],
-                       check=True, timeout=120)
-    print("wrote", HERE / "requirements_loose.doc")
+        for to in ("doc:MS Word 97", "rtf:Rich Text Format", "odt", "pdf", "txt:Text"):
+            subprocess.run(["soffice", "--headless", "--convert-to", to, "--outdir", str(HERE), str(docx)], check=True, timeout=120)
+        (HERE / "requirements_loose.docx").write_bytes(docx.read_bytes())
+    print("wrote", sorted(p.name for p in HERE.glob("requirements_loose.*")))

@@ -47,6 +47,14 @@ Branch `feature/word-diagrams-endpoint-failover` (not merged).
   after the sentence (`_id_only`), on a labelled line below, and in a table's requirement cell or an id column
   with an unknown heading. Fixture `tests/fixtures/word/requirements_loose.doc` (+ `make_loose_requirements.py`);
   tests `tests/test_find_requirements.py`. `restructure` CLI output shows the new layout names.
+- **Other formats and types** (`esamkit/readers.py`): `.odt` (LibreOffice to .docx), `.pdf` (`_pdf_text`: pdftotext,
+  else pypdf, else UnsupportedDocument; text only) and `.txt` now pass through `plain_structure` (first line with
+  a document id -> `# title`, "3. Requirements" lines -> headings, one-line paragraphs, PDF paragraph splitting).
+  Fixtures `tests/fixtures/word/requirements_loose.{doc,docx,rtf,odt,pdf,txt}` are the same document; all give
+  the same 11 requirements. For a type with no requirement level (ICD, SDD, STD, STP, STR)
+  `convert_stated_requirements` converts nothing and returns the marked statements in `left_as_text` with
+  `states_requirements: False` (summary and report say why). `_a_sentence` keeps table headings ("Shall
+  Statement") from counting as statements.
 - **Approving with a note left the Cockpit stuck** (fixed): `typing()` counted any decision note with text, and an
   approval against the recommendation needs one, so neither `renderTasks` nor `loadLive` ran again. Now
   `typing()` is the finder only; notes and the "against" tick live in `drafts` (run id -> values) and are restored
