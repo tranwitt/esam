@@ -1,0 +1,149 @@
+"""At review ESAM converts what a document marks as a requirement but does not write in ESAM's form,
+and in the same pass looks for anything else that reads like one (esamkit.restructure.find,
+esamkit.intake.convert_stated_requirements). The fixture requirements_loose.doc is a Word 97 file
+whose requirements are stated every way but ESAM's (make_loose_requirements.py writes it)."""
+
+import shutil
+from dataclasses import replace
+from pathlib import Path
+
+import pytest
+
+from esamkit import restructure as rs
+from esamkit.config import settings
+from esamkit.intake import conversion_summary, receive
+from esamkit.traceability import read_requirements
+
+WORD = Path(__file__).parent / "fixtures" / "word"
+HEAD = "# SRS-BRK-002 — Brake ECU software requirements, increment 2\n\nRevision: A\n\n## 3. Requirements\n\n"
+
+# layout it is found as, the document's own id, the words, attributes
+MARKED = {
+    "its own id at the start": ("REQ-012: The software shall release the brake.", [("numbered", "REQ-012", "The software shall release the brake.", {})]),
+    "its own id in brackets": ("[BRK_REQ_7] The software shall arm.", [("numbered", "BRK_REQ_7", "The software shall arm.", {})]),
+    "a paragraph number": ("3.2.1 The software shall hold.", [("numbered", "3.2.1", "The software shall hold.", {})]),
+    "the word Requirement": ("Requirement 12: The software shall chirp.\n\nReq. 13 - The software shall hum.",
+                             [("numbered", "Requirement 12", "The software shall chirp.", {}), ("numbered", "Req. 13", "The software shall hum.", {})]),
+    "the id at the end": ("The software shall beep twice. [REQ-77]\n\nThe software shall flash once (REQ-78).",
+                          [("numbered", "REQ-77", "The software shall beep twice.", {}), ("numbered", "REQ-78", "The software shall flash once", {})]),
+    "the id on the line above": ("**BRK-REQ-12**\n\nThe software shall dim the lamp.", [("numbered", "BRK-REQ-12", "The software shall dim the lamp.", {})]),
+    "attribute paragraphs below": ("REQ-013 The software shall report its state.\n\nVerification: Test\n\nParent: SYS-SSDD-SUSP-040\n\nSafety: SwCI 2",
+                                   [("numbered", "REQ-013", "The software shall report its state.",
+                                     {"Verification": "T", "Traces to": "SYS-SSDD-SUSP-040", "Safety": "SwCI 2"})]),
+    "a numbered heading": ("### 3.2.1 Brake hold\n\nThe software shall hold the brake on a slope.",
+                           [("heading", "3.2.1", "The software shall hold the brake on a slope.", {})]),
+    "list items": ("- The software shall log every fault.\n- The software shall time-stamp every fault.\n\n1. The software shall count them.",
+                   [("list", "", "The software shall log every fault.", {}), ("list", "", "The software shall time-stamp every fault.", {}),
+                    ("list", "", "The software shall count them.", {})]),
+    "a plain paragraph": ("This is informative. In normal operation the software shall poll at 100 Hz. See 4.2.",
+                          [("paragraph", "", "In normal operation the software shall poll at 100 Hz.", {})]),
+    "a table with other headings": ("| Identifier | Shall Statement | Verif. | Parent |\n|---|---|---|---|\n| R-1 | The software shall start. | Test | SYS-SSDD-SUSP-040 |",
+                                    [("table", "R-1", "The software shall start.", {"Verification": "T", "Traces to": "SYS-SSDD-SUSP-040"})]),
+    "a table with no heading row": ("| R-2 | The software shall stop. |\n|---|---|\n| R-3 | The software shall idle. |",
+                                    [("table", "R-2", "The software shall stop.", {}), ("table", "R-3", "The software shall idle.", {})]),
+    "one small table per requirement": ("| ID | BRK-9 |\n|---|---|\n| Requirement | The software shall latch the fault. |\n| Verification | Analysis |",
+                                        [("table", "BRK-9", "The software shall latch the fault.", {"Verification": "A"})]),
+}
+
+
+@pytest.mark.parametrize("body, expected", MARKED.values(), ids=MARKED.keys())
+def test_what_a_document_marks_as_a_requirement_is_found(body, expected):
+    found = rs.find(HEAD + body + "\n")
+    assert [(st.layout, st.own_id, st.text, st.attrs) for st in found] == expected
+    # and it converts: the result is the document plus the drafted lines, and every one is then read
+    res = rs.restructure(HEAD + body + "\n", {"id": "SRS-BRK-002", "type": "srs", "revision": "A"}, revision="A")
+    assert res["problems"] == []
+    assert len(read_requirements(res["text"], "SRS-BRK-002", "SUB-BRK-ECU").vertices) == len(expected)
+    assert rs.find(res["text"]) == []                               # nothing left to find: converting twice adds nothing
+
+
+def test_what_only_reads_like_a_requirement_is_found_but_kept_apart():
+    text = (HEAD.replace("## 3. Requirements", "## 2. Design decisions")
+            + "The supplier shall deliver monthly. The harness must be shielded. When hot, the fan should run. "
+              "The ECU will enter limp mode on a fault. The driver is required to confirm. What the system must do is below. "
+              "This section will describe it. The software may cache the value.\n")
+    assert [st.layout for st in rs.find(text)] == ["prose"]         # as before: only 'shall' counts unless asked
+    found = rs.find(text, weak=True)
+    assert [(st.layout, st.text) for st in found] == [
+        ("prose", "The supplier shall deliver monthly."), ("weak", "The harness must be shielded."),
+        ("weak", "When hot, the fan should run."), ("weak", "The ECU will enter limp mode on a fault."),
+        ("weak", "The driver is required to confirm.")]
+    assert found[1].flags == ["says 'must', not 'shall': a requirement only if you say so"]
+
+
+def test_a_statement_that_holds_more_than_one_requirement_is_flagged():
+    found = rs.find(HEAD + "REQ-5 The software shall arm the valve. The software shall then confirm it.\n\nREQ-6 The software shall stop.\n")
+    assert found[0].text == "The software shall arm the valve. The software shall then confirm it."      # kept whole, under its id
+    assert found[0].flags == ["holds 2 requirement sentences: it may be more than one requirement"] and found[1].flags == []
+
+
+def test_a_heading_number_is_not_lent_to_one_statement_among_several():
+    text = HEAD + "### 3.3 Timing\n\n| ID | Requirement |\n|---|---|\n| T-1 | The software shall tick. |\n\nThe software shall also tock.\n"
+    assert [(st.layout, st.own_id) for st in rs.find(text)] == [("table", "T-1"), ("paragraph", "")]
+
+
+def test_things_that_are_not_requirements_are_left_alone():
+    text = (HEAD + "| Term | Description |\n|---|---|\n| ECU | Electronic control unit |\n\n"             # a glossary
+            "| Rev | Date |\n|---|---|\n| A-1 | 2026-12-01 |\n\n"                                          # ids, no requirement sentences
+            "**Table-3**\n\nShows the limits.\n\n"                                                        # a caption
+            "See the limits in the appendix (ICD-BRK-001).\n\n"                                           # a reference at the end
+            "> REQ-9 The software shall be quoted.\n")
+    assert rs.find(text, weak=True) == []
+
+
+@pytest.fixture
+def s(tmp_path):
+    shutil.copytree(settings.documents_dir, tmp_path / "documents")
+    shutil.copy2(settings.baseline_yaml, tmp_path / "baseline.yaml")
+    return replace(settings, baseline_yaml=tmp_path / "baseline.yaml", documents_dir=tmp_path / "documents",
+                   diagrams="local", vision_model="", convert_requirements=True)
+
+
+@pytest.mark.parametrize("converter", ["builtin", "auto"])
+def test_a_doc_file_with_requirements_in_every_other_form(tmp_path, s, converter):
+    got = receive(WORD / "requirements_loose.doc", tmp_path / "incoming", replace(s, doc_converter=converter))
+    conv = got["requirement_conversion"]
+    assert got["entry"]["id"] == "SRS-BRK-002" and conv["not_converted"] == "" and conv["already"] == 0
+    assert [(c["found_as"], c["original_id"], c["text"], c["attributes"]) for c in conv["converted"]] == [
+        ("numbered", "REQ-012", "The software shall release the brake on throttle.", {"Verification": "T", "Traces to": "SYS-SSDD-SUSP-040"}),
+        ("numbered", "BRK-REQ-13", "The software shall dim the lamp. The software shall then confirm it.", {}),
+        ("numbered", "REQ-77", "The software shall beep twice.", {}),
+        ("numbered", "Requirement 14", "The software shall chirp.", {}),
+        ("list", "", "The software shall log every fault.", {}),
+        ("list", "", "The software shall time-stamp every fault.", {}),
+        ("heading", "3.2.1", "The software shall hold the brake on a slope.", {}),
+        ("table", "R-1", "The software shall start in 2 s.", {"Verification": "T"}),
+        ("table", "R-2", "The software must stop in 1 s.", {"Verification": "A"}),
+        ("table", "BRK-9", "The software shall latch the fault.", {"Verification": "I"}),
+        ("paragraph", "", "In normal operation the software shall poll the sensor at 100 Hz.", {})]
+    # every one of them is read from the converted text, under an ESAM id, with what the document said about it
+    reqs = {v.props.get("original_id", v.props["text"]): v.props
+            for v in read_requirements((tmp_path / got["document"]).read_text(), "SRS-BRK-002", "SUB-BRK-ECU").vertices}
+    assert len(reqs) == 11 and all(p["id"].startswith("SW-SRS-BRK-") for p in reqs.values())
+    assert (reqs["REQ-012"]["verification"], reqs["REQ-012"]["traces_to"]) == (["T"], ["SYS-SSDD-SUSP-040"])
+    # what only reads like a requirement is listed, with why, and not converted
+    assert [(x["why"].split(":")[0], x["text"]) for x in conv["left_as_text"]] == [
+        ("says 'shall', outside a requirements section", "The supplier shall deliver a build every month."),
+        ("says 'must', not 'shall'", "The harness must be shielded."),
+        ("says 'should', not 'shall'", "The driver should be seated.")]
+    look = {c["original_id"]: c["look_at"] for c in conv["converted"] if c["look_at"]}
+    assert set(look) == {"BRK-REQ-13", "R-2"} and look["R-2"] == ["says 'must', not 'shall'"]
+    lines = conversion_summary(conv)
+    assert lines[0].startswith("11 requirement(s) the document states in another layout were converted")
+    assert any(x.startswith("2 of them need a look") for x in lines)
+    assert any(x.startswith("3 more sentence(s) read like requirements and were left as text for you to judge") for x in lines)
+    report = (tmp_path / conv["report"]).read_text()
+    assert "## Possible requirements, left as text" in report and "| The harness must be shielded. |" in report
+    assert got["original"].endswith("requirements_loose.doc")       # the Word file stays the original
+
+
+def test_the_candidates_can_be_converted_too(tmp_path, s):
+    got = receive(WORD / "requirements_loose.doc", tmp_path / "incoming", replace(s, doc_converter="builtin"), convert_candidates=True)
+    conv = got["requirement_conversion"]
+    assert len(conv["converted"]) == 14 and conv["left_as_text"] == []
+    weak = [c for c in conv["converted"] if c["found_as"] in ("prose", "weak")]
+    assert [c["text"] for c in weak] == ["The supplier shall deliver a build every month.", "The harness must be shielded.",
+                                         "The driver should be seated."]
+    assert all(c["look_at"] for c in weak if c["found_as"] == "weak")            # each says why it needs a look
+    main = (Path(__file__).parents[1] / "crew" / "main.py").read_text()
+    assert '"--convert-candidates"' in main

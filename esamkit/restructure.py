@@ -52,6 +52,17 @@ _ID_LINE = re.compile(rf"^(?P<lead>\s*(?:[-*]\s+)?\**)(?P<own>{_OWN}|{_NUMBER})\
 _HEADING = re.compile(r"^(#{1,6})\s+(?P<title>.+?)\s*$")
 _NUMBERED_HEADING = re.compile(rf"^(?P<n>{_NUMBER})\s+\S")
 _SENTENCE_END = re.compile(r"(?<=[.;])\s+(?=[A-Z(\[])")
+# Words that make a sentence in running text look like a requirement without saying "shall". Such a sentence
+# is only ever offered to the SE as a possible requirement (layout "weak"); it is not converted unasked.
+_WEAK = re.compile(r"^(?:(?:When|If|On|In|After|Before|While|During|Upon|Once|Unless)\b[^.;]{0,120}?,\s+)?"
+                   r"(?:The|Each|Every|All|Any|A|An|No)\b[^.;]{0,100}?"
+                   r"\b(must|is required to|are required to|needs? to|has to|have to|should|is to|are to|will)\b", re.I)
+_BULLET = re.compile(r"^\s*(?:[-*+•·▪◦‣○–]|\(?\d{1,3}[.)]|\(?[a-z][.)])\s+")
+_CAPS_ID = r"[A-Z][A-Z0-9]*(?:[-_.][A-Z0-9]+)*[-_.]?\d+[a-z]?"                  # REQ-77, BRK_REQ_7: an id, not a word
+_ID_ALONE = re.compile(rf"^\**\s*(?P<own>{_OWN})\s*:?\**:?$")                 # a paragraph that is an id and nothing else
+_ID_AT_END = re.compile(rf"\s*[\[(](?P<own>{_CAPS_ID})[\])]\s*(?P<stop>[.;]?)\s*$")  # "... shall beep. [REQ-77]"
+_WORD_ID = re.compile(r"^(?P<lead>\s*(?:[-*]\s+)?\**)(?P<own>(?:Requirement|Req\.?|REQ)\s*(?:No\.?\s*|#\s*)?\d+[a-z]?)\**\s*[:.)—–-]+\s+(?P<text>\S.*)$")
+_ATTR_NAMES = {"verification": "Verification", "traces_to": "Traces to", "safety": "Safety", "timing": "Timing", "basis": "Basis"}
 _TABLE_ID = {"id", "req id", "req. id", "req", "req no", "req no.", "req #", "requirement id", "requirement no", "requirement no.",
              "requirement number", "no", "no.", "number", "#", "identifier", "ref", "ref."}
 _TABLE_TEXT = {"requirement", "requirements", "requirement text", "text", "description", "statement", "shall statement",
@@ -75,7 +86,7 @@ class Statement:
     line: int                   # the 1-based line it starts on
     after: int                  # the 0-based line the drafted line is inserted after
     section: str
-    layout: str                 # table | numbered | prose
+    layout: str                 # table | numbered | heading | list | prose | weak (see find)
     own_id: str = ""            # the document's own id for it
     attrs: dict = field(default_factory=dict)
     flags: list = field(default_factory=list)
@@ -109,20 +120,78 @@ def _method(value: str) -> str:
     return ", ".join(dict.fromkeys(x for x in letters if x)) if letters and all(letters) else value.strip()
 
 
-def find(text: str) -> list[Statement]:
-    """The requirement statements of a document that are not already in ESAM's form, in document order."""
+def _compound(text: str) -> list[str]:
+    n = sum(bool(_MODAL.search(part)) for part in _SENTENCE_END.split(text))
+    return [f"holds {n} requirement sentences: it may be more than one requirement"] if n > 1 else []
+
+
+def _modal_flag(body: str) -> list[str]:
+    word = (_MODAL.search(body) or [""])[0].lower()
+    return ([] if word == "shall" else [f"says '{word}', not 'shall'"] if word else ["no 'shall'"]) + _compound(body)
+
+
+def _attributes_below(lines: list[str], i: int) -> tuple[dict, int]:
+    """The attribute paragraphs that follow a statement ("Verification: Test", "Parent: SYS-SSDD-SUSP-040"),
+    as the statement's attributes, and the line after the last of them."""
+    attrs: dict = {}
+    while True:
+        k = i
+        while k < len(lines) and not lines[k].strip():
+            k += 1
+        got = trace.read_attributes(lines[k]) if k < len(lines) and k - i <= 1 else None
+        if got is None or not trace._plausible(got) or trace.requirement_line(lines[k]):
+            return attrs, i
+        for key, value in got.items():
+            if key == "traces_to":                              # only ids ESAM can follow
+                value = list(dict.fromkeys(x for v in value for x in trace._ID.findall(v)))
+            if key in _ATTR_NAMES and value:
+                attrs[_ATTR_NAMES[key]] = ", ".join(value) if isinstance(value, list) else value
+        i = k + 1
+
+
+def find(text: str, weak: bool = False) -> list[Statement]:
+    """The requirement statements of a document that are not already in ESAM's form, in document order.
+    `layout` says how each was found, which is also how sure it is that it is a requirement:
+
+        table     a row of a requirements table (with or without a heading row), or a small table per requirement
+        numbered  a paragraph that carries the document's own id or number: at its start ("REQ-012: ...",
+                  "3.2.1 ...", "Requirement 12: ..."), at its end ("... [REQ-77]"), or alone on the line above
+        heading   the one 'shall' sentence under a numbered heading ("### 3.2.1 Brake hold")
+        list      a 'shall' sentence that is a list item, in a section whose heading (or a heading above it)
+                  speaks of requirements
+        paragraph a 'shall' sentence of a paragraph, in such a section
+        prose     a 'shall' sentence anywhere else: often a design rule or an explanation
+        weak      (only with weak=True) a sentence in running text that says must, should, is required to,
+                  needs to ... : it may be a requirement; an SE has to say so
+    """
     lines = text.split("\n")
     found: list[Statement] = []
     section, i = "", 0
+    under: list[int] = []                                           # for each statement found, which heading it is under
+    headings = 0
+    path: dict[int, str] = {}                                       # heading level -> its title, for the headings above here
+    stated = lambda: any("requirement" in t.lower() for t in path.values())  # noqa: E731
 
-    def modal_flag(body: str) -> list[str]:
-        word = (_MODAL.search(body) or [""])[0].lower()
-        return [] if word == "shall" else [f"says '{word}', not 'shall'"] if word else ["no 'shall'"]
+    def paragraph_end(k: int) -> int:
+        k += 1
+        while k < len(lines) and lines[k].strip() and not _HEADING.match(lines[k]) and _cells(lines[k]) is None \
+                and not _BULLET.match(lines[k]) and not lines[k].lstrip().startswith(">"):
+            k += 1
+        return k
+
+    def identified(own: str, body: str, start: int, end: int) -> int:
+        """A statement the document marks with its own id; its attribute paragraphs come with it."""
+        attrs, after = _attributes_below(lines, end)
+        found.append(Statement(_plain(body), start + 1, after - 1, section, "numbered", own.strip("[]").rstrip(".:"), attrs,
+                               _modal_flag(body)))
+        return after
 
     while i < len(lines):
         line = lines[i]
+        under += [headings] * (len(found) - len(under))
         if m := _HEADING.match(line):
-            section = m["title"].strip()
+            section, headings = m["title"].strip(), headings + 1
+            path = {k: t for k, t in path.items() if k < len(m[1]) and k > 1} | {len(m[1]): section}   # not the title
             i += 1
         elif not line.strip() or line.lstrip().startswith(">"):
             i += 1
@@ -139,68 +208,109 @@ def find(text: str) -> list[Statement]:
                 i += 1
             found += _from_table(lines, start, i, section)
         else:                                                       # a paragraph or a list item, up to the next blank line
-            start = i
-            i += 1
-            while i < len(lines) and lines[i].strip() and not _HEADING.match(lines[i]) and _cells(lines[i]) is None \
-                    and not re.match(r"\s*[-*]\s+", lines[i]) and not lines[i].lstrip().startswith(">"):
-                i += 1
+            start, item = i, bool(_BULLET.match(line))
+            i = paragraph_end(i)
             body = " ".join(x.strip() for x in lines[start:i])
-            if m := _ID_LINE.match(body):
+            if m := (_WORD_ID.match(body) or _ID_LINE.match(body)):                 # "REQ-012: ...", "Requirement 12: ..."
                 if _MODAL.search(m["text"]):
-                    own = m["own"].strip("[]").rstrip(".")
-                    found.append(Statement(_plain(m["text"]), start + 1, i - 1, section, "numbered", own,
-                                           flags=modal_flag(m["text"])))
+                    i = identified(m["own"], m["text"], start, i)
                 continue
-            body = re.sub(r"^\s*[-*]\s+", "", body)
+            if m := _ID_ALONE.match(body):                                          # the id on a line of its own, the text below
+                k = i
+                while k < len(lines) and not lines[k].strip():
+                    k += 1
+                if k < len(lines) and k - i <= 1 and not _HEADING.match(lines[k]) and _cells(lines[k]) is None \
+                        and not trace.requirement_line(lines[k]):
+                    end = paragraph_end(k)
+                    below = _BULLET.sub("", " ".join(x.strip() for x in lines[k:end]))
+                    if _MODAL.search(below) and not _ID_LINE.match(below):
+                        i = identified(m["own"], below, start, end)
+                continue
+            body = _BULLET.sub("", body)
+            if (m := _ID_AT_END.search(body)) and _MODAL.search(body[:m.start()]):  # "... shall beep. [REQ-77]"
+                words = body[:m.start()].rstrip()
+                i = identified(m["own"], words, start, i)            # the words as they stand: the proof is word for word
+                continue
             number = (_NUMBERED_HEADING.match(section) or {"n": ""})["n"].rstrip(".")
-            sentences = [s for s in _SENTENCE_END.split(body) if _SHALL.search(s)]
-            for s in sentences:
+            parts = _SENTENCE_END.split(body)
+            sentences = [x for x in parts if _SHALL.search(x)]
+            for x in sentences:
                 # a numbered heading with one requirement under it gives that requirement its number
-                found.append(Statement(_plain(s), start + 1, i - 1, section, "prose",
-                                       number if len(sentences) == 1 else "", flags=modal_flag(s)))
+                found.append(Statement(_plain(x), start + 1, i - 1, section,
+                                       ("list" if item else "paragraph") if stated() else "prose",
+                                       number if len(sentences) == 1 else "", flags=_modal_flag(x)))
+            if weak:
+                for x in parts:
+                    if not _SHALL.search(x) and (w := _WEAK.match(x.strip())) and len(x.split()) >= 4:
+                        word = w[1].lower()
+                        found.append(Statement(_plain(x), start + 1, i - 1, section, "weak",
+                                               flags=[f"says '{word}', not 'shall': a requirement only if you say so"]))
     # A statement that an ESAM line of the document already carries, word for word, is done: restructuring twice adds nothing.
+    under += [headings] * (len(found) - len(under))
+    alone = {h for h in under if sum(1 for k, st in zip(under, found) if k == h and st.layout != "weak") == 1}
+    for h, st in zip(under, found):                                 # the heading's number is the id of the one statement under it
+        if st.layout in ("prose", "list", "paragraph") and st.own_id:
+            if h in alone:
+                st.layout = "heading"
+            else:
+                st.own_id = ""
     done = {_plain(v.props["text"]) for v in trace.read_requirements(text, "", "", doc_type="srs").vertices}
-    found = [st for st in found if st.text not in done]
-    seen: dict[str, int] = {}
-    for st in found:                                                # one heading number, several paragraphs under it
-        if st.layout == "prose" and st.own_id:
-            seen[st.own_id] = seen.get(st.own_id, 0) + 1
-    for st in found:
-        if st.layout == "prose" and seen.get(st.own_id, 0) > 1:
-            st.own_id = ""
-    return found
+    return [st for st in found if st.text not in done]
+
+
+def _row_statement(text: str, own: str, n: int, end: int, section: str, attrs: dict) -> Statement:
+    return Statement(text, n + 1, end - 1, section, "table", own.strip("[]"), attrs, _modal_flag(text))
+
+
+def _table_attrs(get) -> dict:
+    """`get(names) -> the cell under (or beside) one of these labels`, as an attribute line's parts."""
+    attrs = {}
+    if v := get(_TABLE_SAFETY):
+        attrs["Safety"] = v
+    if v := get(_TABLE_VERIFY):
+        attrs["Verification"] = _method(v)
+    if (v := get(_TABLE_TRACE)) and trace._ID.search(v):          # only ids ESAM can follow; others stay in the table
+        attrs["Traces to"] = ", ".join(dict.fromkeys(trace._ID.findall(v)))
+    return attrs
 
 
 def _from_table(lines: list[str], start: int, end: int, section: str) -> list[Statement]:
     rows = [(n, _cells(lines[n])) for n in range(start, end)]
     rows = [(n, c) for n, c in rows if not _is_rule(c)]
-    if len(rows) < 2:
+    if not rows:
         return []
-    head = [re.sub(r"[*_`]", "", c).strip().lower() for c in rows[0][1]]
+    label = lambda c: re.sub(r"[*_`:]", "", c).strip().lower()  # noqa: E731
+    plain = lambda c, k: _plain(c[k]) if k is not None and k < len(c) else ""  # noqa: E731
+
+    # One small table per requirement: labels down the first column ("ID | BRK-9", "Requirement | The ... shall ...").
+    if all(len(c) == 2 for _, c in rows):
+        beside = {label(c[0]): _plain(c[1]) for _, c in rows}
+        get = lambda names: next((v for k, v in beside.items() if k in names), "")  # noqa: E731
+        text = get(_TABLE_TEXT)
+        if text and _MODAL.search(text) and len(beside) == len(rows) and not (set(beside) - _TABLE_TEXT - _TABLE_ID
+                                                                               - _TABLE_VERIFY - _TABLE_TRACE - _TABLE_SAFETY
+                                                                               and not get(_TABLE_ID)):
+            return [_row_statement(text, get(_TABLE_ID), rows[0][0], end, section, _table_attrs(get))]
+
+    head = [label(c) for c in rows[0][1]]
     col = lambda names: next((k for k, h in enumerate(head) if h in names), None)  # noqa: E731
     text_col, id_col = col(_TABLE_TEXT), col(_TABLE_ID)
-    if text_col is None:
+    if text_col is not None:
+        body = [(n, c) for n, c in rows[1:] if text_col < len(c) and c[text_col].strip()]
+        if id_col is None and not all(_MODAL.search(c[text_col]) for _, c in body):
+            return []                                               # a table with a Description column, not a requirements table
+        return [_row_statement(plain(c, text_col), plain(c, id_col), n, end, section,
+                               _table_attrs(lambda names: plain(c, col(names))))
+                for n, c in body if id_col is not None or _MODAL.search(plain(c, text_col))]
+
+    # No heading row: a table every row of which is "its own id | a requirement sentence".
+    width = min(len(c) for _, c in rows)
+    is_id = lambda v: bool(re.fullmatch(rf"{_OWN}|{_NUMBER}", _plain(v)))  # noqa: E731
+    id_col = next((k for k in range(width) if all(is_id(c[k]) for _, c in rows)), None)
+    text_col = next((k for k in range(width) if k != id_col and all(_MODAL.search(c[k]) for _, c in rows)), None)
+    if id_col is None or text_col is None:
         return []
-    body = [(n, c) for n, c in rows[1:] if text_col < len(c) and c[text_col].strip()]
-    if id_col is None and not all(_MODAL.search(c[text_col]) for _, c in body):
-        return []                                                   # a table with a Description column, not a requirements table
-    out = []
-    for n, c in body:
-        cell = lambda k: _plain(c[k]) if k is not None and k < len(c) else ""  # noqa: E731
-        text = cell(text_col)
-        if id_col is None and not _MODAL.search(text):
-            continue
-        attrs = {}
-        if v := cell(col(_TABLE_SAFETY)):
-            attrs["Safety"] = v
-        if v := cell(col(_TABLE_VERIFY)):
-            attrs["Verification"] = _method(v)
-        if (v := cell(col(_TABLE_TRACE))) and trace._ID.search(v):  # only ids ESAM can follow; others stay in the table
-            attrs["Traces to"] = ", ".join(dict.fromkeys(trace._ID.findall(v)))
-        word = (_MODAL.search(text) or [""])[0].lower()
-        out.append(Statement(text, n + 1, end - 1, section, "table", cell(id_col).strip("[]"), attrs,
-                             [] if word == "shall" else [f"says '{word}', not 'shall'"] if word else ["no 'shall'"]))
-    return out
+    return [_row_statement(plain(c, text_col), plain(c, id_col), n, end, section, {}) for n, c in rows]
 
 
 def number(statements: list[Statement], document: str, doc_type: str, taken: set[str] = frozenset(), rules: dict | None = None,
@@ -371,9 +481,10 @@ def ids_before(previous: str, entry: dict, rules: dict | None = None) -> dict:
 
 
 def restructure(text: str, entry: dict, taken: set[str] = frozenset(), choose=None, revision: str | None = None,
-                rules: dict | None = None, before: dict | None = None) -> dict:
+                rules: dict | None = None, before: dict | None = None, weak: bool = False) -> dict:
     """Draft the requirement lines for a document. `entry` is its baseline entry (id, type, revision).
-    `choose(statement) -> bool` lets an SE leave statements out. Nothing is written.
+    `choose(statement) -> bool` lets an SE leave statements out. `weak` also finds sentences that only
+    look like requirements (find). Nothing is written.
 
     Returns {"document", "type", "level", "statements", "left_out", "already": requirements already in
     ESAM's form, "text": the candidate, "revision", "revision_written", "problems": from check()}."""
@@ -381,7 +492,7 @@ def restructure(text: str, entry: dict, taken: set[str] = frozenset(), choose=No
     doc_type = (entry.get("type") or entry["id"].split("-")[0]).lower()
     already = [v.props["id"] for v in trace.read_requirements(text, entry["id"], entry.get("attached_to", ""), rules, doc_type).vertices] \
         if trace.level_of_document(doc_type, rules) else []
-    found = find(text)
+    found = find(text, weak)
     if trace.level_of_document(doc_type, rules) is None and found:
         number(found, entry["id"], doc_type, taken, rules)             # raises: says why this type has none
     kept = [st for st in found if choose is None or choose(st)]

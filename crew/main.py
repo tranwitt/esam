@@ -261,7 +261,8 @@ def review_one(path: Path, args) -> int:
             with proc.reporting(lambda text: print(f"  [{time.monotonic() - started:5.1f} s] {text}", flush=True)):
                 got = receive(path, Path(tmp) / "incoming", settings_for(load_profile(args.env)), _parse_sets(args.set),
                               diagram_baseline=getattr(args, "diagram_baseline", None),
-                              convert_requirements=False if getattr(args, "no_convert", False) else None)
+                              convert_requirements=False if getattr(args, "no_convert", False) else None,
+                              convert_candidates=getattr(args, "convert_candidates", False))
         except UnsupportedDocument as e:
             print(f"{path.name}: {e}")
             return 1
@@ -792,6 +793,9 @@ def main() -> None:
         p.add_argument("--no-convert", action="store_true",
                        help="review the document exactly as written: do not convert requirements it states in another "
                             "layout (a table, numbered paragraphs, its own ids) to ESAM's form")
+        p.add_argument("--convert-candidates", action="store_true",
+                       help="also convert sentences that only read like requirements (a 'shall' outside a requirements "
+                            "section; must, should, is required to). Without it they are listed for you")
         p.add_argument("--diagram-baseline", choices=["off", "propose", "apply"], default=None,
                        help="analyse the document's picture diagrams for systems and subsystems: propose = list what "
                             "the baseline lacks; apply = also add them, as candidates, when the run is approved "

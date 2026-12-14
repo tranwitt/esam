@@ -51,9 +51,9 @@ def test_requirements_in_a_table_and_numbered_paragraphs_reach_the_graph(tmp_pat
     got, folder = arrive(tmp_path, s, MIXED)
     conv = got["requirement_conversion"]
     text, reqs = read(folder, got)
-    assert len(reqs) == 4 and conv["already"] == 1
+    assert len(reqs) == 5 and conv["already"] == 1
     by_own = {c["original_id"]: c for c in conv["converted"]}
-    assert set(by_own) == {"REQ-012", "REQ-013", "3.2.1"}
+    assert set(by_own) == {"REQ-012", "REQ-013", "3.2.1", ""}
     r12 = reqs[by_own["REQ-012"]["id"]]
     assert (r12["text"], r12["verification"], r12["traces_to"], r12["original_id"]) == (
         "The software shall release the brake on throttle.", ["T"], ["SYS-SSDD-SUSP-040"], "REQ-012")
@@ -64,23 +64,23 @@ def test_requirements_in_a_table_and_numbered_paragraphs_reach_the_graph(tmp_pat
     added = {line for c in conv["converted"] for line in restructure.Statement(
         c["text"], 0, 0, "", "", c["original_id"], c["attributes"], [], c["id"]).drafted()}
     assert [x for x in text.split("\n") if x not in added and x != ""] == [x for x in MIXED.split("\n") if x != ""]
-    # a 'shall' sentence in running text is left alone here: the document has structured requirements
-    assert [x["text"] for x in conv["left_as_text"]] == ["The unit shall survive a cold start."]
-    assert "The unit shall survive a cold start." not in " ".join(p["text"] for p in reqs.values())
+    # a 'shall' sentence of a paragraph in the requirements section is one of them
+    assert by_own[""]["text"] == "The unit shall survive a cold start." and by_own[""]["found_as"] == "paragraph"
+    assert conv["left_as_text"] == []
 
 
 def test_the_se_is_told_what_was_converted(tmp_path, s):
     got, folder = arrive(tmp_path, s, MIXED)
     conv = got["requirement_conversion"]
     lines = conversion_summary(conv)
-    assert lines[0].startswith("3 requirement(s) the document states in another layout were converted to ESAM's form")
-    assert "2 from table, 1 from numbered paragraphs" in lines[0] and "1 already readable as written" in lines[0]
+    assert lines[0].startswith("4 requirement(s) the document states in another layout were converted to ESAM's form")
+    assert "2 from a table, 1 from paragraphs with their own id, 1 from paragraphs in a requirements section" in lines[0]
+    assert "1 already readable as written" in lines[0]
     assert any("← REQ-012: The software shall release the brake on throttle." in x for x in lines)
-    assert any("1 'shall' sentence(s) in running text were left as text" in x for x in lines)
     assert "review --no-convert" in lines[-1]
     report = (folder / conv["report"]).read_text()
     assert "| ESAM id | Original id | Line | Section | Found as | Look at | Text |" in report
-    assert "| REQ-013 |" in report and "## Left as text" in report and "The unit shall survive a cold start." in report
+    assert "| REQ-013 |" in report and "The unit shall survive a cold start." in report
 
 
 def test_a_document_that_is_only_prose_has_its_shall_sentences_converted(tmp_path, s):
@@ -92,7 +92,7 @@ def test_a_document_that_is_only_prose_has_its_shall_sentences_converted(tmp_pat
     assert sorted(p["text"] for p in reqs.values()) == [
         "The software shall hold brake pressure on a slope.",
         "When the throttle is pressed the software shall release the brake within 200 ms."]
-    assert {c["found_as"] for c in conv["converted"]} == {"prose"} and conv["left_as_text"] == []
+    assert {c["found_as"] for c in conv["converted"]} == {"paragraph"} and conv["left_as_text"] == []
 
 
 def test_documents_already_in_form_are_not_touched(tmp_path, s):
@@ -105,7 +105,7 @@ def test_documents_already_in_form_are_not_touched(tmp_path, s):
         assert not conv or (conv["converted"] == [] and conv["not_converted"] == ""), f.name
         assert (tmp_path / f"in{n}" / got["document"]).read_text() == f.read_text(), f.name
         assert not (tmp_path / f"in{n}" / "incoming" / "as_received").exists() and got["original"] is None
-        assert conversion_summary(conv) == [] or "left as text" in conversion_summary(conv)[0]
+        assert conversion_summary(conv) == [] or "left as text for you to judge" in conversion_summary(conv)[0]
 
 
 def test_it_can_be_switched_off(tmp_path, s):
@@ -114,7 +114,7 @@ def test_it_can_be_switched_off(tmp_path, s):
     got, folder = arrive(tmp_path, replace(s, convert_requirements=False), MIXED)
     assert got["requirement_conversion"] is None and (folder / got["document"]).read_text() == MIXED
     got, folder = arrive(tmp_path, replace(s, convert_requirements=False), MIXED, convert_requirements=True)
-    assert len(got["requirement_conversion"]["converted"]) == 3
+    assert len(got["requirement_conversion"]["converted"]) == 4
 
 
 def test_a_document_type_that_states_no_requirements_is_left_alone(tmp_path, s):
@@ -185,13 +185,13 @@ def test_the_review_then_finds_them_and_the_run_says_so(tmp_path, s):
     intake.reload_graph(graph, s)
     text = (folder / got["document"]).read_text()
     review = intake.review_document(text, {**got["entry"], "attached_to": "SUB-BRK-ECU"}, graph, s)
-    assert len(review["requirements"]) == 4 and review.get("unread_requirements") == 1        # the prose sentence, as a note
+    assert len(review["requirements"]) == 5 and not review.get("unread_requirements")
     assert not any("not read as requirements" in i for i in review["issues"])
     run = tmp_path / "20261210-110000_review_SRS-BRK-002_ab12"
     run.mkdir()
     (run / "state.json").write_text(json.dumps({"run_id": run.name, "state": "awaiting_approval", "entry": got["entry"],
                                                 "requirement_conversion": got["requirement_conversion"]}))
-    assert runs.summary(run)["converted_requirements"] == 3
+    assert runs.summary(run)["converted_requirements"] == 4
     page = (PROJECT_ROOT / "cockpit" / "static" / "index.html").read_text()
     assert "r.converted_requirements ?" in page and '"requirement_conversion.md": "converted requirements"' in page
     main = (PROJECT_ROOT / "crew" / "main.py").read_text()

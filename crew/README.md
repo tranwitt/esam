@@ -791,26 +791,43 @@ it says shall, must or will, and an unindented attribute line only when its valu
 (`read_loosely`, and a note with the line numbers) so the SE can confirm them. Requirements in a table, under
 numbered paragraphs or with another id (`REQ-012`) are not read as written; the review converts them.
 
-**Requirements in another layout are converted at review.** When `review` (or `inbox`) receives an SRS or SSDD
-that states requirements in a table, as numbered paragraphs (`3.2.1 The software shall …`) or under its own
-ids, it writes each one in ESAM's form before the agents see the document, so that they reach the graph:
+**Requirements in another layout are converted at review.** When `review` (or `inbox`) receives an SRS or SSDD,
+Word files (`.doc`, `.docx`) included, whatever the document marks as a requirement without writing it in ESAM's
+form is written in that form before the agents see it, so that it reaches the graph:
+
+| The document has | Example |
+|---|---|
+| its own id or number at the start of a paragraph | `REQ-012: The software shall …`, `3.2.1 The software shall …`, `Requirement 12: …` |
+| its own id at the end, or on the line above | `The software shall … [REQ-77]`; **BRK-REQ-12** then the sentence |
+| a numbered heading with one requirement under it | `3.2.1 Brake hold`, then `The software shall …` |
+| a requirements table | with headings (`Identifier`, `Shall Statement`, `Verif.` …), without a heading row, or one small table per requirement |
+| a "shall" sentence in a requirements section | a list item or a paragraph under a heading that speaks of requirements |
+
+Attribute paragraphs below a statement (`Verification: Test`, `Parent: SYS-SSDD-SUSP-040`) go with it.
 
 ```
 Requirements in another layout:
-  3 requirement(s) the document states in another layout were converted to ESAM's form so they are read (2 from table, 1 from numbered paragraphs); 1 already readable as written.
+  11 requirement(s) the document states in another layout were converted to ESAM's form so they are read (4 from paragraphs with their own id, 2 from list items, …); 0 already readable as written.
   SW-SRS-BRK-040  ← REQ-012: The software shall release the brake on throttle.
   ...
+  2 of them need a look (e.g. SW-SRS-BRK-050: holds 2 requirement sentences: it may be more than one requirement): check them before approving.
+  3 more sentence(s) read like requirements and were left as text for you to judge (1 with 'shall' outside a requirements section, 2 with must, should or the like); …
 ```
 
+- **It also looks for anything else that reads like a requirement.** In the same pass, a "shall" sentence outside
+  a requirements section, and sentences that say must, should, is required to, needs to, has to (or "The … will
+  …"), are listed with their line and why they were found. They are not converted unasked, because most are
+  design rules or explanation: `review <file> --convert-candidates` converts them all (each flagged), and
+  `restructure <file> --choose` lets you pick. A document that states its requirements no other way has its
+  "shall" sentences converted.
+- **Flags.** A converted statement that says must or will, not shall, or that holds more than one requirement
+  sentence under one id, is converted whole and flagged for a look.
 - **Word for word, insert-only.** Each converted line is added directly after the statement it comes from, with
   the columns ESAM knows (verification, parent, safety) as its attribute line. Nothing is changed or removed,
   and that is checked; if the check fails the document is reviewed as it came and the review says so.
 - **Ids.** ESAM gives each one an id of the document's series; the document's own id stays on an
   `Original id:` line and shows in the Cockpit. In a later revision a statement with the same own id, or else
   the same words, keeps its ESAM id, and an id a dropped requirement had is not given to another.
-- **Prose.** A "shall" sentence in running text is converted only when the document states its requirements
-  no other way. Beside requirement lines or a table it is usually a design rule, so it is left as text and
-  listed; `restructure <file> --choose` drafts it if it is a requirement.
 - **The SE decides.** The run folder holds `requirement_conversion.md` (every converted line beside its source)
   and the document as it came (`incoming/as_received/`, kept with the originals on approval). The approval
   request ends with a "Requirements converted to ESAM's form" section, and the Cockpit's decision card says how

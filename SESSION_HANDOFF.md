@@ -33,6 +33,16 @@ Branch `feature/word-diagrams-endpoint-failover` (not merged).
   `paged()` for long lists, `kinds()` groups health findings, `find()` + `#finder` search, link indexes on `M`
   (`tracesTo`, `tracedBy`, `verifiedBy`, `verifiesOf`), flow-down per-SSDD `<tbody>` opened on demand. Checked in Chrome with
   a 10,296-vertex snapshot: load 0.7 s (was 2.6 s), 1,900 DOM nodes (was 102,780), no console errors.
+- **The finder is wider** (`restructure.find`): layouts `table` (also without a heading row, and one two-column
+  table per requirement), `numbered` (own id at the start, at the end `[REQ-77]`, on the line above, or
+  "Requirement 12:"; attribute paragraphs below are taken with it, `_attributes_below`), `heading` (the only
+  statement under a numbered heading), `list` / `paragraph` ('shall' sentences under a heading path that says
+  "requirement"), `prose` ('shall' elsewhere), `weak` (must/should/is required to/needs to/has to/"The … will",
+  only with `find(text, weak=True)`). At review `convert_stated_requirements` converts everything but `prose`
+  (unless the document has nothing else) and `weak`; those go to `left_as_text` with `why`;
+  `receive(convert_candidates=True)` / `review --convert-candidates` converts them too. Compound statements are
+  flagged, not split. Fixture `tests/fixtures/word/requirements_loose.doc` (+ `make_loose_requirements.py`);
+  tests `tests/test_find_requirements.py`. `restructure` CLI output shows the new layout names.
 - **Approving with a note left the Cockpit stuck** (fixed): `typing()` counted any decision note with text, and an
   approval against the recommendation needs one, so neither `renderTasks` nor `loadLive` ran again. Now
   `typing()` is the finder only; notes and the "against" tick live in `drafts` (run id -> values) and are restored
