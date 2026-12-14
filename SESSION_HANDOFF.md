@@ -41,7 +41,11 @@ Branch `feature/word-diagrams-endpoint-failover` (not merged).
   only with `find(text, weak=True)`). At review `convert_stated_requirements` converts everything but `prose`
   (unless the document has nothing else) and `weak`; those go to `left_as_text` with `why`;
   `receive(convert_candidates=True)` / `review --convert-candidates` converts them too. Compound statements are
-  flagged, not split. Fixture `tests/fixtures/word/requirements_loose.doc` (+ `make_loose_requirements.py`);
+  flagged, not split. The document's own id is looked for inside each statement (`_id_within`: tag or label at
+  the start or end is stripped, mid-sentence stays; `_own` rejects ids ESAM follows, baseline nodes, standards;
+  a mid-sentence tag needs a requirement stem or a label; first of several wins, rest flagged), in a fragment
+  after the sentence (`_id_only`), on a labelled line below, and in a table's requirement cell or an id column
+  with an unknown heading. Fixture `tests/fixtures/word/requirements_loose.doc` (+ `make_loose_requirements.py`);
   tests `tests/test_find_requirements.py`. `restructure` CLI output shows the new layout names.
 - **Approving with a note left the Cockpit stuck** (fixed): `typing()` counted any decision note with text, and an
   approval against the recommendation needs one, so neither `renderTasks` nor `loadLive` ran again. Now

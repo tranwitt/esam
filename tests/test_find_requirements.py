@@ -147,3 +147,56 @@ def test_the_candidates_can_be_converted_too(tmp_path, s):
     assert all(c["look_at"] for c in weak if c["found_as"] == "weak")            # each says why it needs a look
     main = (Path(__file__).parents[1] / "crew" / "main.py").read_text()
     assert '"--convert-candidates"' in main
+
+
+# The document's own id, wherever the statement carries it: (layout, own id, the words that are kept)
+IDS = {
+    "a tag after the stop": ("The software shall beep twice. [REQ-77]", [("numbered", "REQ-77", "The software shall beep twice.")]),
+    "a tag before the stop": ("The software shall flash once (REQ-78).", [("numbered", "REQ-78", "The software shall flash once")]),
+    "a tag at the start": ("[REQ-79] The software shall hum.", [("numbered", "REQ-79", "The software shall hum.")]),
+    "a tag in the middle": ("The software (REQ-80) shall hold the brake.", [("numbered", "REQ-80", "The software (REQ-80) shall hold the brake.")]),
+    "a labelled tag in the middle": ("The software shall, per the plan (ID: BRK-7), hold.", [("numbered", "BRK-7", "The software shall, per the plan (ID: BRK-7), hold.")]),
+    "a label at the start": ("Req ID: BRK-8 The software shall hold.", [("numbered", "BRK-8", "The software shall hold.")]),
+    "a label after the sentence": ("The software shall purr. ID: BRK-9", [("numbered", "BRK-9", "The software shall purr.")]),
+    "a bare id after the sentence": ("The software shall wink. REQ-81", [("numbered", "REQ-81", "The software shall wink.")]),
+    "a label on the line below": ("The software shall nod.\n\nRequirement ID: BRK-10", [("numbered", "BRK-10", "The software shall nod.")]),
+    "a label on the line above": ("ID: BRK-11\n\nThe software shall bow.", [("numbered", "BRK-11", "The software shall bow.")]),
+    "two tagged sentences in one paragraph": ("The software shall arm [REQ-82]. The software shall fire [REQ-83].",
+                                              [("numbered", "REQ-82", "The software shall arm"), ("numbered", "REQ-83", "The software shall fire")]),
+    "list items with tags": ("- The software shall log. (REQ-84)\n- [REQ-85] The software shall stamp.",
+                             [("numbered", "REQ-84", "The software shall log."), ("numbered", "REQ-85", "The software shall stamp.")]),
+    "a table with the id in the requirement cell": ("| Requirement | Verification |\n|---|---|\n| R-1 The software shall start. | Test |\n| The software shall stop. [R-2] | Test |",
+                                                    [("table", "R-1", "The software shall start."), ("table", "R-2", "The software shall stop.")]),
+    "a table whose id column has another heading": ("| Tag | Requirement |\n|---|---|\n| BRK.1 | The software shall start. |\n| BRK.2 | The software shall stop. |",
+                                                    [("table", "BRK.1", "The software shall start."), ("table", "BRK.2", "The software shall stop.")]),
+    "under a numbered heading, its own id wins": ("### 3.2.1 Hold\n\nThe software shall hold. [REQ-90]", [("numbered", "REQ-90", "The software shall hold.")]),
+}
+
+
+@pytest.mark.parametrize("body, expected", IDS.values(), ids=IDS.keys())
+def test_the_documents_own_id_is_found_wherever_the_statement_carries_it(body, expected):
+    text = HEAD + body + "\n"
+    assert [(st.layout, st.own_id, st.text) for st in rs.find(text)] == expected
+    res = rs.restructure(text, {"id": "SRS-BRK-002", "type": "srs", "revision": "A"}, revision="A")
+    assert res["problems"] == []                                    # the words are still the document's, word for word
+    read = {v.props["original_id"]: v.props["text"] for v in read_requirements(res["text"], "SRS-BRK-002", "SUB-BRK-ECU").vertices}
+    assert read == {own: words for _, own, words in expected}       # and the id is kept on the Original id line
+
+
+def test_attributes_and_the_id_below_one_statement_go_together():
+    found = rs.find(HEAD + "The software shall nod.\n\nRequirement ID: BRK-10\n\nVerification: Test\n\nParent: SYS-SSDD-SUSP-040\n")
+    assert [(st.own_id, st.attrs) for st in found] == [("BRK-10", {"Verification": "T", "Traces to": "SYS-SSDD-SUSP-040"})]
+
+
+def test_an_id_that_is_a_reference_is_not_taken_for_the_statements_own():
+    body = ("The software shall hold the brake (SYS-SSDD-SUSP-040). The software shall comply (ISO-26262). "
+            "The software shall serve the variant (VAR-001). The software shall follow (ICD-BRK-001). "
+            "The software shall behave as in REQ-12 when cold. The software shall use the bus (CAN-2) at 500 kbit/s.")
+    found = rs.find(HEAD + body + "\n")
+    assert len(found) == 6 and all(st.own_id == "" and st.layout == "paragraph" for st in found)
+
+
+def test_several_ids_in_one_statement():
+    found = rs.find(HEAD + "The software shall hold (REQ-86), replacing (REQ-12).\n")
+    assert found[0].own_id == "REQ-86" and found[0].text == "The software shall hold (REQ-86), replacing (REQ-12)."
+    assert found[0].flags == ["names other ids too (REQ-12): REQ-86, the first, was taken as its own"]

@@ -798,7 +798,8 @@ form is written in that form before the agents see it, so that it reaches the gr
 | The document has | Example |
 |---|---|
 | its own id or number at the start of a paragraph | `REQ-012: The software shall …`, `3.2.1 The software shall …`, `Requirement 12: …` |
-| its own id at the end, or on the line above | `The software shall … [REQ-77]`; **BRK-REQ-12** then the sentence |
+| its own id inside the statement | at the end `… shall beep. [REQ-77]`, `… flash once (REQ-78).`, `… ID: BRK-9`; in the middle `The software (REQ-80) shall …` |
+| its own id on the line above or below | **BRK-REQ-12** then the sentence; the sentence then `Requirement ID: BRK-10` |
 | a numbered heading with one requirement under it | `3.2.1 Brake hold`, then `The software shall …` |
 | a requirements table | with headings (`Identifier`, `Shall Statement`, `Verif.` …), without a heading row, or one small table per requirement |
 | a "shall" sentence in a requirements section | a list item or a paragraph under a heading that speaks of requirements |
@@ -820,6 +821,12 @@ Requirements in another layout:
   design rules or explanation: `review <file> --convert-candidates` converts them all (each flagged), and
   `restructure <file> --choose` lets you pick. A document that states its requirements no other way has its
   "shall" sentences converted.
+- **The original id.** The id the document gives a statement is looked for in the statement itself: a tag or
+  label at its start or end is taken off the words; one in the middle stays, so the words remain the
+  document's. Each sentence of a paragraph is looked at on its own, and so is each requirement cell of a table
+  that has no id column. An id that is a reference is not taken: an id ESAM follows (`SYS-SSDD-SUSP-040`,
+  `ICD-BRK-001`), a baseline node (`VAR-001`), a standard or a bus (`ISO-26262`, `CAN-2`), or a bare id in
+  running text ("as in REQ-12"). With several ids in one statement the first is its own and the rest are flagged.
 - **Flags.** A converted statement that says must or will, not shall, or that holds more than one requirement
   sentence under one id, is converted whole and flagged for a look.
 - **Word for word, insert-only.** Each converted line is added directly after the statement it comes from, with
