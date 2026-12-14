@@ -696,7 +696,18 @@ def _handlers() -> dict:
         "author": lambda t: run(cmd_author, t, brief=t["payload"]["brief"]),
         "ask": lambda t: run(cmd_ask, t, question=t["payload"]["question"]),
         "env": lambda t: run(cmd_env, t, no_network=False),
+        "traces": _suggest_traces,
     }
+
+
+def _suggest_traces(task: dict) -> dict:
+    """A `traces` task: make the suggestions (esamkit/trace_work.py). No agent, no chat model, no run folder.
+    The SE confirms or rejects each one afterwards, in the Cockpit or with `crew.main traces`."""
+    from esamkit import trace_work
+    from esamkit.environment import load_profile, settings_for
+    from esamkit.factory import get_embedder, get_graph_store
+    s = settings_for(load_profile(task["environment"] or None))
+    return trace_work.run_task(task["payload"], get_graph_store(s), s, get_embedder(s).embed_documents)
 
 
 def cmd_tasks(args) -> int:
@@ -707,10 +718,10 @@ def cmd_tasks(args) -> int:
         if not args.rest or args.rest[0] not in KINDS:
             sys.exit(f"tasks add <kind> ...: kind is one of {', '.join(KINDS)}")
         args.kind, arg = args.rest[0], " ".join(args.rest[1:])
-        if not arg and args.kind != "env":
+        if not arg and args.kind not in ("env", "traces"):
             sys.exit(f"tasks add {args.kind} needs its argument (a file, brief, run id or question)")
         payload = {"review": lambda: {"file": arg, "set": args.set or []}, "author": lambda: {"brief": arg},
-                   "ask": lambda: {"question": arg}, "env": lambda: {},
+                   "ask": lambda: {"question": arg}, "env": lambda: {}, "traces": lambda: {"only": arg, "k": 3, "min_score": 0.3},
                    "approve": lambda: {"run": arg, "note": args.note,
                                        "against_recommendation": args.against_recommendation}}[args.kind]()
         for key in ("file", "brief"):
@@ -825,7 +836,7 @@ def main() -> None:
 
     tk = add("tasks", cmd_tasks, "the task list: add, list, show, cancel, requeue, clear (remove the history)")
     tk.add_argument("action", choices=["add", "list", "show", "cancel", "requeue", "clear"])
-    tk.add_argument("rest", nargs="*", help="add: <kind> <file | brief | run id | question>;  show/cancel/requeue: <task id>")
+    tk.add_argument("rest", nargs="*", help="add: <kind> <file | brief | run id | question>, or `traces [document id]`;  show/cancel/requeue: <task id>")
     tk.add_argument("--by", default=getpass.getuser(), help="who adds it (an approve task records this person)")
     tk.add_argument("--note", default="")
     tk.add_argument("--priority", type=int, default=0)

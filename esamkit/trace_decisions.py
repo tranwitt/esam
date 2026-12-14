@@ -32,6 +32,11 @@ Test links (esamkit/test_suggestions.py) are kept in the same file, marked
 
 A confirmed one is a VERIFIES link like one an STD's `Verifies:` line states,
 marked `origin: se_decision`. An entry with no `link` is a trace.
+
+A trace decision can be taken back (`remove`): the pair is as if never decided, so
+a confirmed link leaves the graph at the next rebuild and a rejected pair can
+be suggested again. What was taken back, by whom and when, is kept under
+`undone:` in the same file, for the record.
 """
 
 from __future__ import annotations
@@ -97,7 +102,7 @@ def record(path: Path | str, requirement: str, parent: str, decision: str, by: s
     if score is not None:
         entry["score"] = round(float(score), 3)
     kept = [d for d in load(path) if _is_test_link(d) or (d["requirement"], d["parent"]) != (requirement, parent)]
-    _write(path, kept + [entry])
+    _write(path, kept + [entry], undone(path))
     return entry
 
 
@@ -111,15 +116,34 @@ def record_verifies(path: Path | str, test_case: str, requirement: str, decision
     if score is not None:
         entry["score"] = round(float(score), 3)
     kept = [d for d in load(path) if not _is_test_link(d) or (d["test_case"], d["requirement"]) != (test_case, requirement)]
-    _write(path, kept + [entry])
+    _write(path, kept + [entry], undone(path))
     return entry
 
 
-def _write(path: Path | str, decisions: list[dict]) -> None:
+def undone(path: Path | str | None) -> list[dict]:
+    """The decisions that were taken back, oldest first."""
+    if path is None or not Path(path).is_file():
+        return []
+    data = yaml.safe_load(Path(path).read_text(encoding="utf-8")) or {}
+    return [d for d in data.get("undone") or [] if isinstance(d, dict)]
+
+
+def remove(path: Path | str, requirement: str, parent: str, by: str = "", today: str | None = None) -> dict | None:
+    """Take back the decision on a trace. Returns the decision that stood, or None if there was none."""
+    was = latest(load(path)).get((requirement, parent))
+    if was is None:
+        return None
+    kept = [d for d in load(path) if _is_test_link(d) or (d["requirement"], d["parent"]) != (requirement, parent)]
+    _write(path, kept, undone(path) + [{**was, "undone_by": by, "undone_at": today or _dt.date.today().isoformat()}])
+    return was
+
+
+def _write(path: Path | str, decisions: list[dict], taken_back: list[dict] | tuple = ()) -> None:
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
+    data = {"decisions": decisions, **({"undone": list(taken_back)} if taken_back else {})}
     tmp = path.with_suffix(path.suffix + ".tmp")
-    tmp.write_text(_HEADER + yaml.safe_dump({"decisions": decisions}, sort_keys=False, allow_unicode=True), encoding="utf-8")
+    tmp.write_text(_HEADER + yaml.safe_dump(data, sort_keys=False, allow_unicode=True), encoding="utf-8")
     tmp.replace(path)
 
 

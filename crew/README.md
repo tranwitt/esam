@@ -157,9 +157,23 @@ machine), and the evidence for each: numbers with units both state, terms both u
 ```bash
 python -m crew.main traces suggest [--k 3] [--min-score 0.3] [--only SRS-BRK-001]
 python -m crew.main traces confirm SW-SRS-DCL-022 SYS-SSDD-SUSP-042 [--note "..."]
+python -m crew.main traces undo    SW-SRS-DCL-022 SYS-SSDD-SUSP-042     # take a decision back
+python -m crew.main tasks add traces [SRS-DCL-001]                      # the same suggestions, as a task
 python -m crew.main traces reject  SW-SRS-DCL-022 SYS-SSDD-SUSP-044 [--note "..."]
 python -m crew.main traces decisions
 ```
+
+**As a job, decided in the Cockpit.** "Suggest traces for requirements with no parent" is a kind of task: choose it
+under *Add a task* in the Cockpit (for every document or the requirements of one), or `tasks add traces
+[document]`. A worker makes the suggestions; no agent and no chat model is involved. The Tasks tab's **Suggested
+traces** panel then lists each requirement with its candidates, their scores and the evidence, with **Confirm**
+and **Reject** on every candidate and an optional note. A confirmed trace is a link in the graph at once; a
+rejected pair is not suggested again. Decisions are recorded under the name in "Your name" and listed below the
+suggestions.
+
+**Undo.** Every decision can be taken back, from its card, from the list of decisions, or with `traces undo`:
+a confirmed link leaves the graph again, and a rejected pair can be suggested again (queue the job once more
+to see it). What was taken back, by whom and when, is kept under `undone:` in the decisions file.
 
 A suggestion is never a link. `confirm` and `reject` write the SE's decision, with who and when, to
 `data/traceability/decisions.yaml` (`ESAM_TRACE_DECISIONS`) and rebuild that document's traceability. A

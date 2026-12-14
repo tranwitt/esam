@@ -6,7 +6,10 @@ No agent, no chat model.
     python -m crew.main traces suggest --k 5 --min-score 0.6 --only SRS-BRK-001
     python -m crew.main traces confirm SW-SRS-BRK-010 SYS-SSDD-SUSP-040 [--note "..."]
     python -m crew.main traces reject  SW-SRS-BRK-010 SYS-SSDD-SUSP-043 [--note "..."]
+    python -m crew.main traces undo    SW-SRS-BRK-010 SYS-SSDD-SUSP-040   # take a decision back
     python -m crew.main traces decisions                     # every decision so far
+    python -m crew.main tasks add traces [SRS-BRK-001]       # the same suggestions as a task for a worker;
+                                                             # decide them in the Cockpit (Tasks tab)
     (each takes --env <profile> and --by <who>)
 
 `suggest` reads the requirements from the graph and ranks candidates with the
@@ -44,18 +47,15 @@ from esamkit.config import Settings  # noqa: E402
 from esamkit.graphstores.base import GraphStore  # noqa: E402
 from esamkit.traceability import classification_rules, level_above, load_traceability  # noqa: E402
 
-SUGGESTIONS = ROOT / "work" / "traces" / "suggestions.json"
+from esamkit import trace_work  # noqa: E402
+from esamkit.trace_work import SUGGESTIONS, requirements_in  # noqa: E402,F401
+
 TEST_SUGGESTIONS = ROOT / "work" / "traces" / "test_links.json"
 
 
-def requirements_in(graph: GraphStore) -> dict[str, dict]:
-    """Every requirement in the graph: {id: props}."""
-    return {v["eid"]: dict(v["props"]) for v in graph.snapshot()["vertices"] if v["label"] == "Requirement"}
-
-
 def add_arguments(p: argparse.ArgumentParser) -> None:
-    p.add_argument("action", choices=["suggest", "confirm", "reject", "decisions"])
-    p.add_argument("pair", nargs="*", metavar="ID", help="confirm/reject: the requirement, then the parent")
+    p.add_argument("action", choices=["suggest", "confirm", "reject", "undo", "decisions"])
+    p.add_argument("pair", nargs="*", metavar="ID", help="confirm/reject/undo: the requirement, then the parent")
     p.add_argument("--k", type=int, default=3, help="suggest: candidates per requirement (default 3)")
     p.add_argument("--min-score", type=float, default=0.3, help="suggest: lowest wording score shown (default 0.3)")
     p.add_argument("--only", default=None, help="suggest: only requirements of this document (SRS-BRK-001)")
@@ -89,14 +89,8 @@ def run(args, graph: GraphStore | None = None, s: Settings | None = None, embed=
 
 
 def _suggest(args, reqs: dict, s: Settings, embed) -> int:
-    from esamkit.trace_suggestions import suggest
-
-    rejected = td.pairs(td.load(s.trace_decisions_yaml), td.REJECTED)
-    found = suggest(reqs, embed, rejected=rejected, k=args.k, min_score=args.min_score)
-    if args.only:
-        found = [x for x in found if reqs[x["requirement"]].get("source_artifact") == args.only]
-    SUGGESTIONS.parent.mkdir(parents=True, exist_ok=True)
-    SUGGESTIONS.write_text(json.dumps(found, indent=1))
+    found = trace_work.make_suggestions(None, s, embed, k=args.k, min_score=args.min_score, only=args.only, requirements=reqs,
+                                        path=SUGGESTIONS)
     if not found:
         print("No suggestions: every requirement that needs a parent has one, or no candidate scores "
               f"{args.min_score} or more.")
@@ -121,25 +115,25 @@ def _decide(args, reqs: dict, graph: GraphStore, s: Settings) -> int:
         print(f"{args.action} takes two ids: the requirement, then the parent")
         return 2
     child, parent = args.pair
-    for rid in (child, parent):
-        if rid not in reqs:
-            print(f"{rid} is not a requirement in the graph")
+    if args.action == "undo":
+        try:
+            res = trace_work.undo(graph, s, child, parent, args.by, requirements=reqs)
+        except LookupError as e:
+            print(f"Nothing to undo: {e}")
             return 1
-    rules = classification_rules()
-    if level_above(reqs[child].get("level"), rules) != reqs[parent].get("level"):
-        print(f"{parent} ({reqs[parent].get('level')}) is not a level above {child} ({reqs[child].get('level')}): "
-              "a trace runs from a requirement to one a level above it")
+        was = res["undone"]
+        print(f"Undone: {child} -> {parent} was {was['decision']} by {was.get('by', '?')} on {was.get('at', '?')}; {res['effect']}.")
+        return 0
+    try:
+        entry = trace_work.decide(graph, s, child, parent, td.CONFIRMED if args.action == "confirm" else td.REJECTED,
+                                  args.by, args.note, requirements=reqs, path=SUGGESTIONS)
+    except ValueError as e:
+        print(str(e))
         return 1
-    score = next((c["score"] for x in _saved() if x["requirement"] == child
-                  for c in x["candidates"] if c["parent"] == parent), None)
-    decision = td.CONFIRMED if args.action == "confirm" else td.REJECTED
-    entry = td.record(s.trace_decisions_yaml, child, parent, decision, args.by, args.note, score)
-    document = reqs[child].get("source_artifact")
-    res = load_traceability(graph, load_baseline(s.baseline_yaml), s.documents_dir, only={document},
-                            decisions_path=s.trace_decisions_yaml)
-    print(f"{decision.capitalize()}: {child} -> {parent} (by {entry['by']}, {entry['at']}). Saved in {s.trace_decisions_yaml}.")
-    print(f"Traceability of {document} rebuilt: {res['traces']} trace(s), "
-          f"{res.get('traces_confirmed_by_se', 0)} of them confirmed by an SE.")
+    print(f"{entry['decision'].capitalize()}: {child} -> {parent} (by {entry['by']}, {entry['at']}). Saved in {s.trace_decisions_yaml}.")
+    print(f"Traceability of {entry['document']} rebuilt: {entry['traces']} trace(s), "
+          f"{entry['confirmed_by_se']} of them confirmed by an SE.\n"
+          f"To take it back: python -m crew.main traces undo {child} {parent}")
     return 0
 
 

@@ -165,7 +165,13 @@ def collect(graph: GraphStore, doc_types: list[str], runs: list[dict] | None = N
 
 def tasks_payload(dsn: str) -> dict:
     """The Tasks tab: the queue (if the database has one), runs, and what can be queued."""
-    out = {"runs": crew_runs.list_runs(), "choices": crew_runs.choices(), "tasks": [], "queue": None}
+    out = {"runs": crew_runs.list_runs(), "choices": crew_runs.choices(), "tasks": [], "queue": None, "traces": None}
+    try:
+        from esamkit import trace_work
+        out["traces"] = trace_work.overview(settings)
+        out["choices"] = {**out["choices"], "requirement_documents": _requirement_documents()}
+    except Exception as e:  # a decisions file that can't be read: the rest of the tab still shows
+        out["traces"] = {"error": f"{type(e).__name__}: {e}", "suggestions": [], "decisions": [], "open": 0, "made_at": None, "undone": 0}
     try:
         from esamkit.tasks import TaskQueue
         out["tasks"] = TaskQueue(dsn).list(limit=50)
@@ -173,6 +179,15 @@ def tasks_payload(dsn: str) -> dict:
     except Exception as e:  # no database: runs still show
         out["queue"] = f"{type(e).__name__}: {e}"
     return out
+
+
+def _requirement_documents() -> list[str]:
+    """The baseline's documents that state requirements below the top level: the ones a `traces` task can be kept to."""
+    from esamkit.baseline import load_baseline
+    from esamkit.traceability import classification_rules, level_above, level_of_document
+    rules = classification_rules()
+    return sorted(a["id"] for a in load_baseline(settings.baseline_yaml).artifacts
+                  if level_above(level_of_document(a.get("type"), rules), rules))
 
 
 def render_page(data: dict | None = None, source: str = "live") -> str:
@@ -262,6 +277,10 @@ def add_task(kind: str = Body(...), arg: str = Body(""), by: str = Body(...), no
         payload = {"question": arg}
     elif kind == "env":
         payload = {}
+    elif kind == "traces":          # suggest parents for requirements that have none; `arg` keeps it to one document
+        if arg and arg not in _requirement_documents():
+            raise HTTPException(422, f"{arg!r} is not a document of the baseline that states requirements with a parent level")
+        payload = {"only": arg, "k": 3, "min_score": 0.3}
     elif kind == "approve":
         if not crew_runs.valid_run_id(arg):
             raise HTTPException(404, f"no run {arg!r}")
@@ -276,6 +295,31 @@ def add_task(kind: str = Body(...), arg: str = Body(""), by: str = Body(...), no
         raise HTTPException(422, f"unknown task kind {kind!r}")
     tid = _queue(runs_dsn).add(kind, payload, created_by=by, priority=priority)
     return {"id": tid, "kind": kind, "payload": payload}
+
+
+@app.post("/api/traces/decide")
+def decide_trace(requirement: str = Body(...), parent: str = Body(...), decision: str = Body(...), by: str = Body(...),
+                 note: str = Body(""), graph: GraphStore = Depends(get_graph)) -> dict:
+    """An SE confirms or rejects a suggested trace. A confirmed one becomes a TRACES_TO link at once (the
+    traceability of the requirement's document is rebuilt); a rejected one is not suggested again."""
+    from esamkit import trace_work
+    try:
+        return trace_work.decide(graph, settings, requirement.strip(), parent.strip(), decision, by, note)
+    except ValueError as e:
+        raise HTTPException(422, str(e)) from None
+
+
+@app.post("/api/traces/undo")
+def undo_trace(requirement: str = Body(...), parent: str = Body(...), by: str = Body(...),
+               graph: GraphStore = Depends(get_graph)) -> dict:
+    """Take a decision back: a confirmed trace leaves the graph, a rejected pair can be suggested again."""
+    from esamkit import trace_work
+    if not by.strip():
+        raise HTTPException(422, "say who takes the decision back")
+    try:
+        return trace_work.undo(graph, settings, requirement.strip(), parent.strip(), by)
+    except LookupError as e:
+        raise HTTPException(404, str(e)) from None
 
 
 @app.post("/api/tasks/{task_id}/cancel")

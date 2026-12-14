@@ -47,6 +47,15 @@ Branch `feature/word-diagrams-endpoint-failover` (not merged).
   after the sentence (`_id_only`), on a labelled line below, and in a table's requirement cell or an id column
   with an unknown heading. Fixture `tests/fixtures/word/requirements_loose.doc` (+ `make_loose_requirements.py`);
   tests `tests/test_find_requirements.py`. `restructure` CLI output shows the new layout names.
+- **Suggested traces are a job with decisions and undo**: task kind `traces` (`tasks.KINDS`; payload `only`, `k`,
+  `min_score`; worker handler `_suggest_traces` -> `esamkit/trace_work.run_task`). `esamkit/trace_work.py` is
+  shared by the CLI (`crew/traces_admin.py`, new `traces undo`), the worker and the Cockpit: `make_suggestions`,
+  `decide`, `undo`, `overview`. `trace_decisions.remove` takes a decision back and logs it under `undone:`
+  (`record` keeps that key). Cockpit: `tasks_payload()["traces"]`, `POST /api/traces/decide|undo`, add-task kind
+  `traces` (document list in `choices.requirement_documents`), `renderTraces()` panel, and the version
+  fingerprint's `work` part covers the suggestions and decisions files. Checked in Chrome with a stand-in server
+  (`/tmp/ck/traces.py`, not in the repo). Tests: `tests/test_trace_work.py`. Not run: the worker and endpoints
+  against PostgreSQL / FastAPI.
 - **Every reviewed requirement is analysed for an original id**: `read_requirements` sets `original_id` from the
   `Original id:` line, else from the statement (`restructure.original_id_in`, the strict form of `_id_within`:
   a tag must have a requirement stem or a label), with `original_id_from` ("its Original id: line" | "its

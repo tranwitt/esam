@@ -332,6 +332,11 @@ footer { color: var(--ink-2); font-size: 12px; }
 .decide + .decide { margin-top: 10px; }
 .decide h3 { margin: 0; font: 600 14px var(--f-display); letter-spacing: 0.02em; }
 .decide .meta { color: var(--ink-2); font-size: 12.5px; }
+#traces-count[hidden] { display: none; }
+.trace { border: 1px solid var(--line, #d8dde3); border-radius: 8px; padding: 10px 12px; margin-top: 10px; display: grid; gap: 6px; }
+.trace .head { font-size: 13px; } .trace .cand { display: grid; grid-template-columns: 1fr auto; gap: 4px 12px; align-items: start; padding-top: 6px; border-top: 1px dashed var(--line, #d8dde3); }
+.trace .cand .why { font-size: 12px; color: var(--ink-2); } .trace .cand .acts { display: flex; gap: 6px; align-items: center; white-space: nowrap; }
+.trace input[type=text] { width: 100%; } table.decisions td { font-size: 12.5px; vertical-align: top; }
 .decided { font-size: 12.5px; color: var(--ink-2); margin-top: 4px; }
 .decided strong { color: var(--ink); }
 .decided[data-decision="rejected"] strong { color: var(--bad, #a33); }
@@ -476,6 +481,13 @@ footer { color: var(--ink-2); font-size: 12px; }
             <div id="awaiting"></div>
           </div>
           <div class="panel">
+            <h2>Suggested traces <span class="chip" id="traces-count" hidden></span></h2>
+            <p class="sub">For a requirement no document joins to a parent, the requirements a level above whose wording is closest.
+              A suggestion is not a link: confirm it and it becomes one, reject it and it is not suggested again. Either can be undone.
+              The score ranks the candidates of one requirement; it does not say a trace exists.</p>
+            <div id="traces"></div>
+          </div>
+          <div class="panel">
             <h2>Task list</h2>
             <p class="sub">Work queued for the crew, newest first. A worker takes the highest-priority, oldest queued task.</p>
             <div class="scroll"><table id="task-table"></table></div>
@@ -496,6 +508,7 @@ footer { color: var(--ink-2); font-size: 12px; }
                   <option value="ask">Ask a question</option>
                   <option value="review">Review a document for ingestion</option>
                   <option value="author">Draft an SRS from a brief</option>
+                  <option value="traces">Suggest traces for requirements with no parent</option>
                   <option value="env">Check the environment</option>
                 </select></label>
               <label id="tf-arg-label"><span id="tf-arg-name">Question</span>
@@ -1500,7 +1513,7 @@ function renderDetails() {
 
 // ── Tasks tab ────────────────────────────────────────────────────────────────
 let TASKS = null, SNAPSHOT = false, tasksTimer = null;
-const KIND_NAME = { ask: "Question", review: "Review", intake: "Review", approve: "Approval", author: "SRS draft", env: "Environment" };
+const KIND_NAME = { ask: "Question", review: "Review", intake: "Review", approve: "Approval", author: "SRS draft", env: "Environment", traces: "Suggest traces" };
 const stamp = (iso) => { const d = new Date(iso); return isNaN(d) ? (iso || "") : d.toLocaleString(undefined, { dateStyle: "short", timeStyle: "short" }); };
 const STATE_NAME = { verified: "ingested · health passed", ingested_health_blocked: "ingested · health blocked", ingestion_failed: "ingestion failed" };
 const st = (s) => h("span.st." + (s || "none"), {}, STATE_NAME[s] || (s || "—").replace(/_/g, " "));
@@ -1529,6 +1542,70 @@ async function post(url, body) {
   const j = await r.json().catch(() => ({}));
   if (!r.ok) throw new Error(j.detail || `${r.status} ${r.statusText}`);
   return j;
+}
+
+// ── Suggested traces: confirm, reject, undo ──────────────────────────────────
+// TASKS.traces comes from esamkit/trace_work.py: the saved suggestions, each candidate with the decision that
+// stands on it, and every decision. A `traces` task (Add a task) makes the suggestions; deciding is done here,
+// at once, under the name in "Your name". Nothing is a link until it is confirmed.
+const traceNotes = new Map();          // requirement -> the note being written for its next decision
+let tracesShown = 8;
+async function decideTrace(x, c, decision, msg) {
+  const by = whoIs();
+  if (!by) { msg.className = "msg bad"; msg.textContent = "Type your name in “Add a task” first: decisions are recorded under it."; $("#tf-by").focus(); return; }
+  try {
+    if (decision === "undo") await post("api/traces/undo", { requirement: x.requirement, parent: c.parent, by });
+    else await post("api/traces/decide", { requirement: x.requirement, parent: c.parent, decision, by, note: traceNotes.get(x.requirement) || "" });
+    if (decision !== "undo") traceNotes.delete(x.requirement);
+    await refreshTasks();
+    if (watching) watch();             // a confirmed trace is a link in the graph: draw it
+  } catch (e) { msg.className = "msg bad"; msg.textContent = e.message; }
+}
+function traceCard(x) {
+  const msg = h("span.msg", { role: "status" });
+  const note = h("input", { type: "text", value: traceNotes.get(x.requirement) || "", placeholder: "Note for your decision (optional)", "aria-label": `Note for ${x.requirement}`,
+    "data-trace": x.requirement, on: { input: () => traceNotes.set(x.requirement, note.value) } });
+  const button = (label, cls, c, what) => h("button.btn.small" + cls, { type: "button", on: { click: () => decideTrace(x, c, what, msg) } }, label);
+  return h("div.trace", { "data-requirement": x.requirement },
+    h("div.head", {}, h("strong.mono", {}, x.requirement), " ", h("span.note", {}, `${x.level || ""} · ${x.document || ""} · ${x.subsystem || ""}`),
+      x.confirmed.length ? h("span.note", {}, " · traces to ", x.confirmed.join(", "), " (confirmed)") : null),
+    h("div", {}, x.text),
+    ...x.candidates.map((c) => h("div.cand", { "data-parent": c.parent },
+      h("div", {}, h("span.mono", {}, c.parent), " ", h("span.chip", { title: "how close the wording is; it ranks these candidates and says nothing more" }, c.score.toFixed(2)), " ", c.text,
+        h("div.why", {}, (c.reasons || []).slice(1).join("; ") || "no shared numbers or terms")),
+      h("div.acts", {}, c.decision
+        ? [h("span.st." + (c.decision === "confirmed" ? "verified" : "rejected"), {}, c.decision), SNAPSHOT ? null : button("Undo", "", c, "undo")]
+        : SNAPSHOT ? null : [button("Confirm", ".primary", c, "confirmed"), button("Reject", ".danger", c, "rejected")]))),
+    SNAPSHOT || !x.candidates.some((c) => !c.decision) ? null : note, msg);
+}
+function renderTraces() {
+  const X = TASKS && TASKS.traces, box = $("#traces"), count = $("#traces-count");
+  if (!box) return;
+  const was = document.activeElement?.dataset?.trace, caret = was ? document.activeElement.selectionStart : null;
+  count.hidden = !(X && X.open); count.textContent = X ? `${X.open} to decide` : "";
+  if (!X || X.error) { box.replaceChildren(h("p.note", {}, X && X.error ? "The suggestions can't be read: " + X.error : "Not available.")); return; }
+  const open = X.suggestions.filter((x) => x.open), rest = X.suggestions.filter((x) => !x.open);
+  const parts = [];
+  parts.push(h("p.note", {}, X.made_at
+    ? [`Suggestions made `, stamp(X.made_at), `: ${X.suggestions.length} requirement${X.suggestions.length === 1 ? "" : "s"} with no parent, ${X.open} still to decide. `,
+       "A new document or a changed graph is not in them: queue “Suggest traces” again to refresh."]
+    : "No suggestions yet. Choose “Suggest traces for requirements with no parent” under Add a task: a worker makes them, with the local embedding model (no agent, no chat model)."));
+  parts.push(...open.slice(0, tracesShown).map(traceCard));
+  if (open.length > tracesShown) parts.push(h("div.row2", {}, h("button.btn.small", { type: "button", on: { click: () => { tracesShown += 8; renderTraces(); } } },
+    `Show ${Math.min(8, open.length - tracesShown)} more`), h("span.note", {}, `${open.length - tracesShown} more to decide`)));
+  if (rest.length) parts.push(h("details", {}, h("summary", {}, `Decided in these suggestions (${rest.length})`), ...rest.map(traceCard)));
+  if (X.decisions.length) parts.push(h("details", { open: X.decisions.length <= 12 }, h("summary", {}, `Every decision (${X.decisions.length})` + (X.undone ? ` · ${X.undone} taken back` : "")),
+    h("div.scroll", {}, h("table.decisions", {},
+      h("thead", {}, h("tr", {}, ...["Decision", "Requirement", "Parent", "By", "Note", ""].map((c) => h("th", {}, c)))),
+      h("tbody", {}, X.decisions.map((d) => { const msg = h("span.msg", { role: "status" }); return h("tr", { "data-pair": d.requirement + ">" + d.parent },
+        h("td", {}, h("span.st." + (d.decision === "confirmed" ? "verified" : "rejected"), {}, d.decision)),
+        h("td.mono", {}, d.requirement), h("td.mono", {}, d.parent),
+        h("td", {}, h("div.who", {}, d.by || "—", h("small", {}, d.at || ""))),
+        h("td", {}, d.note ? h("q", {}, d.note) : h("span.note", {}, "—")),
+        h("td", {}, SNAPSHOT ? null : h("button.btn.small", { type: "button", title: d.decision === "confirmed" ? "Take the link out of the graph again" : "Let this pair be suggested again",
+          on: { click: () => decideTrace({ requirement: d.requirement }, { parent: d.parent }, "undo", msg) } }, "Undo"), msg)); }))))));
+  box.replaceChildren(...parts);
+  if (was) { const again = box.querySelector(`input[data-trace="${CSS.escape(was)}"]`); if (again) { again.focus(); again.setSelectionRange(caret, caret); } }
 }
 
 // A note being written for a run, and its "against the recommendation" tick, kept while the Tasks tab is drawn
@@ -1610,7 +1687,8 @@ function renderTasks() {
   }
 
   const hasLog = (id) => !!id && T.runs.some((r) => r.run_id === id && r.files.includes("terminal.html"));
-  const what = (t) => t.payload.question || t.payload.file || t.payload.brief || t.payload.run || "";
+  const what = (t) => t.payload.question || t.payload.file || t.payload.brief || t.payload.run || (t.kind === "traces" ? (t.payload.only || "every document") : "");
+  renderTraces();
   $("#task-table").replaceChildren(
     h("thead", {}, h("tr", {}, ...["#", "Status", "Task", "", "Added", "Outcome", ""].map((c) => h("th", {}, c)))),
     h("tbody", {}, T.tasks.length ? T.tasks.map((t) => h("tr", {},
@@ -1676,9 +1754,13 @@ function alertRow(e) { const m = $("#tf-msg"); m.className = "msg bad"; m.textCo
 function fillFiles(kind) {
   const isFile = kind === "review" || kind === "author";
   $("#tf-question").hidden = kind !== "ask";
-  $("#tf-file").hidden = !isFile;
+  $("#tf-file").hidden = !isFile && kind !== "traces";
   $("#tf-arg-label").hidden = kind === "env";
-  $("#tf-arg-name").textContent = kind === "ask" ? "Question" : kind === "review" ? "Document (inbox or staged)" : "Brief";
+  $("#tf-arg-name").textContent = kind === "ask" ? "Question" : kind === "review" ? "Document (inbox or staged)" : kind === "traces" ? "Requirements of" : "Brief";
+  if (kind === "traces") {       // every document, or the requirements of one
+    const docs = (TASKS && TASKS.choices.requirement_documents) || [];
+    $("#tf-file").replaceChildren(h("option", { value: "" }, "every document"), ...docs.map((d) => h("option", { value: d }, d)));
+  }
   if (isFile && TASKS) {
     const list = TASKS.choices[kind === "review" ? "documents" : "briefs"] || [];
     $("#tf-file").replaceChildren(...(list.length ? list.map((f) => h("option", { value: f }, f)) : [h("option", { value: "" }, "none available")]));
@@ -1690,7 +1772,7 @@ $("#tf-by").addEventListener("change", (e) => store.set("by", e.target.value.tri
 $("#task-form").addEventListener("submit", async (e) => {
   e.preventDefault();
   const kind = $("#tf-kind").value, msg = $("#tf-msg");
-  const arg = kind === "ask" ? $("#tf-question").value : kind === "env" ? "" : $("#tf-file").value;
+  const arg = kind === "ask" ? $("#tf-question").value : kind === "env" ? "" : $("#tf-file").value;      // traces: "" = every document
   try {
     const r = await post("api/tasks", { kind, arg, by: whoIs() });
     msg.className = "msg good"; msg.textContent = `Task ${r.id} queued.`;

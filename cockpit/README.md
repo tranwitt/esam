@@ -25,6 +25,18 @@ uvicorn cockpit.app:app --port 8080          # then open http://127.0.0.1:8080
 
 The graph must be loaded first (`python lessons/04_graph/load_graph.py`). It already is if you've done lesson 04.
 
+## Suggested traces
+
+A requirement that no document joins to a parent can be given one here. Under **Add a task**, "Suggest traces for
+requirements with no parent" queues the job for a worker (every document, or the requirements of one). When it
+is done the **Suggested traces** panel shows each such requirement with its likeliest parents: the wording score,
+the numbers and terms both state, and whether both sit on the same subsystem. **Confirm** makes the link (it is
+in the graph, and in the Graph tab, at once); **Reject** keeps the pair from being suggested again; a note is
+optional. **Undo**, on the card or in the list of every decision, takes either back. The score only ranks the
+candidates of one requirement: when none fits, the parent may not be written yet, and the right decision is to
+reject. `POST /api/traces/decide` and `/api/traces/undo` are the endpoints; `crew.main traces` does the same
+from the command line.
+
 ## Decisions and their reasons
 
 Every decision on a run is listed with who made it, when, and the reason they gave, in full:

@@ -12,6 +12,9 @@ same task.
     author    Pipeline B: SRS draft + evidence pack      {"brief": path}
     ask       a question to the three agents             {"question": text}
     env       the environment check                      {}
+    traces    suggest a parent for every requirement     {"only": document id or "", "k": 3, "min_score": 0.3}
+              that has none (no agent, no chat model);
+              an SE confirms or rejects each in the Cockpit
 
 Statuses: queued → running → done | failed; queued → cancelled. A task that
 ends waiting for a person (a review awaiting approval) is `done`, and its
@@ -30,7 +33,7 @@ import socket
 import traceback
 from typing import Callable
 
-KINDS = ("review", "approve", "author", "ask", "env")
+KINDS = ("review", "approve", "author", "ask", "env", "traces")
 FINISHED = ("done", "failed", "cancelled")      # the history: tasks no worker will touch again
 
 SCHEMA = """
