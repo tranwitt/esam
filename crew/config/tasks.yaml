@@ -64,9 +64,9 @@ a2_document_review:
     requirement sits one level below a system requirement, joined by one
     trace that either document may state on a Traces to line. For an SRS, say
     for each software requirement which system requirement it sits under
-    (parents) and list every one with none (without_parent): each must be
-    joined to a system requirement an SSDD states before the document is
-    approved. For an SSDD, list its system requirements, the SRS requirements
+    (parents) and list every one with none (without_parent): each still has
+    to be joined to a system requirement an SSDD states, which the SE can do
+    after the ingest (`python -m crew.main traces suggest`). For an SSDD, list its system requirements, the SRS requirements
     under each (traced_by), and those with none. For the other document
     types report what the tool set against the baseline and the graph, as
     lists, and judge the text itself: for an interface control document (ICD),

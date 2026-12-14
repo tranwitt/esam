@@ -29,14 +29,16 @@ What does not stop a document, and is listed for the SE as a note: other
 requirements still untested, the DID's paragraphs with no heading of their
 own (a document may be in developer format), references to documents or
 requirements not ingested yet (they link once those are), a failed test in a
-test report (the report is a fact). Each review issue has a rule below
+test report (the report is a fact), and a software requirement with no
+system requirement above it (see ORPHANS_BLOCK). Each review issue has a rule below
 (_RULES). An issue with none is listed for the SE to decide and stops the
 recommendation, so a new kind of issue is never passed over silently.
 
 A software requirement with no system requirement above it (without_parent)
-blocks, as the review task has said ("each must be joined to a system
-requirement an SSDD states before the document is approved"): see
-ORPHANS_BLOCK.
+is a note, not a stop: documents arrive with traces unwritten or written in a
+way ESAM does not read, and the SE traces them after the ingest with `traces
+suggest` (esamkit/trace_suggestions.py), which needs them in the graph.
+ORPHANS_BLOCK = True makes them stop it again.
 """
 
 from __future__ import annotations
@@ -46,9 +48,9 @@ import re
 INGEST, DO_NOT_INGEST = "INGEST", "DO NOT INGEST"
 VERDICTS = ("MATCHES", "STRICTER", "WEAKER", "UNCLEAR")
 
-# A requirement with no parent stops the ingest (the review task's rule). False: noted instead, and
-# decided after the ingest with `traces suggest` (crew/traces_admin.py).
-ORPHANS_BLOCK = True
+# A software requirement with no system requirement above it: noted, and traced after the ingest with
+# `traces suggest` (crew/traces_admin.py). True makes it stop the ingest.
+ORPHANS_BLOCK = False
 
 BLOCKS, NOTE = "blocks", "note"
 
@@ -63,7 +65,8 @@ _RULES: list[tuple[str, str, str]] = [
     (BLOCKS, r"another (system|software) requirement\. A trace joins", "a requirement traces to one at its own level"),
     (BLOCKS, r"^no requirement lines", "the SRS states no requirement ESAM can read"),
     (BLOCKS, r"written in another layout .* and are not read as requirements", "requirements are written in a layout ESAM does not read"),
-    ("orphan", r"a software requirement sits one level below a system requirement, but none", "a software requirement has no system requirement above it"),
+    ("orphan", r"a software requirement sits one level below a system requirement, but none",
+     "a software requirement has no system requirement above it (`traces suggest` after the ingest)"),
     (NOTE, r"the id has no \w+- marker", "an id has no level marker (it is read at the document's level)"),
     (NOTE, r"Level: .* is not 'system' or 'software'", "a Level: line has an unknown value (the document type gives the level)"),
     (NOTE, r"traces to \S+, which is not a requirement in this document or the graph", "a trace names a requirement not ingested yet"),

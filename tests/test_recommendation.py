@@ -145,19 +145,20 @@ def test_a_broken_srs_is_stopped_for_the_right_reasons(graph):
     assert "already specified in another document: SW-SRS-BRK-010" in stops
     assert "in the wrong document: SYS-SSDD-BRK-052" in stops
     assert "traces to one at its own level: SW-SRS-BRK-054" in stops
-    assert "no system requirement above it" in stops and "SW-SRS-BRK-055" in stops
+    assert "no system requirement above it" not in stops
     notes = "\n".join(d["notes"])
+    assert "no system requirement above it (`traces suggest` after the ingest)" in notes and "SW-SRS-BRK-055" in notes
     assert "no level marker" in notes and "a trace names a requirement not ingested yet: SW-SRS-BRK-054" in notes
 
 
-def test_orphans_can_be_made_a_note(graph):
+def test_orphans_are_a_note_unless_set_to_stop_it(graph):
     e = entry("SRS-BRK-002", "srs", "SUB-BRK-ECU")
     text = ("# SRS-BRK-002 — Part 2\n\n## 1. Requirements\n\n- **SW-SRS-BRK-055** The software shall accept a "
             "calibration file from the maintenance port within 5 s of the request and confirm it on the bus.\n")
     r = review(graph, text, e)
-    assert decide(ontology(e), r)["recommendation"] == DO_NOT_INGEST
-    d = decide(ontology(e), r, orphans_block=False)
+    d = decide(ontology(e), r)
     assert d["recommendation"] == INGEST and any("no system requirement above it" in n for n in d["notes"])
+    assert decide(ontology(e), r, orphans_block=True)["recommendation"] == DO_NOT_INGEST
 
 
 # ── Test descriptions: the model's verdicts ──────────────────────────────────

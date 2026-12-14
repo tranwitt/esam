@@ -413,11 +413,11 @@ disabled in this environment.
 check and the document review again and applies the rules in `esamkit/recommendation.py`; the only model judgment
 it uses is the reviewer's MATCHES / STRICTER / WEAKER / UNCLEAR per test case (one `VERDICT TC-…: …` line each).
 It stops the ingest for: an ontology error; a test case WEAKER than its requirement; a requirement that is not a
-'shall', is in the wrong document, has an id of another document or is stated twice; a software requirement with
-no system requirement above it; a name the baseline lacks, a cited section that is gone, an interface the baseline
+'shall', is in the wrong document, has an id of another document or is stated twice; a name the baseline lacks, a cited section that is gone, an interface the baseline
 says the document defines and it does not; an empty document. It does not stop it for requirements still
 untested, the data item description's missing headings, references to documents not ingested yet or a failed test
-in a test report: those are listed for the SE. A review issue with no rule is listed for the SE to decide and
+in a test report, or software requirements with no system requirement above them (traced after the ingest with
+`traces suggest`; `ORPHANS_BLOCK` in `esamkit/recommendation.py` makes them stop it): those are listed for the SE. A review issue with no rule is listed for the SE to decide and
 stops the recommendation. The approval request ends with a **Recommendation** section saying all of this, and
 `state.json` keeps the decision (`decision`) and what the model would have said (`model_recommendation`).
 
