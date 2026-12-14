@@ -96,7 +96,7 @@ def s(tmp_path):
     shutil.copytree(settings.documents_dir, tmp_path / "documents")
     shutil.copy2(settings.baseline_yaml, tmp_path / "baseline.yaml")
     return replace(settings, baseline_yaml=tmp_path / "baseline.yaml", documents_dir=tmp_path / "documents",
-                   diagrams="local", vision_model="", convert_requirements=True)
+                   diagrams="local", vision_model="", convert_requirements=True, convert_candidates=False)
 
 
 @pytest.mark.parametrize("converter", ["builtin", "auto"])
@@ -137,16 +137,53 @@ def test_a_doc_file_with_requirements_in_every_other_form(tmp_path, s, converter
     assert got["original"].endswith("requirements_loose.doc")       # the Word file stays the original
 
 
-def test_the_candidates_can_be_converted_too(tmp_path, s):
-    got = receive(WORD / "requirements_loose.doc", tmp_path / "incoming", replace(s, doc_converter="builtin"), convert_candidates=True)
+def test_candidates_are_converted_by_default_each_marked_for_a_check(tmp_path, s):
+    assert settings.convert_candidates is True                                    # the default (ESAM_CONVERT_CANDIDATES)
+    got = receive(WORD / "requirements_loose.doc", tmp_path / "incoming", replace(s, doc_converter="builtin", convert_candidates=True))
     conv = got["requirement_conversion"]
     assert len(conv["converted"]) == 14 and conv["left_as_text"] == []
-    weak = [c for c in conv["converted"] if c["found_as"] in ("prose", "weak")]
-    assert [c["text"] for c in weak] == ["The supplier shall deliver a build every month.", "The harness must be shielded.",
-                                         "The driver should be seated."]
-    assert all(c["look_at"] for c in weak if c["found_as"] == "weak")            # each says why it needs a look
+    cands = [c for c in conv["converted"] if c["candidate"]]
+    assert [(c["found_as"], c["text"]) for c in cands] == [
+        ("prose", "The supplier shall deliver a build every month."), ("weak", "The harness must be shielded."),
+        ("weak", "The driver should be seated.")]
+    assert all(c["look_at"] for c in cands)                                       # each says why it needs a check
+    assert cands[0]["look_at"] == ["a candidate: it says 'shall' outside a requirements section; check it is a requirement"]
+    assert cands[1]["look_at"] == ["says 'must', not 'shall': a requirement only if you say so"]
+    assert sum(not c["candidate"] for c in conv["converted"]) == 11               # what the document marks is not a candidate
+    # they are requirements in the converted text, in the document's own words
+    reqs = {v.props["text"] for v in read_requirements((tmp_path / got["document"]).read_text(), "SRS-BRK-002", "SUB-BRK-ECU").vertices}
+    assert len(reqs) == 14 and "The harness must be shielded." in reqs
+    lines = conversion_summary(conv)
+    assert lines[0].startswith("14 requirement(s) the document states in another layout were converted")
+    said = next(x for x in lines if x.startswith("3 of them are candidates"))
+    assert all(c["id"] in said for c in cands) and "review <file> --no-convert-candidates" in said
+    assert any(x.startswith("2 of the others need a look") for x in lines)
+    report = (tmp_path / conv["report"]).read_text()
+    assert "## Candidates, converted" in report and report.index("## Candidates, converted") < report.index("The harness must be shielded.")
+    assert report.index("The software shall chirp.") < report.index("## Candidates, converted")
+
+
+def test_candidates_can_be_left_as_text(tmp_path, s):
+    for off in (dict(convert_candidates=False), {}):                              # for one document, or by the setting
+        base = replace(s, doc_converter="builtin", convert_candidates=bool(off))
+        got = receive(WORD / "requirements_loose.doc", tmp_path / f"in{len(off)}" / "incoming", base, **off)
+        conv = got["requirement_conversion"]
+        assert len(conv["converted"]) == 11 and len(conv["left_as_text"]) == 3 and not any(c["candidate"] for c in conv["converted"])
+    assert "Candidates were not converted (--no-convert-candidates or ESAM_CONVERT_CANDIDATES=0)" in " ".join(conversion_summary(conv))
     main = (Path(__file__).parents[1] / "crew" / "main.py").read_text()
-    assert '"--convert-candidates"' in main
+    assert '"--no-convert-candidates"' in main and '"--convert-candidates"' in main
+
+
+def test_a_document_already_in_form_gains_only_its_candidates(tmp_path, s):
+    # The lead-variant SSDD states four requirements properly; one design decision says "shall". With candidates
+    # converted, that sentence becomes a fifth requirement, marked as a candidate. Nothing else changes.
+    f = Path(__file__).parents[1] / "lessons" / "06_missing_document" / "staged" / "SSDD-LTV-001.md"
+    got = receive(f, tmp_path / "incoming", replace(s, convert_candidates=True))
+    conv = got["requirement_conversion"]
+    assert conv["already"] == 4 and [c["candidate"] for c in conv["converted"]] == [True] * len(conv["converted"])
+    assert [c["found_as"] for c in conv["converted"]].count("prose") == 1 and all(c["id"].startswith("SYS-SSDD-LTV-") for c in conv["converted"])
+    off = receive(f, tmp_path / "off" / "incoming", s)
+    assert off["requirement_conversion"]["converted"] == [] and (tmp_path / "off" / off["document"]).read_text() == f.read_text()
 
 
 # The document's own id, wherever the statement carries it: (layout, own id, the words that are kept)

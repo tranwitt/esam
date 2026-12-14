@@ -824,12 +824,13 @@ Requirements in another layout:
   (ICD, SDD, STD, STP, STR) nothing is converted, because there is no requirement id of that type to give, but
   the statements the document marks as requirements are listed with their original ids, so you see they are
   there and can move them to an SRS or SSDD.
-- **It also looks for anything else that reads like a requirement.** In the same pass, a "shall" sentence outside
-  a requirements section, and sentences that say must, should, is required to, needs to, has to (or "The … will
-  …"), are listed with their line and why they were found. They are not converted unasked, because most are
-  design rules or explanation: `review <file> --convert-candidates` converts them all (each flagged), and
-  `restructure <file> --choose` lets you pick. A document that states its requirements no other way has its
-  "shall" sentences converted.
+- **Candidates are converted too.** In the same pass, anything else that reads like a requirement is found: a
+  "shall" sentence outside a requirements section, and sentences that say must, should, is required to, needs
+  to, has to (or "The … will …"). The document does not mark these as requirements, and many are design rules
+  or explanation, so each is converted as a *candidate*: the summary names them, the conversion report lists
+  them under their own heading, and each carries the reason it needs your check. Reject the run, or review with
+  `--no-convert-candidates`, if they should stay text; `ESAM_CONVERT_CANDIDATES=0` leaves candidates as text for
+  every review and lists them instead (`restructure <file> --choose` then lets you pick).
 - **The original id.** The id the document gives a statement is looked for in the statement itself: a tag or
   label at its start or end is taken off the words; one in the middle stays, so the words remain the
   document's. Each sentence of a paragraph is looked at on its own, and so is each requirement cell of a table

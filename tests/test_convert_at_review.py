@@ -30,7 +30,7 @@ def s(tmp_path):
     shutil.copytree(settings.documents_dir, tmp_path / "documents")
     shutil.copy2(settings.baseline_yaml, tmp_path / "baseline.yaml")
     return replace(settings, baseline_yaml=tmp_path / "baseline.yaml", documents_dir=tmp_path / "documents",
-                   diagrams="local", vision_model="", convert_requirements=True)
+                   diagrams="local", vision_model="", convert_requirements=True, convert_candidates=False)
 
 
 def arrive(tmp_path, s, text, name="delivered.md", **kw):

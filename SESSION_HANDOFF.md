@@ -47,6 +47,13 @@ Branch `feature/word-diagrams-endpoint-failover` (not merged).
   after the sentence (`_id_only`), on a labelled line below, and in a table's requirement cell or an id column
   with an unknown heading. Fixture `tests/fixtures/word/requirements_loose.doc` (+ `make_loose_requirements.py`);
   tests `tests/test_find_requirements.py`. `restructure` CLI output shows the new layout names.
+- **Candidates are converted by default** (`settings.convert_candidates`, `ESAM_CONVERT_CANDIDATES`, default on;
+  `review --no-convert-candidates` / `--convert-candidates`; `receive(convert_candidates=None)` follows the
+  setting). A converted `weak` statement, or a `prose` one in a document with other requirements, has
+  `"candidate": True` and a `look_at` reason; `conversion_summary` names them and the report lists them under
+  "Candidates, converted". Effect on a well-formed document: its stray 'shall' sentences become requirements on
+  the next review (SSDD-LTV-001 gains one). The tests' fixtures set `convert_candidates=False` except where the
+  default is the subject.
 - **Other formats and types** (`esamkit/readers.py`): `.odt` (LibreOffice to .docx), `.pdf` (`_pdf_text`: pdftotext,
   else pypdf, else UnsupportedDocument; text only) and `.txt` now pass through `plain_structure` (first line with
   a document id -> `# title`, "3. Requirements" lines -> headings, one-line paragraphs, PDF paragraph splitting).

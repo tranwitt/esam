@@ -132,7 +132,8 @@ def test_ssdd_goes_through_receive_review_ingest_and_undo(tmp_path, monkeypatch,
     docs = tmp_path / "documents"
     shutil.copytree(settings.documents_dir, docs)
     shutil.copy2(settings.baseline_yaml, tmp_path / "baseline.yaml")
-    s = replace(settings, baseline_yaml=tmp_path / "baseline.yaml", documents_dir=docs, diagrams="local", vision_model="")
+    s = replace(settings, baseline_yaml=tmp_path / "baseline.yaml", documents_dir=docs, diagrams="local", vision_model="",
+                convert_candidates=False)       # this test follows the document as written; candidates: test_find_requirements.py
     monkeypatch.setattr(intake, "reload_graph", lambda graph, s: {})
     before = s.baseline_yaml.read_text()
 

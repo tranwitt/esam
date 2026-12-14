@@ -70,7 +70,7 @@ def revert_baseline_additions(record: dict | None, baseline_yaml: Path) -> dict:
 
 def receive(path: Path, incoming: Path, s: Settings = default_settings, overrides: dict | None = None,
             diagram_baseline: str | None = None, convert_requirements: bool | None = None,
-            convert_candidates: bool = False) -> dict:
+            convert_candidates: bool | None = None) -> dict:
     """Read an arriving file and put its markdown in `incoming/<ID>.md`. A file
     that was not markdown is also kept as it came, in `incoming/original/`.
     `overrides` are fields the SE supplies (id, name, type, revision,
@@ -110,7 +110,8 @@ def receive(path: Path, incoming: Path, s: Settings = default_settings, override
         shutil.copy2(path, incoming / entry["file"])
     out["document"] = f"{incoming.name}/{entry['file']}"
     if s.convert_requirements if convert_requirements is None else convert_requirements:
-        out["requirement_conversion"] = convert_stated_requirements(incoming, entry, s, convert_candidates)
+        out["requirement_conversion"] = convert_stated_requirements(
+            incoming, entry, s, s.convert_candidates if convert_candidates is None else convert_candidates)
         if (out["requirement_conversion"] or {}).get("converted") and not out["original"]:
             out["original"] = out["requirement_conversion"]["as_received"]     # markdown in: kept as it came, like a Word file
     if mode != "off" and conv.pictures:
@@ -131,10 +132,11 @@ def convert_stated_requirements(incoming: Path, entry: dict, s: Settings = defau
     a section whose heading speaks of requirements, any 'shall' sentence, list item or paragraph.
     Attribute paragraphs below a statement ("Verification: Test", "Parent: ...") go with it.
 
-    The same pass looks for anything else that reads like a requirement and lists it for the SE
-    ("left_as_text", each with why): a 'shall' sentence outside a requirements section, and sentences
-    that say must, should, is required to, needs to. These are not converted unasked, because most are
-    design rules or explanation; `convert_candidates` (review --convert-candidates) converts them too. Deterministic and word for word (esamkit/restructure.py): each
+    The same pass looks for anything else that reads like a requirement: a 'shall' sentence outside a
+    requirements section, and sentences that say must, should, is required to, needs to. These are
+    candidates: many are design rules or explanation. With `convert_candidates` (the default,
+    ESAM_CONVERT_CANDIDATES) they are converted too, each marked "candidate" and flagged for the SE to
+    check; without it they are listed ("left_as_text", each with why) and stay text. Deterministic and word for word (esamkit/restructure.py): each
     converted line is inserted after the statement it comes from, nothing is changed or removed, and
     the result is checked to be the document plus those lines. Ids continue from the previous revision
     when there is one, so a requirement keeps its id from revision to revision.
@@ -203,8 +205,11 @@ def convert_stated_requirements(incoming: Path, entry: dict, s: Settings = defau
     staged.write_text(res["text"])
     out["as_received"] = f"{incoming.name}/{AS_RECEIVED}/{entry['file']}"
     out["report"] = f"{incoming.name}/requirement_conversion.md"
+    candidate = lambda st: st.layout == "weak" or (st.layout == "prose" and structured)  # noqa: E731
     out["converted"] = [{"id": st.id, "original_id": st.own_id, "line": st.line, "section": st.section, "found_as": st.layout,
-                         "text": st.text, "attributes": dict(st.attrs), "look_at": list(st.flags),
+                         "text": st.text, "attributes": dict(st.attrs), "candidate": candidate(st),
+                         "look_at": list(st.flags) + (["a candidate: it says 'shall' outside a requirements section; check it is "
+                                                       "a requirement"] if st.layout == "prose" and structured else []),
                          "id_kept_from_previous_revision": st.id in before["ids"]} for st in res["statements"]]
     (incoming / "requirement_conversion.md").write_text(conversion_report(entry, out))
     return out
@@ -228,8 +233,8 @@ def conversion_summary(conv: dict | None, document: str = "") -> list[str]:
     aside = ([f"{len(left)} more sentence(s) read like requirements and were left as text for you to judge "
               f"({shall} with 'shall' outside a requirements section, {len(left) - shall} with must, should or the like); "
               f"e.g. line {left[0]['line']}: \"{left[0]['text'][:80]}{'…' if len(left[0]['text']) > 80 else ''}\". "
-              "They are listed in the conversion report. To convert them too: review <file> --convert-candidates; "
-              "to pick: python -m crew.main restructure <file> --choose"] if left else [])
+              "They are listed in the conversion report. Candidates were not converted (--no-convert-candidates or "
+              "ESAM_CONVERT_CANDIDATES=0); to pick some: python -m crew.main restructure <file> --choose"] if left else [])
     if not done:
         return aside
     names = {"table": "a table", "numbered": "paragraphs with their own id", "heading": "numbered headings", "list": "list items",
@@ -250,8 +255,16 @@ def conversion_summary(conv: dict | None, document: str = "") -> list[str]:
               for c in done[:6]]
     if len(done) > 6:
         lines.append(f"  … and {len(done) - 6} more")
+    cands = [c for c in done if c.get("candidate")]
+    if cands:
+        lines.append(f"{len(cands)} of them are candidates: sentences that read like requirements but that the document does "
+                     f"not mark as one ({', '.join(c['id'] for c in cands[:8])}{' …' if len(cands) > 8 else ''}), e.g. "
+                     f"{cands[0]['id']}: \"{cands[0]['text'][:80]}{'…' if len(cands[0]['text']) > 80 else ''}\". Many such "
+                     "sentences are design rules or explanation: check each before approving. To leave candidates as text: "
+                     "review <file> --no-convert-candidates")
+    flagged = [c for c in flagged if not c.get("candidate")]
     if flagged:
-        lines.append(f"{len(flagged)} of them need a look (e.g. {flagged[0]['id']}: {'; '.join(flagged[0]['look_at'])}): "
+        lines.append(f"{len(flagged)} of {'the others' if cands else 'them'} need a look (e.g. {flagged[0]['id']}: {'; '.join(flagged[0]['look_at'])}): "
                      "check them before approving.")
     lines += aside
     lines.append(f"Every converted line beside its source: {conv['report']}. The document as it came: {conv['as_received']}. "
@@ -279,14 +292,21 @@ def conversion_report(entry: dict, conv: dict) -> str:
            "line was added directly after the statement it comes from; nothing in the document was changed or removed, and "
            "that was checked. Approving the run ingests the converted text; rejecting it ingests nothing.", "",
            "| ESAM id | Original id | Line | Section | Found as | Look at | Text |", "|---|---|---|---|---|---|---|"]
-    out += [f"| {c['id']}{' (kept)' if c['id_kept_from_previous_revision'] else ''} | {esc(c['original_id']) or '—'} | {c['line']} | "
-            f"{esc(c['section']) or '—'} | {c['found_as']} | {esc('; '.join(c['look_at'])) or '—'} | {esc(c['text'])} |" for c in done]
+    row = lambda c: (f"| {c['id']}{' (kept)' if c['id_kept_from_previous_revision'] else ''} | {esc(c['original_id']) or '—'} | "  # noqa: E731
+                     f"{c['line']} | {esc(c['section']) or '—'} | {c['found_as']} | {esc('; '.join(c['look_at'])) or '—'} | {esc(c['text'])} |")
+    out += [row(c) for c in done if not c.get("candidate")]
+    if any(c.get("candidate") for c in done):
+        out += ["", "## Candidates, converted", "", "Sentences that read like requirements but that the document does not mark "
+                "as one: a 'shall' outside a requirements section, or must, should, is required to. Many such sentences are "
+                "design rules or explanation. Each was converted and needs your check; `review <file> --no-convert-candidates` "
+                "leaves them as text.", "",
+                "| ESAM id | Original id | Line | Section | Found as | Look at | Text |", "|---|---|---|---|---|---|---|"]
+        out += [row(c) for c in done if c.get("candidate")]
     out += ["", "\"(kept)\" marks an id the same statement had in the previous revision."]
     if conv.get("left_as_text"):
         out += ["", "## Possible requirements, left as text", "", "Sentences that read like requirements but that the document "
-                "does not mark as one. Most such sentences are design rules or explanation, so they were not converted. "
-                "`review <file> --convert-candidates` converts them all; `python -m crew.main restructure <file> --choose` "
-                "lets you pick.", "", "| Line | Section | Why it was found | Text |", "|---|---|---|---|"]
+                "does not mark as one. They were left as text (--no-convert-candidates or ESAM_CONVERT_CANDIDATES=0). "
+                "`python -m crew.main restructure <file> --choose` lets you pick some.", "", "| Line | Section | Why it was found | Text |", "|---|---|---|---|"]
         out += [f"| {x['line']} | {esc(x['section']) or '—'} | {esc(x['why'])} | {esc(x['text'])} |" for x in conv["left_as_text"][:500]]
         if len(conv["left_as_text"]) > 500:
             out.append(f"\n… and {len(conv['left_as_text']) - 500} more.")
