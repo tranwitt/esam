@@ -34,6 +34,7 @@ sets each drafted line beside its source. It enters the baseline only through
 """
 
 import re
+from collections import Counter
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -231,14 +232,45 @@ def original_id_in(statement: str) -> tuple[str, list[str]]:
     return own, notes
 
 
-def _id_within(sentence: str, strict: bool = False) -> tuple[str, str, list[str]]:
+def _stem(own: str) -> str:
+    return re.sub(r"[-_. ]?\d+[a-z]?$", "", own)
+
+
+def _families(text: str) -> frozenset:
+    """The ids a document tags its requirements with, though the ids do not say they are a requirement's.
+    Each is written as a tag in one place only, and its stem is one the document uses for ids elsewhere
+    ("IF-012: ..." at the start of a paragraph, an id column, "[IF-3] ...") or one that three such tags share
+    ("(GW-1)", "(GW-2)", "(GW-3)"). "(ECU-1)" written once, or again and again, is a thing the document speaks of."""
+    seen = Counter(x for m in _TAG_ANY.finditer(text) if (x := _own(m["own"])))
+    once = [x for x, n in seen.items() if n == 1 and not _reqish(x)]
+    stems = Counter(_stem(x) for x in once)
+    used = set()                                                # stems of ids that stand where only an id can
+    for line in text.split("\n"):
+        cells = _cells(line)
+        if cells is not None:
+            own = _own(_plain(cells[0])) if cells and re.fullmatch(_OWN, _plain(cells[0])) else ""
+        elif m := _ID_ALONE.match(line.strip()) or _TAG_FIRST.match(line):
+            own = _own(m["own"])
+        elif (m := _ID_LINE.match(line)) and _MODAL.search(m["text"]) and not _is_subject(line, m):
+            own = _own(m["own"])
+        else:
+            own = ""
+        if own and _stem(own) and not _stem(own)[0].isdigit():
+            used.add(_stem(own))
+    return frozenset(x for x in once if stems[_stem(x)] >= 3 or _stem(x) in used)
+
+
+def _id_within(sentence: str, strict: bool = False, known: frozenset = frozenset()) -> tuple[str, str, list[str]]:
     """The document's own id written inside a statement: (the id or "", the statement's words, flags).
     It may be a tag "[REQ-77]", "(REQ-78)", "<REQ-79>", "[req 80]", "[REQ-81, REQ-82]", a label "Req ID: X-9",
     "Requirement ID X-9:", "ID X-9", a number in a tag at the start "[12345]", or, when it says it is a
     requirement's, the bare id at the start "REQ-83 The ..." or after a dash at the end "... - REQ-84".
     One at the start or the end is taken off the words; one in the middle stays, so that the words remain
     the document's, word for word. With several ids, the first is the statement's own.
-    `strict`: a tag at the end must also look like a requirement's id, or be labelled."""
+    At the end of a statement a tag is as often a thing it speaks of ("... report to the unit (ECU-1)."), so
+    there it must look like a requirement's id, be labelled, or be one of `known`: the ids the document tags
+    its statements with (_families).
+    `strict` (a requirement already in ESAM's form): a bare number in a tag needs three characters."""
     words = sentence
     labelled = lambda m: m.re is _LABEL_FIRST or bool(re.match(rf"\s*{_OPEN}?\s*{_LABEL}", m[0]))  # noqa: E731
 
@@ -249,7 +281,7 @@ def _id_within(sentence: str, strict: bool = False) -> tuple[str, str, list[str]
             return _reqish(m["own"])
         if m.re is _NUM_FIRST:
             return not strict or labelled(m) or len(m["own"]) >= 3
-        return not strict or at_start or labelled(m) or _reqish(m["own"])
+        return at_start or labelled(m) or _reqish(m["own"]) or _own(m["own"]) in known
 
     def ids_of(m) -> list[str]:
         more = m["more"] if "more" in m.re.groupindex and m["more"] else ""
@@ -273,7 +305,10 @@ def _id_within(sentence: str, strict: bool = False) -> tuple[str, str, list[str]
         words = words[:last.start()].rstrip()
     elif last and (run := _TAGS_LAST.search(words)) and found[0].start() >= run.start():   # "... [REQ-94] [REQ-95]"
         words = words[:run.start()].rstrip()
-    return own, words, ([f"names other ids too ({', '.join(ids[1:])}): {own}, the first, was taken as its own"] if ids[1:] else [])
+    flags = [f"names other ids too ({', '.join(ids[1:])}): {own}, the first, was taken as its own"] if ids[1:] else []
+    if not first and found[0] is last and not labelled(last) and not _reqish(own):
+        flags.append(f"its id ({own}) does not say it is a requirement's: taken because the document uses such ids for other statements")
+    return own, words, flags
 
 
 def find(text: str, weak: bool = False) -> list[Statement]:
@@ -293,6 +328,8 @@ def find(text: str, weak: bool = False) -> list[Statement]:
     """
     lines = text.split("\n")
     found: list[Statement] = []
+    known = _families(text)
+    within = lambda x: _id_within(x, known=known)  # noqa: E731
     section, i = "", 0
     under: list[int] = []                                           # for each statement found, which heading it is under
     headings = 0
@@ -321,7 +358,7 @@ def find(text: str, weak: bool = False) -> list[Statement]:
                 return True
             end = paragraph_end(n)
             below = _BULLET.sub("", " ".join(x.strip() for x in lines[n:end]))
-            if not _MODAL.search(below) or _ID_LINE.match(below) or _id_within(below)[0]:
+            if not _MODAL.search(below) or _ID_LINE.match(below) or within(below)[0]:
                 return True
             k = blank_from(end)
             if k >= len(lines) or not _id_only(lines[k]):
@@ -354,12 +391,15 @@ def find(text: str, weak: bool = False) -> list[Statement]:
             start = i
             while i < len(lines) and _cells(lines[i]) is not None:
                 i += 1
-            found += _from_table(lines, start, i, section)
+            found += _from_table(lines, start, i, section, known)
         else:                                                       # a paragraph or a list item, up to the next blank line
             start, item = i, bool(_BULLET.match(line))
             i = paragraph_end(i)
             body = " ".join(x.strip() for x in lines[start:i])
-            if m := (_WORD_ID.match(body) or _ID_LINE.match(body)):                 # "REQ-012: ...", "Requirement 12: ..."
+            m = _WORD_ID.match(body) or _ID_LINE.match(body)                        # "REQ-012: ...", "Requirement 12: ..."
+            if m and _is_subject(body, m):                                          # "ECU-1 shall hold ...": not an id, its subject
+                m = None
+            if m:
                 if _MODAL.search(m["text"]):
                     i = identified(m["own"], m["text"], start, i)
                 continue
@@ -379,18 +419,19 @@ def find(text: str, weak: bool = False) -> list[Statement]:
             # Sentence by sentence. A fragment that is only an id ("... shall beep. [REQ-77]") is the id of the sentence before it.
             parts: list[list] = []
             for x in _SENTENCE_END.split(body):
-                if (only := _id_only(x)) and parts and not parts[-1][1]:
+                if (only := _id_only(x)) and parts and not parts[-1][1] and (
+                        _reqish(only) or only in known or re.match(rf"^\**\s*{_OPEN}?\s*{_LABEL}\S", x.strip())):
                     parts[-1][1] = only
                 elif _TAGS_ONLY.match(x) and parts and not parts[-1][1]:    # "... shall beep. [REQ-94] [REQ-95]"
                     parts[-1][0] += " " + x.strip()
                 elif x.strip():
                     parts.append([x, ""])
             # One id for a paragraph of several sentences, at its start or its end: it is the paragraph's.
-            with_id = [n for n, (x, tag) in enumerate(parts) if tag or _id_within(x)[0]]
+            with_id = [n for n, (x, tag) in enumerate(parts) if tag or within(x)[0]]
             if len(parts) > 1 and len(with_id) == 1 and with_id[0] in (0, len(parts) - 1):
                 n = with_id[0]
                 x, tag = parts[n]
-                own, words, flags = _id_within(x)
+                own, words, flags = within(x)
                 at_start = n == 0 and not tag and words != x and x.endswith(words)
                 at_end = n == len(parts) - 1 and (bool(tag) or (words != x and x.startswith(words)))
                 own = own or tag
@@ -404,9 +445,9 @@ def find(text: str, weak: bool = False) -> list[Statement]:
                         parts[n] = [words, ""]
                         parts[said[0]][1] = own
             made: list[Statement] = []
-            unmarked = sum(1 for x, tag in parts if _SHALL.search(x) and _a_sentence(x) and not tag and not _id_within(x)[0])
+            unmarked = sum(1 for x, tag in parts if _SHALL.search(x) and _a_sentence(x) and not tag and not within(x)[0])
             for x, tag in parts:
-                own, words, flags = _id_within(x)
+                own, words, flags = within(x)
                 own = own or tag
                 if own and _MODAL.search(words):                # the document gives it an id of its own
                     made.append(Statement(_plain(words), start + 1, i - 1, section, "numbered", own, flags=_modal_flag(words) + flags))
@@ -443,13 +484,19 @@ def find(text: str, weak: bool = False) -> list[Statement]:
     return [st for st in found if st.text not in done]
 
 
-def _row_statement(text: str, own: str, n: int, end: int, section: str, attrs: dict) -> Statement:
+def _is_subject(body: str, m) -> bool:
+    """`m` read an id at the start of `body`. Is it the subject of the sentence instead ("ECU-1 shall hold the
+    brake", "REQ-5 shall be superseded")? Yes when the verb follows it directly, with nothing to set it apart."""
+    return not re.search(r"[:.)\]—–-]", body[m.end("own"):m.start("text")]) and bool(re.match(r"(?i)(?:shall|must|will|is|are)\b", m["text"]))
+
+
+def _row_statement(text: str, own: str, n: int, end: int, section: str, attrs: dict, known: frozenset = frozenset()) -> Statement:
     flags: list[str] = []
     if not own.strip("[] "):                                      # no id cell: the id may be written in the requirement itself
-        if (m := _ID_LINE.match(text)) and _own(m["own"]) and _MODAL.search(m["text"]):
+        if (m := _ID_LINE.match(text)) and _own(m["own"]) and _MODAL.search(m["text"]) and not _is_subject(text, m):
             own, text = _own(m["own"]), m["text"]
         else:
-            own, text, flags = _id_within(text)
+            own, text, flags = _id_within(text, known=known)
     return Statement(text, n + 1, end - 1, section, "table", own.strip("[]"), attrs, _modal_flag(text) + flags)
 
 
@@ -465,7 +512,7 @@ def _table_attrs(get) -> dict:
     return attrs
 
 
-def _from_table(lines: list[str], start: int, end: int, section: str) -> list[Statement]:
+def _from_table(lines: list[str], start: int, end: int, section: str, known: frozenset = frozenset()) -> list[Statement]:
     rows = [(n, _cells(lines[n])) for n in range(start, end)]
     rows = [(n, c) for n, c in rows if not _is_rule(c)]
     if not rows:
@@ -481,7 +528,7 @@ def _from_table(lines: list[str], start: int, end: int, section: str) -> list[St
         if text and _MODAL.search(text) and len(beside) == len(rows) and not (set(beside) - _TABLE_TEXT - _TABLE_ID
                                                                                - _TABLE_VERIFY - _TABLE_TRACE - _TABLE_SAFETY
                                                                                and not get(_TABLE_ID)):
-            return [_row_statement(text, get(_TABLE_ID), rows[0][0], end, section, _table_attrs(get))]
+            return [_row_statement(text, get(_TABLE_ID), rows[0][0], end, section, _table_attrs(get), known)]
 
     head = [label(c) for c in rows[0][1]]
     col = lambda names: next((k for k, h in enumerate(head) if h in names), None)  # noqa: E731
@@ -496,7 +543,7 @@ def _from_table(lines: list[str], start: int, end: int, section: str) -> list[St
         if id_col is None and not all(_MODAL.search(c[text_col]) for _, c in body):
             return []                                               # a table with a Description column, not a requirements table
         return [_row_statement(plain(c, text_col), plain(c, id_col), n, end, section,
-                               _table_attrs(lambda names: plain(c, col(names))))
+                               _table_attrs(lambda names: plain(c, col(names))), known)
                 for n, c in body if id_col is not None or _MODAL.search(plain(c, text_col))]
 
     # No heading row: a table every row of which is "its own id | a requirement sentence".
@@ -506,7 +553,7 @@ def _from_table(lines: list[str], start: int, end: int, section: str) -> list[St
     text_col = next((k for k in range(width) if k != id_col and all(_MODAL.search(c[k]) for _, c in rows)), None)
     if id_col is None or text_col is None:
         return []
-    return [_row_statement(plain(c, text_col), plain(c, id_col), n, end, section, {}) for n, c in rows]
+    return [_row_statement(plain(c, text_col), plain(c, id_col), n, end, section, {}, known) for n, c in rows]
 
 
 def number(statements: list[Statement], document: str, doc_type: str, taken: set[str] = frozenset(), rules: dict | None = None,
@@ -532,6 +579,16 @@ def number(statements: list[Statement], document: str, doc_type: str, taken: set
         if own.startswith(form) and trace._REQUIREMENT.match(own) and own not in used:
             st.id = own
             used.add(own)
+    for st in statements:                                           # ... and ESAM ids of another document
+        if st.id or not trace._REQUIREMENT.match(st.own_id or ""):
+            continue
+        other, st.own_id = st.own_id, ""
+        if trace.level_above(level, rules) and trace.level_of_id(other, rules) == trace.level_above(level, rules):
+            traced = [x for x in (st.attrs.get("Traces to") or "").split(", ") if x]
+            st.attrs["Traces to"] = ", ".join(dict.fromkeys(traced + [other]))
+            st.flags.append(f"is marked with {other}, a requirement of the level above: taken as the one it traces to, not as its own id")
+        else:
+            st.flags.append(f"is marked with {other}, which is another document's requirement id: not taken as its own id")
     before = before or {"own": {}, "text": {}, "ids": set()}
     for by, key in (("own", lambda st: st.own_id), ("text", lambda st: _plain(st.text))):
         for st in statements:                                       # the same statement as in the previous revision

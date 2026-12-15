@@ -856,6 +856,16 @@ form is written in that form before the agents see it, so that it reaches the gr
 
 Attribute paragraphs below a statement (`Verification: Test`, `Parent: SYS-SSDD-SUSP-040`) go with it.
 
+What only looks like an id stays in the statement's words:
+
+- a tag at the end that does not say it is a requirement's id, `… report to the unit (ECU-1).`, `… AES-256 (FIPS-197).`
+  It is taken as the id only when the document uses such ids elsewhere (`IF-012: …` at the start of a paragraph,
+  an id column) or tags three or more statements alike (`(GW-1)`, `(GW-2)`, `(GW-3)`); the SE is then asked to check;
+- an id that is the subject of the sentence, `ECU-1 shall hold the brake.` (`BRK-7 The controller shall …` and
+  `REQ-6: shall …` are ids);
+- another document's ESAM id. One of the level above (`SYS-SSDD-BRK-010` over a statement of an SRS) becomes
+  `Traces to:`; any other is dropped and noted.
+
 ```
 Requirements in another layout:
   11 requirement(s) the document states in another layout were converted to ESAM's form so they are read (4 from paragraphs with their own id, 2 from list items, …); 0 already readable as written.

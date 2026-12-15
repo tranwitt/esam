@@ -75,7 +75,9 @@ Branch `feature/word-diagrams-endpoint-failover` (not merged).
   tag at the start `[12345]`, a label without a colon `Requirement ID BRK-91:` / `ID BRK-92`, a bare
   requirement-like id at the start or after a dash at the end, several ids in or beside one tag (first taken,
   rest noted), an id in the heading above the one requirement, ids on the line below (`ids_stand_below`), one id
-  for a paragraph of several sentences, with `original_id_from` ("its Original id: line" | "its
+  for a paragraph of several sentences. Not taken: a tag at the end that neither says it is a requirement's id nor is
+  one of the document's (`_families`: stem used elsewhere as an id, or three tags alike; flagged when taken), an id
+  that is the sentence's subject (`_is_subject`), another document's ESAM id (`number`: level above -> `Traces to`), with `original_id_from` ("its Original id: line" | "its
   statement") and `original_id_note` when several ids are named. The text is not changed. `review_document` rows
   carry `original_id` (None when there is none), the result has `original_ids` counts and a note naming those
   read from the statement. It is a graph property; the Cockpit labels it. Tests in `tests/test_find_requirements.py`.

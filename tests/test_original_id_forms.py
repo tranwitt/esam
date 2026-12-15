@@ -95,3 +95,49 @@ def test_a_requirement_already_in_esams_form_keeps_the_id_its_statement_carries(
         "<req 88> The controller shall beep.", "The controller shall report to the unit (ECU-1)."], 1)) + "\n"
     got = {v.props["id"][-1]: v.props.get("original_id") for v in read_requirements(doc, "SRS-BRK-002", "BRK", doc_type="srs").vertices}
     assert got == {"1": "REQ-81", "2": "REQ-83", "3": "BRK-1234", "4": "req 88", "5": None}
+
+
+# ── What is not the requirement's id is left in its words ──
+
+def drafted(body: str) -> list[tuple]:
+    sts = rs.find(HEAD + body)
+    rs.number(sts, "SRS-BRK-002", "srs")
+    return [(st.own_id, st.text, st.attrs.get("Traces to", "")) for st in sts]
+
+
+@pytest.mark.parametrize("statement", [
+    "The controller shall report to the unit (ECU-1).", "The controller shall use AES-256 (FIPS-197).",
+    "The controller shall respond within 50 ms [T-1].", "The controller shall drive the output (PWM-2).",
+])
+def test_a_tag_at_the_end_that_does_not_say_it_is_an_id_stays_in_the_words(statement):
+    assert rs._id_within(statement) == ("", statement, [])
+    assert drafted(statement + "\n") == [("", statement, "")]
+
+
+def test_such_a_tag_is_the_id_when_the_document_uses_such_ids():
+    a, b, c = "The gateway shall route frames", "The gateway shall drop bad frames", "The gateway shall count frames"
+    unit = "It shall log to the unit (ECU-1)."
+    # three statements tagged alike
+    sts = rs.find(HEAD + f"{a} (GW-1).\n\n{b} (GW-2).\n\n{c} (GW-3).\n\n{unit}\n")
+    assert [(st.own_id, st.text) for st in sts] == [("GW-1", a), ("GW-2", b), ("GW-3", c), ("", unit)]
+    assert all("uses such ids" in st.flags[0] for st in sts[:3])
+    # or the stem stands elsewhere where only an id can
+    assert drafted(f"GW-1: {a}.\n\n{b} (GW-2).\n")[1][:2] == ("GW-2", b)
+    # two units named once each are not ids, nor is one named again and again
+    assert [x[0] for x in drafted("The controller shall report to the unit (ECU-1).\n\nIt shall wake the unit (ECU-2).\n")] == ["", ""]
+
+
+def test_an_id_that_is_the_subject_of_the_sentence_is_not_its_id():
+    assert drafted("ECU-1 shall hold the brake.\n") == [("", "ECU-1 shall hold the brake.", "")]
+    assert drafted("REQ-5 shall be superseded by the next revision.\n")[0][0] == ""
+    assert drafted("| Requirement |\n|---|\n| ECU-1 shall hold the brake. |\n") == [("", "ECU-1 shall hold the brake.", "")]
+    assert drafted(f"BRK-7 {S}\n") == [("BRK-7", S, "")]           # set apart from the sentence: its id
+    assert drafted("REQ-6: shall hold the brake when parked.\n")[0][0] == "REQ-6"
+
+
+def test_another_documents_esam_id_is_not_the_original_id():
+    (own, text, traces), = drafted(f"SYS-SSDD-BRK-010\n\n{S}\n")      # the level above: its parent
+    assert (own, text, traces) == ("", S, "SYS-SSDD-BRK-010")
+    sts = rs.find(HEAD + f"SW-SRS-ABS-031\n\n{S}\n")                   # the same level, another document
+    rs.number(sts, "SRS-BRK-002", "srs")
+    assert (sts[0].own_id, sts[0].attrs, sts[0].id) == ("", {}, "SW-SRS-BRK-010") and "another document's" in sts[0].flags[0]
