@@ -846,9 +846,11 @@ form is written in that form before the agents see it, so that it reaches the gr
 | The document has | Example |
 |---|---|
 | its own id or number at the start of a paragraph | `REQ-012: The software shall …`, `3.2.1 The software shall …`, `Requirement 12: …` |
-| its own id inside the statement | at the end `… shall beep. [REQ-77]`, `… flash once (REQ-78).`, `… ID: BRK-9`; in the middle `The software (REQ-80) shall …` |
-| its own id on the line above or below | **BRK-REQ-12** then the sentence; the sentence then `Requirement ID: BRK-10` |
-| a numbered heading with one requirement under it | `3.2.1 Brake hold`, then `The software shall …` |
+| its own id inside the statement | at the end `… shall beep. [REQ-77]`, `… flash once (REQ-78).`, `… ID: BRK-9`, `… the brake - REQ-83`; in the middle `The software (REQ-80) shall …`; at the start `[REQ-77] …`, `<REQ-87> …`, `Requirement ID BRK-91: …`, `ID BRK-92 …`, `[12345] …` |
+| its own id written loosely | `[req-88]`, `[REQ 90]`; several in one tag or side by side, `[REQ-96, REQ-97]`, `[REQ-94] [REQ-95]`: the first is taken and the rest are noted for the SE |
+| its own id on the line above or below | **BRK-REQ-12** then the sentence; the sentence then `Requirement ID: BRK-10` or `[REQ-201]` |
+| one id for a paragraph of several sentences | `[REQ-204] … shall hold. It shall release …`: one requirement, flagged when it holds more than one "shall" |
+| a heading with one requirement under it | `3.2.1 Brake hold`, `REQ-202 Brake hold` or `Requirement 12: Brake hold`, then `The software shall …` |
 | a requirements table | with headings (`Identifier`, `Shall Statement`, `Verif.` …), without a heading row, or one small table per requirement |
 | a "shall" sentence in a requirements section | a list item or a paragraph under a heading that speaks of requirements |
 

@@ -34,7 +34,7 @@ Branch `feature/word-diagrams-endpoint-failover` (not merged).
   (`tracesTo`, `tracedBy`, `verifiedBy`, `verifiesOf`), flow-down per-SSDD `<tbody>` opened on demand. Checked in Chrome with
   a 10,296-vertex snapshot: load 0.7 s (was 2.6 s), 1,900 DOM nodes (was 102,780), no console errors.
 - **The finder is wider** (`restructure.find`): layouts `table` (also without a heading row, and one two-column
-  table per requirement), `numbered` (own id at the start, at the end `[REQ-77]`, on the line above, or
+  table per requirement), `numbered` (own id at the start, at the end `[REQ-77]`, on the line above or below, or
   "Requirement 12:"; attribute paragraphs below are taken with it, `_attributes_below`), `heading` (the only
   statement under a numbered heading), `list` / `paragraph` ('shall' sentences under a heading path that says
   "requirement"), `prose` ('shall' elsewhere), `weak` (must/should/is required to/needs to/has to/"The … will",
@@ -70,7 +70,12 @@ Branch `feature/word-diagrams-endpoint-failover` (not merged).
   against PostgreSQL / FastAPI.
 - **Every reviewed requirement is analysed for an original id**: `read_requirements` sets `original_id` from the
   `Original id:` line, else from the statement (`restructure.original_id_in`, the strict form of `_id_within`:
-  a tag must have a requirement stem or a label), with `original_id_from` ("its Original id: line" | "its
+  a tag at the end must have a requirement stem or a label; one at the start counts as it is). Forms read
+  (`tests/test_original_id_forms.py`): brackets `[] () {} <>`, loose ids `[req-88]` `[REQ 90]`, a number in a
+  tag at the start `[12345]`, a label without a colon `Requirement ID BRK-91:` / `ID BRK-92`, a bare
+  requirement-like id at the start or after a dash at the end, several ids in or beside one tag (first taken,
+  rest noted), an id in the heading above the one requirement, ids on the line below (`ids_stand_below`), one id
+  for a paragraph of several sentences, with `original_id_from` ("its Original id: line" | "its
   statement") and `original_id_note` when several ids are named. The text is not changed. `review_document` rows
   carry `original_id` (None when there is none), the result has `original_ids` counts and a note naming those
   read from the statement. It is a graph property; the Cockpit labels it. Tests in `tests/test_find_requirements.py`.
