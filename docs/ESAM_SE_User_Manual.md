@@ -766,7 +766,7 @@ The last column is what the document belongs to: a subsystem, or for a system-le
 
 **2. Queue the review.** Put the file in the ESAM inbox (`work/inbox/`), then in the Cockpit choose *Review a document for ingestion* and pick it.
 
-**3. The agents review it, then stop.** Triage checks it against the ontology: the right document type for that subsystem, a real subsystem, a valid id and revision. The Researcher reads its content. For a test description, it compares every test case's pass criteria with the requirement it verifies and marks each one **matches**, **stricter**, **weaker** or **unclear**, quoting both. The SE Reviewer writes an **approval request** ending with *RECOMMENDATION: INGEST* or *DO NOT INGEST*.
+**3. The agents review it, then stop.** Triage checks it against the ontology: the right document type for that subsystem, a real subsystem, a valid id and revision. The Researcher reads its content. For a test description, it compares every test case's pass criteria with the requirement it verifies and marks each one **matches**, **stricter**, **weaker** or **unclear**, quoting both. The SE Reviewer writes an **approval request**. ESAM then adds the recommendation, *RECOMMENDATION: INGEST* or *DO NOT INGEST*, decided by fixed rules from the checks (not by the model), with what stops it and what the SE should still know.
 
 **4. You decide**, in *Waiting for your decision*:
 

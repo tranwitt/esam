@@ -49,7 +49,10 @@ a2_document_review:
     description, compare each test case's pass criteria with the text of every
     requirement it verifies: the numbers, units and conditions must match or
     be stricter; say for each test case MATCHES, STRICTER, WEAKER or UNCLEAR
-    and quote both sides. Note test cases whose cited requirement is already
+    and quote both sides. Then end the review with one line per test case,
+    exactly `VERDICT <test case id>: <MATCHES|STRICTER|WEAKER|UNCLEAR>`, even
+    for a large document: ESAM's recommendation reads these lines, and a test
+    case with no line counts as UNCLEAR. Note test cases whose cited requirement is already
     verified elsewhere, and the subsystem's requirements that remain untested
     after this document. The document decides what a requirement is: an SRS
     holds SOFTWARE requirements only (ids SW-SRS-...), and SYSTEM requirements
@@ -61,9 +64,9 @@ a2_document_review:
     requirement sits one level below a system requirement, joined by one
     trace that either document may state on a Traces to line. For an SRS, say
     for each software requirement which system requirement it sits under
-    (parents) and list every one with none (without_parent): each must be
-    joined to a system requirement an SSDD states before the document is
-    approved. For an SSDD, list its system requirements, the SRS requirements
+    (parents) and list every one with none (without_parent): each still has
+    to be joined to a system requirement an SSDD states, which the SE can do
+    after the ingest (`python -m crew.main traces suggest`). For an SSDD, list its system requirements, the SRS requirements
     under each (traced_by), and those with none. For the other document
     types report what the tool set against the baseline and the graph, as
     lists, and judge the text itself: for an interface control document (ICD),
@@ -129,19 +132,17 @@ a2_approval_request:
     If the document was converted from a Word file or a picture, say so and
     list what the SE must check against the original (the conversion
     attention lines), because the baseline will hold the converted text.
-    Recommend INGEST only if the ontology check is OK and no test case is WEAKER
-    than its requirement (or no requirement is untestable); otherwise DO NOT
-    INGEST, with the fix. A document of another type (ICD, SDD, SSDD, STP, STR)
-    is recommended for ingestion when the ontology check is OK and the review
-    reports no issue that makes it wrong about the baseline (a name that is not
-    in the baseline, a section that requirements cite and it no longer has, an
-    interface the baseline assigns to it that it does not define). A failed test
-    in a test report does not stop its ingestion: the report is a fact; say
-    plainly which requirements it leaves failed. Remind the SE that approval is theirs: they run
-    `python -m crew.main approve {run_id}` or `python -m crew.main reject {run_id}`.
+    Do NOT write a recommendation (INGEST or DO NOT INGEST): ESAM adds it
+    after your request, decided by its rules from the checks
+    (esamkit/recommendation.py). Untested requirements that remain and the
+    data item description's paragraphs with no heading of their own are
+    notes for the SE, never failures. A failed test in a test report is a
+    fact: say plainly which requirements it leaves failed. Remind the SE that
+    approval is theirs: they run `python -m crew.main approve {run_id}` or
+    `python -m crew.main reject {run_id}`.
   expected_output: >
-    A markdown approval request of at most one page, ending with one line:
-    RECOMMENDATION: INGEST or RECOMMENDATION: DO NOT INGEST.
+    A markdown approval request of at most one page, with no recommendation
+    line (ESAM adds it).
   agent: se_reviewer
 
 a3_ingest:

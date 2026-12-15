@@ -462,10 +462,22 @@ disabled in this environment.
 |---|---|---|---|
 | A1 ontology check | Triage | `ontology_check`, `ontology_lookup`, `check_coverage` | the tool: the findings adding the document would introduce; ONTOLOGY OK/FAIL |
 | A2 document review | Researcher | `review_document`, `verified_by`, `search_documents`, `walk_graph` | the agent compares each test case's pass criteria with the requirement it verifies (MATCHES / STRICTER / WEAKER / UNCLEAR) |
-| A2 approval request | SE Reviewer | `ontology_check`, `review_document` | RECOMMENDATION: INGEST / DO NOT INGEST |
+| A2 approval request | SE Reviewer | `ontology_check`, `review_document` | writes the request; then **ESAM's rules** (`esamkit/recommendation.py`) add RECOMMENDATION: INGEST / DO NOT INGEST, with what stops it |
 | **STOP** | **the SE** | `approve` / `reject` | **a person; nothing is ingested before this** |
 | A3 ingest | Researcher | `ingest_document` | the tool refuses without a recorded approval, and re-runs the ontology check first |
 | A4 verify | SE Reviewer | `verify_ingestion`, `health_report` | the tool: chunks stored, attached in the graph, test cases + VERIFIES links, search finds it, health before vs after; two results: Ingestion SUCCEEDED / FAILED and Health verification PASSED / BLOCKED |
+
+**The recommendation is decided by rules, not by the model.** After the agents finish, ESAM runs the ontology
+check and the document review again and applies the rules in `esamkit/recommendation.py`; the only model judgment
+it uses is the reviewer's MATCHES / STRICTER / WEAKER / UNCLEAR per test case (one `VERDICT TC-…: …` line each).
+It stops the ingest for: an ontology error; a test case WEAKER than its requirement; a requirement that is not a
+'shall', is in the wrong document, has an id of another document or is stated twice; a name the baseline lacks, a cited section that is gone, an interface the baseline
+says the document defines and it does not; an empty document. It does not stop it for requirements still
+untested, the data item description's missing headings, references to documents not ingested yet or a failed test
+in a test report, or software requirements with no system requirement above them (traced after the ingest with
+`traces suggest`; `ORPHANS_BLOCK` in `esamkit/recommendation.py` makes them stop it): those are listed for the SE. A review issue with no rule is listed for the SE to decide and
+stops the recommendation. The approval request ends with a **Recommendation** section saying all of this, and
+`state.json` keeps the decision (`decision`) and what the model would have said (`model_recommendation`).
 
 **After an approval there are two results, and they are reported apart.**
 

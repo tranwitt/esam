@@ -309,8 +309,10 @@ def review_one(path: Path, args) -> int:
     out = kickoff(crew, "review", wb, folder, ledger,
                   {"document": f"{entry['id']} ({entry.get('name', path.name)})", "run_id": run_id,
                    "request": f"review {entry['id']} for ingestion", "environment": profile["name"]})
-    m = re.search(r"RECOMMENDATION:\s*(DO NOT INGEST|INGEST)", out)
-    state.update(state="awaiting_approval", recommendation=m[1] if m else "none given")
+    if out.startswith("STOPPED:"):                      # the run's budget ran out before the review was done
+        state.update(state="awaiting_approval", recommendation="none given")
+    else:
+        out = _recommend(wb, folder, state, out)
     wb.save()
     (folder / "approval_request.md").write_text(out)
     print(f"\n{out}\n\nSTOPPED for SE approval. Read {folder / 'approval_request.md'}, then:\n"
@@ -340,6 +342,24 @@ def cmd_inbox(args) -> int:
              "above for each; fix the file, or review it alone with what it does not state: "
              "python -m crew.main review <file> --set id=... --set revision=... --set attached_to=..." if out["left"] else "."))
     return out["rc"]
+
+
+def _recommend(wb, folder: Path, state: dict, request: str) -> str:
+    """The recommendation, decided by rules (esamkit/recommendation.py) from the deterministic checks, which are
+    run again here so it does not depend on which tools the agents called. The model gives only the pass-criteria
+    verdicts of a test description. Returns the approval request with the recommendation added."""
+    from esamkit.intake import ontology_check, review_document
+    from esamkit.recommendation import decide, render, verdicts_from, without_model_recommendation
+
+    ontology = ontology_check(wb.onto, wb.s.baseline_yaml, state["entry"])
+    review = review_document(wb.document_text(), state["entry"], wb.graph, wb.s)
+    review_text = (folder / "a2_document_review.md").read_text() if (folder / "a2_document_review.md").exists() else ""
+    verdicts = verdicts_from(review_text, [c["id"] for c in review.get("test_cases") or []])
+    decision = decide(ontology, review, verdicts)
+    model_said = re.search(r"RECOMMENDATION\W*:\W*(DO NOT INGEST|INGEST)", request, re.I)
+    state.update(state="awaiting_approval", recommendation=decision["recommendation"], decision=decision,
+                 model_recommendation=model_said[1].upper() if model_said else None)
+    return without_model_recommendation(request) + "\n\n" + render(decision) + "\n"
 
 
 def cmd_runs(args) -> int:
