@@ -32,6 +32,8 @@ ESAM crew runner. (Full guide: crew/README.md.)
     # Admin commands: no agent, no model
     python -m crew.main graph status | reload | reset --yes
     python -m crew.main traces suggest | confirm REQ PARENT | reject REQ PARENT | decisions   # suggested traces
+    python -m crew.main tests suggest | confirm TC REQ | reject TC REQ | decisions          # suggested test links
+    python -m crew.main analyze [DOCUMENT]          # after an ingest: suggested links, gaps to write, draft briefs
     python -m crew.main baseline edit | show [ID] | check | standard | add <kind> "Name" ... | set ID ... | remove ID | undo | history
     python -m crew.main ontology edit | show | check | add <kind> ... | set attribute ... | remove <kind> ... | undo | history
     python -m crew.main ingest status | reload [--only ID ...] [--fresh] [--with-graph] | reset --yes
@@ -62,7 +64,7 @@ sys.path.insert(0, str(ROOT))
 from esamkit.environment import apply_telemetry, inspect, load_profile, resolve  # noqa: E402
 from esamkit.usage import UsageLedger  # noqa: E402
 
-from crew import baseline_admin, graph_admin, ingest_admin, ontology_admin, traces_admin  # noqa: E402
+from crew import analysis_admin, baseline_admin, graph_admin, ingest_admin, ontology_admin, traces_admin  # noqa: E402
 from crew.terminal_log import logged  # noqa: E402
 
 RUNS = ROOT / "work" / "runs"
@@ -190,7 +192,7 @@ def _stopped(crew, pipeline: str, wb, ledger: UsageLedger, t: float, error: Exce
                       f"crew:{pipeline}")
     ledger.record("run", duration_ms=round((time.perf_counter() - t) * 1000),
                   detail={"command": pipeline, "stopped": str(error), "budget": budget})
-    if wb is not None:
+    if wb is not None and wb.state.get("run_id"):         # a pipeline run: its state.json says it stopped
         wb.state["stopped"] = str(error)
         wb.save()
     # The command prints the returned answer, so only the budget is printed here.
@@ -341,11 +343,18 @@ def cmd_inbox(args) -> int:
 
 
 def cmd_runs(args) -> int:
-    rows = [json.loads((p / "state.json").read_text()) for p in sorted(RUNS.glob("*")) if (p / "state.json").exists()]
+    rows = []
+    for p in sorted(RUNS.glob("*")):
+        try:
+            s = json.loads((p / "state.json").read_text())
+        except (OSError, ValueError):
+            continue
+        if s.get("state"):                                   # a pipeline run (review, author); not an ask
+            rows.append({**s, "run_id": s.get("run_id") or p.name})
     if not rows:
         print("No pipeline runs yet.")
     for s in rows:
-        print(f"  {s['run_id']:<44} {s['state']:<20} {s.get('entry', {}).get('id', ''):<13} "
+        print(f"  {s['run_id']:<44} {s['state']:<20} {(s.get('entry') or {}).get('id', ''):<13} "
               f"recommendation: {s.get('recommendation', '-')}")
     return 0
 
@@ -391,10 +400,28 @@ def cmd_approve(args) -> int:
     _undo_a_failed_ingestion(wb, folder, state)
     lines = _verification_lines(state)
     (folder / "verification_report.md").write_text("```\n" + "\n".join(lines) + "\n```\n\n" + out)
+    # The document is in whether or not health passed (health may be blocked by findings older than this ingest).
+    analysis = _analyse_after_ingest(wb, folder, state) if state["state"] in INGESTED else ""
     wb.save()
     print(f"\n{out}\n\n" + "\n".join(lines) + f"\n\nRun {run_id}: {state['state'].replace('_', ' ')}. "
-          f"Report: {folder / 'verification_report.md'}")
+          f"Report: {folder / 'verification_report.md'}" + (f"\n{analysis}" if analysis else ""))
     return 0 if state["state"] == "verified" else 1
+
+
+INGESTED = ("verified", "ingested_health_blocked")
+
+
+def _analyse_after_ingest(wb, folder: Path, state: dict) -> str:
+    """The post-ingest analysis of the document just ingested (crew/analysis_admin.py), into the run folder.
+    It only reports, so a failure here never fails the approval: it is noted and the command can be run again."""
+    doc = state["entry"]["id"]
+    try:
+        result = analysis_admin.write_report(wb.graph.snapshot(), wb.emb.embed_documents, wb.s, folder / "analysis", doc)
+    except Exception as e:                                   # noqa: BLE001
+        state["analysis"] = {"error": f"{type(e).__name__}: {e}"}
+        return f"Post-ingest analysis failed ({type(e).__name__}: {e}). Run it again: python -m crew.main analyze {doc}"
+    state["analysis"] = {"report": str(folder / "analysis" / "analysis.md"), "briefs": [b["path"] for b in result["briefs"]]}
+    return analysis_admin.summary(result) + f"\nAnalysis: {folder / 'analysis' / 'analysis.md'}"
 
 
 def _undo_a_failed_ingestion(wb, folder: Path, state: dict) -> None:
@@ -451,6 +478,16 @@ def cmd_graph(args) -> int:
 def cmd_traces(args) -> int:
     """Suggested traces: list, confirm, reject (crew/traces_admin.py). No agent, no chat model."""
     return traces_admin.run(args)
+
+
+def cmd_tests(args) -> int:
+    """Suggested test links: list, confirm, reject (crew/traces_admin.py). No agent, no chat model."""
+    return traces_admin.run_tests(args)
+
+
+def cmd_analyze(args) -> int:
+    """Post-ingest analysis (crew/analysis_admin.py). No agent, no chat model."""
+    return analysis_admin.run(args)
 
 
 def cmd_baseline(args) -> int:
@@ -763,6 +800,10 @@ def main() -> None:
     graph_admin.add_arguments(g)
     tr = add("traces", cmd_traces, "suggested traces for requirements with no parent: suggest, confirm, reject, decisions")
     traces_admin.add_arguments(tr)
+    te = add("tests", cmd_tests, "suggested test links: test cases linked to nothing, untested requirements a test seems to check")
+    traces_admin.add_test_arguments(te)
+    an = add("analyze", cmd_analyze, "after an ingest: suggested test links and traces, gaps to write, draft briefs for software with no SRS")
+    analysis_admin.add_arguments(an)
     bl = add("baseline", cmd_baseline, "the vehicle baseline: show, check, add (vehicle, system, subsystem, function ...), remove")
     baseline_admin.add_arguments(bl)
     on = add("ontology", cmd_ontology, "the ontology: show, check, add / set / remove (values, attributes, document types, rules, words)")

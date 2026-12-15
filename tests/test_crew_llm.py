@@ -172,8 +172,8 @@ def test_a_stopped_run_is_recorded_and_says_so(tmp_path):
             self.rows.append((kind, kw))
 
     class Workbench:
-        def __init__(self):
-            self.state, self.saved = {}, 0
+        def __init__(self, state=None):
+            self.state, self.saved = state if state is not None else {"run_id": "r1", "state": "running"}, 0
 
         def save(self):
             self.saved += 1
@@ -192,3 +192,26 @@ def test_a_stopped_run_is_recorded_and_says_so(tmp_path):
     assert wb.state["stopped"].startswith("the run reached") and wb.saved == 1
     run = [kw for kind, kw in ledger.rows if kind == "run"][0]
     assert run["detail"]["stopped"].startswith("the run reached") and run["detail"]["budget"]["calls"] == 2
+
+    ask = Workbench(state={})                              # an ask run has no pipeline state: no state.json for it
+    main.kickoff(crew, "ask", ask, tmp_path, Ledger(), {})
+    assert ask.saved == 0 and "stopped" not in ask.state
+
+
+def test_runs_lists_pipeline_runs_and_skips_other_folders(tmp_path, monkeypatch, capsys):
+    import argparse
+    import json
+    from crew import main
+
+    (tmp_path / "20261214_174202_review_STD-BRK-001").mkdir()
+    (tmp_path / "20261214_174202_review_STD-BRK-001" / "state.json").write_text(json.dumps(
+        {"run_id": "20261214_174202_review_STD-BRK-001", "state": "awaiting_approval", "entry": {"id": "STD-BRK-001"}}))
+    (tmp_path / "20261210_120000_ask").mkdir()
+    (tmp_path / "20261210_120000_ask" / "state.json").write_text(json.dumps({"stopped": "the run reached its limit"}))
+    (tmp_path / "broken").mkdir()
+    (tmp_path / "broken" / "state.json").write_text("{")
+    monkeypatch.setattr(main, "RUNS", tmp_path)
+    assert main.cmd_runs(argparse.Namespace()) == 0
+    out = capsys.readouterr().out
+    assert "20261214_174202_review_STD-BRK-001" in out and "awaiting_approval" in out
+    assert "ask" not in out and "broken" not in out
