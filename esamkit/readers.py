@@ -36,7 +36,7 @@ from pathlib import Path
 
 from . import diagrams as _diagrams, office, proc
 from .config import Settings, settings as default_settings
-from .docmodel import Para, Picture, to_markdown
+from .docmodel import Picture, to_markdown
 
 TEXT = (".md", ".markdown", ".txt")
 WORD = (".docx", ".docm", ".doc", ".rtf", ".odt")
@@ -193,9 +193,13 @@ def _word(data: bytes, kind: str, s: Settings, figures: _Figures) -> tuple[str, 
                     return to_markdown(blocks, figures), "LibreOffice (.rtf to .docx), then the built-in .docx reader", more
                 except (RuntimeError, DocxError) as e:
                     notes.append(f"LibreOffice could not convert it ({e})")
-            blocks = [Para(runs=[(p, False)]) for p in rtf_text(data).split("\n") if p.strip()]
-            more, how = ["RTF read as text only (no headings, tables or pictures): install LibreOffice for a full "
-                         "conversion"], "built-in RTF text reader"
+            # Text only, so read it as a .txt is: its title (the line with the document's id) and numbered
+            # headings marked, or the header is not found and the document has no id.
+            text, marked = _rtf_structure(rtf_text(data))
+            return text, "built-in RTF text reader" + ("; its title and numbered headings marked as headings" if marked
+                                                        else ""), notes + [
+                "RTF read as text only: pictures are not read, and a table keeps only the text of its cells (no "
+                "merged cells or formatting). Install LibreOffice for a full conversion"]
     except (DocError, DocxError) as e:
         raise UnsupportedDocument(str(e)) from None
     figures.read_ahead(blocks)
@@ -288,6 +292,36 @@ _DOC_ID = re.compile(r"\b(?:ICD|SRS|SDD|SSDD|STD|STP|STR)-[A-Z0-9]+-\d{3}\b")
 _NUMBERED = re.compile(r"^(?P<n>\d{1,2}(?:\.\d{1,3}){0,5})\.?\s+(?P<title>[A-Z][^.!?:;|]{1,70})$")
 _HEADING_WORDS = re.compile(r"\b(shall|must|will|should|is|are)\b", re.I)
 _DOTS = re.compile(r"^\s*[•·▪◦‣○]\s+")
+
+
+def _rtf_structure(text: str) -> tuple[str, bool]:
+    """RTF read as text: its tables (rows of ' | '-separated cells, from rtf_text) as markdown tables, the rest
+    through plain_structure. A table is held aside while the rest is marked, which would split its rows."""
+    held: list[str] = []
+    out: list[str] = []
+    rows: list[str] = []
+
+    def table() -> None:
+        if not rows:
+            return
+        cells = [[c.strip() for c in r.rstrip().rstrip("|").split(" | ")] for r in rows]
+        n = max(map(len, cells))
+        lines = ["| " + " | ".join(c + [""] * (n - len(c))) + " |" for c in cells]
+        held.append("\n".join([lines[0], "|" + "---|" * n, *lines[1:]]))
+        out.append(f"ESAM-RTF-TABLE-{len(held) - 1}")
+        rows.clear()
+
+    for line in text.split("\n"):
+        if line.rstrip().endswith("|") and " | " in line:
+            rows.append(line)
+        else:
+            table()
+            out.append(line)
+    table()
+    marked_text, marked = plain_structure("\n".join(out))
+    for i, t in enumerate(held):
+        marked_text = marked_text.replace(f"ESAM-RTF-TABLE-{i}", "\n" + t + "\n", 1)
+    return re.sub(r"\n{3,}", "\n\n", marked_text), marked or bool(held)
 
 
 def plain_structure(text: str) -> tuple[str, bool]:
