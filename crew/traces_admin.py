@@ -104,6 +104,8 @@ def run(args, graph: GraphStore | None = None, s: Settings | None = None, embed=
         print(f"{res['decision'].capitalize()}: the best suggestion of {res['decided']} requirement(s) "
               f"({args.only or 'every document'}, score {args.min_score:.2f} or more), batch {res['batch']}, by {res['by']}.\n"
               f"To take the batch back: python -m crew.main traces undo-batch {res['batch']}")
+        if res.get("not_linked"):
+            print(f"{res['not_linked']} could not be linked and stay to decide: {res['not_linked_examples'][0]['why']}.")
         return 0
     if args.action == "undo-batch":
         if len(args.pair) != 1:

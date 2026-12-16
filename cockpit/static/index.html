@@ -1607,7 +1607,8 @@ async function decideShown(n) {
   bulkArmed = false; bulkMsg = `Confirming ${n}…`; renderTraces();
   try {
     const r = await post("api/traces/decide-many", { decision: "confirmed", by, document: traceView.document, min_score: traceView.min });
-    bulkMsg = `${r.decided} confirmed as batch ${r.batch}. It can be taken back whole under Batches.`;
+    bulkMsg = `${r.linked} confirmed and linked in the graph, as batch ${r.batch}. It can be taken back whole under Batches.`
+      + (r.not_linked ? ` ${r.not_linked} could not be linked and stay to decide: ${r.not_linked_examples[0].why}.` : "");
     await refreshTasks();
     if (watching) watch();
   } catch (e) { bulkMsg = e.message; renderTraces(); }
@@ -1666,7 +1667,7 @@ function renderTraces() {
       h("div.acts", {}, b.standing && !SNAPSHOT ? h("button.btn.small.danger", { type: "button", title: "Take every decision of this batch back: its links leave the graph again",
         on: { click: () => decideTrace(b, {}, "undo-batch", msg) } }, `Undo batch (${b.standing})`) : null, msg)); })));
   // The filter: a large baseline has more to decide than one page, so look at one document, the surest first.
-  if (!SNAPSHOT && (X.open > 0 || !traceDefault())) {
+  if (!SNAPSHOT && (X.open > 0 || !traceDefault() || bulkMsg)) {     // also when all are decided: it says what the batch did
     const docs = h("select", { id: "trace-doc", "aria-label": "Document", on: { change: (e) => { traceView.document = e.target.value; traceView.limit = 8; bulkArmed = false; bulkMsg = ""; refreshTasks(); } } },
       h("option", { value: "" }, `Every document (${X.open})`),
       ...(X.documents || []).map((d) => h("option", { value: d.document, selected: d.document === traceView.document }, `${d.document || "no document"} (${d.open})`)),

@@ -453,3 +453,63 @@ def test_the_decisions_file_is_read_once_per_change(tmp_path, monkeypatch):
     assert td.load(path)[0]["decision"] == td.CONFIRMED
     td.record(path, "SW-SRS-A-020", "SYS-SSDD-A-010", td.REJECTED, "ana")
     assert len(td.load(path)) == 2 and len(reads) == 2          # read again only because the file changed
+
+
+# ── A confirmation is only kept when its link is in the graph ──
+
+def test_a_confirmation_is_checked_against_the_graph(bench, monkeypatch):
+    graph, s = bench
+    trace_work.run_task({"min_score": 0.0}, graph, s, embed)
+    x = trace_work.saved()[0]
+    child, parent = x["requirement"], x["candidates"][0]["parent"]
+    got = trace_work.decide(graph, s, child, parent, td.CONFIRMED, "ana")
+    assert got["linked"] is True and link(graph, child, parent)
+    trace_work.undo(graph, s, child, parent, "ana")
+    # the rebuild does not make the link: the confirmation is not kept, and the caller is told
+    monkeypatch.setattr(trace_work, "_rebuild", lambda *a, **k: {"traces": 0})
+    with pytest.raises(ValueError, match=f"not linked: the rebuild of {x['document']} did not make the link from {child} to {parent}. The confirmation was not kept"):
+        trace_work.decide(graph, s, child, parent, td.CONFIRMED, "ana")
+    assert td.load(s.trace_decisions_yaml) == [] and trace_work.overview(s)["open"] == len(trace_work.saved())
+    assert len(td.undone(s.trace_decisions_yaml)) == 1               # only the undo above: a dropped confirmation leaves no record
+    # a rejection makes no link and needs none
+    assert trace_work.decide(graph, s, child, parent, td.REJECTED, "ana")["linked"] is False
+
+
+def test_a_requirement_whose_document_cannot_be_rebuilt_is_not_confirmed(bench):
+    graph, s = bench
+    trace_work.run_task({"min_score": 0.0}, graph, s, embed)
+    x = trace_work.saved()[0]
+    child, parent = x["requirement"], x["candidates"][0]["parent"]
+    before = graph.snapshot()
+    for document, why in (("SRS-GONE-001", "is not in the baseline"), (None, "does not say which document it is from")):
+        graph.vertices[child].props["source_artifact"] = document
+        with pytest.raises(ValueError, match=f"not linked: .*{why}.*Nothing was recorded"):
+            trace_work.decide(graph, s, child, parent, td.CONFIRMED, "ana")
+        assert td.load(s.trace_decisions_yaml) == [] and child in graph.vertices      # nothing recorded, nothing rebuilt away
+    graph.vertices[child].props["source_artifact"] = x["document"]
+    assert graph.snapshot() == before
+    gone = dataclasses.replace(s, documents_dir=s.documents_dir / "nowhere")
+    with pytest.raises(ValueError, match="not linked: the file of .* is not in nowhere/"):
+        trace_work.decide(graph, gone, child, parent, td.CONFIRMED, "ana")
+    assert child in graph.vertices
+
+
+def test_of_many_confirmed_only_the_linked_are_kept(bench, monkeypatch):
+    graph, s = bench
+    trace_work.run_task({"min_score": 0.0}, graph, s, embed)
+    found = trace_work.saved()
+    lost = found[0]
+    real = trace_work._in_graph
+    monkeypatch.setattr(trace_work, "_in_graph", lambda g: ({p for p in real(g)[0] if p[0] != lost["requirement"]}, real(g)[1]))
+    res = trace_work.decide_many(graph, s, td.CONFIRMED, "ana")
+    assert (res["decided"], res["linked"], res["not_linked"]) == (len(found) - 1, len(found) - 1, 1)
+    assert res["not_linked_examples"][0]["requirement"] == lost["requirement"] and "did not make the link" in res["not_linked_examples"][0]["why"]
+    kept = {d["requirement"] for d in td.load(s.trace_decisions_yaml)}
+    assert lost["requirement"] not in kept and len(kept) == len(found) - 1
+    o = trace_work.overview(s)
+    assert o["open"] == 1 and [y["requirement"] for y in o["suggestions"] if y["open"]] == [lost["requirement"]]   # still to decide
+    # the automatic run says so too
+    trace_work.undo_batch(graph, s, res["batch"], "ana")
+    out = trace_work.run_autolink_task({"level": "loose"}, graph, s, embed, by="ana")
+    assert out["result"]["linked"] == len(found) - 1 and "1 more passed the rule but could not be linked and were left undecided" in out["outcome"]
+    assert lost["requirement"] not in {d["requirement"] for d in td.load(s.trace_decisions_yaml)}

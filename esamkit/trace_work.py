@@ -140,10 +140,54 @@ def _rebuild(graph: GraphStore, s: Settings, document: str) -> dict:
                              decisions_path=s.trace_decisions_yaml)
 
 
+# A confirmation is only worth its link. The link is made by rebuilding the requirement's document, so it
+# is not made when the document cannot be rebuilt or no longer states the requirement. Each confirmation is
+# therefore checked against the graph afterwards, and one whose link is not there does not stand.
+
+def _cannot_rebuild(s: Settings, document: str | None, child: str) -> str:
+    """Why the document of `child` cannot be rebuilt, or "" when it can."""
+    if not document:
+        return f"{child} does not say which document it is from, so its traces cannot be rebuilt (reload the graph: python -m crew.main graph reload)"
+    entry = next((a for a in load_baseline(s.baseline_yaml).artifacts if a.get("id") == document), None)
+    if entry is None:
+        return f"{document}, the document of {child}, is not in the baseline"
+    if not entry.get("file") or not (s.documents_dir / entry["file"]).exists():
+        return f"the file of {document} ({entry.get('file') or 'none named'}) is not in {s.documents_dir.name}/"
+    return ""
+
+
+def _in_graph(graph: GraphStore) -> tuple[set, set]:
+    """(the TRACES_TO links, the requirements) the graph holds now."""
+    snap = graph.snapshot()
+    return ({(e["from_eid"], e["to_eid"]) for e in snap["edges"] if e["type"] == "TRACES_TO"},
+            {v["eid"] for v in snap["vertices"] if v["label"] == "Requirement"})
+
+
+def _why_not_linked(child: str, parent: str, document: str, there: set) -> str:
+    if child not in there:
+        return (f"{child} is not in the graph after {document} was rebuilt: the document as ingested no longer states it. "
+                "Ingest the document again, then make the suggestions again")
+    if parent not in there:
+        return f"{parent} is not in the graph (its document was removed or changed). Make the suggestions again"
+    return f"the rebuild of {document} did not make the link from {child} to {parent}"
+
+
+def _not_linked(graph: GraphStore, s: Settings, pairs: list, reqs: dict) -> list[dict]:
+    """Of the confirmed `pairs`, those whose link is not in the graph, each with why. Their decisions are dropped."""
+    links, there = _in_graph(graph)
+    missing = [{"requirement": c, "parent": p, "why": _why_not_linked(c, p, (reqs.get(c) or {}).get("source_artifact") or "its document", there)}
+               for c, p in pairs if (c, p) not in links]
+    if missing:
+        td.discard(s.trace_decisions_yaml, [(m["requirement"], m["parent"]) for m in missing])
+    return missing
+
+
 def decide(graph: GraphStore, s: Settings, child: str, parent: str, decision: str, by: str, note: str = "",
            requirements: dict | None = None, path: Path | None = None) -> dict:
     """Confirm or reject a trace from `child` to `parent`. Raises ValueError with the reason when it cannot
-    stand (not requirements, not a level apart). Returns the decision with what the rebuild found."""
+    stand (not requirements, not a level apart) or when a confirmed link could not be made in the graph: the
+    confirmation is then dropped, so a decision on file always has its link. Returns the decision with what
+    the rebuild found; `linked` is True for a confirmation (the link was seen in the graph)."""
     if decision not in (td.CONFIRMED, td.REJECTED):
         raise ValueError(f"decision must be {td.CONFIRMED} or {td.REJECTED}")
     if not (by or "").strip():
@@ -155,11 +199,16 @@ def decide(graph: GraphStore, s: Settings, child: str, parent: str, decision: st
     if level_above(reqs[child].get("level"), classification_rules()) != reqs[parent].get("level"):
         raise ValueError(f"{parent} ({reqs[parent].get('level')}) is not a level above {child} ({reqs[child].get('level')}): "
                          "a trace runs from a requirement to one a level above it")
+    document = reqs[child].get("source_artifact")
+    if decision == td.CONFIRMED and (why := _cannot_rebuild(s, document, child)):
+        raise ValueError(f"not linked: {why}. Nothing was recorded")
     score = next((c["score"] for c in (_by_requirement(path).get(child) or {}).get("candidates", []) if c["parent"] == parent), None)
     entry = td.record(s.trace_decisions_yaml, child, parent, decision, by.strip(), note.strip(), score)
-    document = reqs[child].get("source_artifact")
-    res = _rebuild(graph, s, document)
-    return {**entry, "document": document, "traces": res["traces"], "confirmed_by_se": res.get("traces_confirmed_by_se", 0)}
+    res = _rebuild(graph, s, document) if document else {"traces": None}
+    if decision == td.CONFIRMED and (missing := _not_linked(graph, s, [(child, parent)], reqs)):
+        raise ValueError(f"not linked: {missing[0]['why']}. The confirmation was not kept")
+    return {**entry, "document": document, "traces": res["traces"], "confirmed_by_se": res.get("traces_confirmed_by_se", 0),
+            "linked": decision == td.CONFIRMED}
 
 
 def undo(graph: GraphStore, s: Settings, child: str, parent: str, by: str = "", requirements: dict | None = None) -> dict:
@@ -268,6 +317,14 @@ def decide_many(graph: GraphStore, s: Settings, decision: str, by: str, note: st
             raise ValueError(f"{parent} is not a level above {child}: nothing was decided")
     if decision == td.CONFIRMED and len({c for c, _ in chosen}) != len(chosen) and pairs is None:
         raise ValueError("a requirement appears twice: nothing was decided")
+    skipped = []                                  # confirmations whose document cannot be rebuilt: left undecided
+    if decision == td.CONFIRMED:
+        why = {d: _cannot_rebuild(s, d, "a requirement") for d in {reqs[c].get("source_artifact") for c, _ in chosen}}
+        skipped = [{"requirement": c, "parent": p, "why": why[reqs[c].get("source_artifact")]} for c, p in chosen
+                   if why[reqs[c].get("source_artifact")]]
+        chosen = [(c, p) for c, p in chosen if not why[reqs[c].get("source_artifact")]]
+        if not chosen:
+            raise ValueError(f"not linked: {skipped[0]['why']}. Nothing was recorded")
     now = now or datetime.now(timezone.utc)
     batch = None if pairs is not None else "bulk-" + now.strftime("%Y%m%d-%H%M%S")
     where = f"{document or 'every document'}, score {min_score:.2f} or more"
@@ -279,8 +336,16 @@ def decide_many(graph: GraphStore, s: Settings, decision: str, by: str, note: st
     documents = sorted({reqs[c].get("source_artifact") for c, _ in chosen} - {None, ""})
     res = load_traceability(graph, load_baseline(s.baseline_yaml), s.documents_dir, only=set(documents),
                             decisions_path=s.trace_decisions_yaml) if decision == td.CONFIRMED and documents else {"traces": None}
-    return {"batch": batch, "decision": decision, "decided": len(chosen), "documents": documents, "traces": res["traces"],
-            "by": by.strip(), "at": now.isoformat(timespec="seconds")}
+    if decision == td.CONFIRMED:
+        failed = _not_linked(graph, s, chosen, reqs)                   # each link is seen in the graph, or does not stand
+        if len(failed) == len(chosen):
+            raise ValueError(f"not linked: {failed[0]['why']}. No confirmation was kept")
+        skipped += failed
+    gone = {(x["requirement"], x["parent"]) for x in skipped}
+    done = len([x for x in chosen if x not in gone])
+    return {"batch": batch, "decision": decision, "decided": done, "linked": done if decision == td.CONFIRMED else 0,
+            "not_linked": len(skipped), "not_linked_examples": skipped[:20],
+            "documents": documents, "traces": res["traces"], "by": by.strip(), "at": now.isoformat(timespec="seconds")}
 
 
 # ── Linking automatically ────────────────────────────────────────────────────
@@ -400,6 +465,9 @@ def auto_link(graph: GraphStore, s: Settings, embed, level: str | dict = "standa
     res = load_traceability(graph, load_baseline(s.baseline_yaml), s.documents_dir, only=set(out["documents"]),
                             decisions_path=s.trace_decisions_yaml)
     out["traces"] = res["traces"]
+    missing = _not_linked(graph, s, [(x["requirement"], x["parent"]) for x in links], reqs)      # each link is seen in the graph, or does not stand
+    out["not_linked"], out["not_linked_examples"] = len(missing), missing[:20]
+    out["linked"] -= len(missing)
     return out
 
 
@@ -448,6 +516,9 @@ def describe(res: dict) -> str:
     if res["dry_run"]:
         return (f"PREVIEW ({res['level']}): {res['linked']} of {res['untraced']} requirement(s){where} with no parent would be "
                 f"linked, {res['left']} left to decide.{checked} Nothing was linked.")
+    if res.get("not_linked"):
+        checked += (f" {res['not_linked']} more passed the rule but could not be linked and were left undecided "
+                    f"({res['not_linked_examples'][0]['why']}).")
     if not res["linked"]:
         return f"no requirement{where} was clear enough to link automatically ({res['level']}): {res['left']} left to decide.{checked}"
     return (f"{res['linked']} of {res['untraced']} requirement(s){where} with no parent linked automatically ({res['level']}), "

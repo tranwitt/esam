@@ -44,6 +44,11 @@ last preview, with how often the rule picked the stated parent on this baseline,
 `POST /api/traces/undo-batch` is the endpoint. `POST /api/traces/decide` and `/api/traces/undo` are the endpoints; `crew.main traces` does the same
 from the command line.
 
+A confirmation is checked: after the document's traces are rebuilt, the link has to be in the graph. If it is
+not (the document is not in the baseline, its file is missing, or it no longer states the requirement) the
+confirmation is not kept, the card comes back and says why. The same check runs on every link of a batch and
+of an automatic run; the ones that could not be linked stay to decide and are counted in the result.
+
 A card closes the moment you decide it: on **Confirm**, on **None of these** (rejects every candidate left), or when
 its last candidate is rejected. The server records the decision afterwards; if that fails the card comes back
 and says why. A rejected candidate leaves its card; it is in the list of every decision, where it can be undone.

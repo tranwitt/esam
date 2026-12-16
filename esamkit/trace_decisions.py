@@ -179,6 +179,17 @@ def remove(path: Path | str, requirement: str, parent: str, by: str = "", today:
     return was
 
 
+def discard(path: Path | str, pairs) -> int:
+    """Drop the decisions on these (requirement, parent) pairs without a record: for a confirmation whose link
+    could not be made, so that it never stood. Returns how many were dropped."""
+    gone = {(str(c), str(p)) for c, p in pairs}
+    held = load(path)
+    kept = [d for d in held if _is_test_link(d) or (d["requirement"], d["parent"]) not in gone]
+    if len(kept) != len(held):
+        _write(path, kept, undone(path))
+    return len(held) - len(kept)
+
+
 def remove_batch(path: Path | str, batch: str, by: str = "", today: str | None = None) -> list[dict]:
     """Take back every decision that still stands from a batch (an automatic run, or an SE's decision on many
     at once). A pair decided again since is no longer the batch's and is left alone. Returns the decisions taken back."""

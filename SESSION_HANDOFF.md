@@ -66,6 +66,10 @@ Branch `feature/word-diagrams-endpoint-failover` (not merged).
   `remembering(embed)`. CLI `traces confirm-all|reject-all`; `GET /api/tasks?trace_document&trace_min_score&
   trace_limit`, `POST /api/traces/decide-many`. Page: `traceView`, `traceGone` (card closes on click, comes back
   with the reason on failure), `kept()` details, `decideShown` (two clicks), "None of these".
+- **A confirmation always has its link**: `trace_work.decide` / `decide_many` / `auto_link` refuse a confirm whose
+  document cannot be rebuilt (`_cannot_rebuild`) and, after the rebuild, look for each link in the graph
+  (`_not_linked`); a missing one is dropped from the decisions (`td.discard`, no record) and reported (`ValueError`
+  for one, `not_linked` + examples for many).
 - **Suggested traces are a job with decisions and undo**: task kind `traces` (`tasks.KINDS`; payload `only`, `k`,
   `min_score`; worker handler `_suggest_traces` -> `esamkit/trace_work.run_task`). `esamkit/trace_work.py` is
   shared by the CLI (`crew/traces_admin.py`, new `traces undo`), the worker and the Cockpit: `make_suggestions`,
