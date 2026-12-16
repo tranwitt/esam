@@ -177,6 +177,10 @@ def tasks_payload(dsn: str, trace_document: str = "", trace_min_score: float = 0
     try:
         from esamkit.tasks import TaskQueue
         out["tasks"] = TaskQueue(dsn).list(limit=50)
+        from esamkit import task_output
+        for t in out["tasks"]:                      # what a task said while it ran: how much, and the latest line
+            if t["kind"] in ("traces", "autolink") and t["status"] != "queued":
+                t["output"] = task_output.summary(t["id"])
         out["queue"] = "ok"
     except Exception as e:  # no database: runs still show
         out["queue"] = f"{type(e).__name__}: {e}"
@@ -376,7 +380,17 @@ def clear_tasks(older_than_days: float | None = Body(None), reset_numbers: bool 
     out = {"removed": q.clear(older_than_days=older_than_days)}
     if reset_numbers:
         out["numbers"] = q.reset_numbers()
+    from esamkit.tasks import forget_output
+    forget_output(q)
     return out
+
+
+@app.get("/api/tasks/{task_id}/output")
+def task_output_api(task_id: int, after: int = Query(0)) -> dict:
+    """What the task has said so far, from line `after` on: each stage and each link of a traces or autolink
+    task, written by the worker as it goes. Ask again with the returned `after` to follow a running task."""
+    from esamkit import task_output
+    return task_output.read(task_id, after=max(0, after))
 
 
 @app.post("/api/runs/{run_id}/reject")

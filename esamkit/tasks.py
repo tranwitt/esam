@@ -182,7 +182,18 @@ def clear_history(queue, status: str | None = None, older_than_days: float | Non
             "work/runs/, are untouched.")
     if reset_numbers:
         text += " " + numbering_line(queue.reset_numbers())
+    forget_output(queue)
     return text, 0
+
+
+def forget_output(queue) -> None:
+    """Drop the kept output (esamkit/task_output.py) of tasks that are no longer in the list, so that a task
+    that later gets the same number does not show it."""
+    from . import task_output
+    try:
+        task_output.prune({t["id"] for t in queue.list(limit=100000)})
+    except Exception:  # noqa: BLE001  tidying up never fails a clear
+        pass
 
 
 def worker_name() -> str:

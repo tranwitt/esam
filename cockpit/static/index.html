@@ -359,6 +359,11 @@ footer { color: var(--ink-2); font-size: 12px; }
 .msg.bad { color: var(--crit); }
 .msg.good { color: var(--ok); }
 .outcome { max-width: 46ch; min-width: 24ch; overflow-wrap: anywhere; }
+.outcome .now { color: var(--muted, #5b6673); font-size: 12px; margin-top: 2px; }
+button.linkish { background: none; border: 0; padding: 0; color: var(--accent); cursor: pointer; font: inherit; text-decoration: underline; }
+tr.output-row td { padding-top: 0; max-width: 0; }       /* max-width 0: a long line scrolls inside the box, it does not widen the table */
+pre.task-output { margin: 0; max-height: 320px; overflow: auto; background: #0f1720; color: #e6edf3; padding: 10px 12px; border-radius: 6px;
+  font: 12px/1.5 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; white-space: pre; }
 .cmd { font-family: var(--f-mono); font-size: 12px; background: var(--paper); border: 1px solid var(--rule); border-radius: 4px; padding: 6px 8px;
        overflow-x: auto; white-space: nowrap; }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
@@ -1763,6 +1768,31 @@ function decisionCard(r, pending) {
         h("button.btn.danger", { type: "button", on: { click: () => act("reject") } }, "Reject"), msg)]);
 }
 
+// The output of a traces or autolink task (esamkit/task_output.py): each stage and each link, as the worker
+// writes it. An open one is read on from where it was each time the task list is refreshed (every 5 s while
+// a task runs), and stays at its end unless the reader has scrolled up.
+const outputOpen = new Set(), outputSeen = new Map();      // task id -> { lines, after }
+async function followOutput(id) {
+  const seen = outputSeen.get(id) || { lines: [], after: 0, busy: false };
+  outputSeen.set(id, seen);
+  if (seen.busy) return;
+  seen.busy = true;
+  try {
+    for (let n = 0; n < 20; n++) {
+      const r = await fetch(`api/tasks/${id}/output?after=${seen.after}`);
+      if (!r.ok) break;
+      const got = await r.json();
+      if (got.total < seen.after) { seen.lines = []; seen.after = 0; continue; }   // the task number was used again: start over
+      seen.lines.push(...got.lines); seen.after = got.after;
+      if (!got.more) break;
+    }
+  } catch { /* the next refresh tries again */ } finally { seen.busy = false; }
+  const pre = document.querySelector(`pre[data-task-output="${id}"]`);
+  if (!pre) return;
+  const atEnd = pre.scrollTop + pre.clientHeight >= pre.scrollHeight - 8 || !pre.textContent;
+  pre.textContent = seen.lines.join("\n") || "No output yet.";
+  if (atEnd) pre.scrollTop = pre.scrollHeight;
+}
 function renderTasks() {
   const T = TASKS;
   const banner = $("#tasks-banner");
@@ -1792,7 +1822,7 @@ function renderTasks() {
   renderTraces();
   $("#task-table").replaceChildren(
     h("thead", {}, h("tr", {}, ...["#", "Status", "Task", "", "Added", "Outcome", ""].map((c) => h("th", {}, c)))),
-    h("tbody", {}, T.tasks.length ? T.tasks.map((t) => h("tr", {},
+    h("tbody", {}, T.tasks.length ? T.tasks.flatMap((t) => [h("tr", { "data-task": t.id },
       h("td.mono", {}, t.id), h("td", {}, st(t.status)),
       h("td", {}, h("div.who", {}, h("strong", {}, KIND_NAME[t.kind] || t.kind), h("small", { title: what(t) }, fit(String(what(t)), 60))),
         t.kind === "approve" && (t.payload.note || t.payload.against_recommendation) ? h("div.reason", {},
@@ -1800,10 +1830,19 @@ function renderTasks() {
       h("td", {}, t.priority ? h("span.chip", { title: "priority" }, "P" + t.priority) : ""),
       h("td", {}, h("div.who", {}, stamp(t.created_at), h("small", {}, "by " + (t.created_by || "—")))),
       h("td.outcome", {}, t.outcome || (t.status === "running" ? `running on ${t.worker}` : ""),
-        hasLog(t.run_id) && !SNAPSHOT ? [" ", h("a", { href: runHref(t.run_id, "terminal.html"), target: "_blank", rel: "noopener" }, "log")] : null),
+        hasLog(t.run_id) && !SNAPSHOT ? [" ", h("a", { href: runHref(t.run_id, "terminal.html"), target: "_blank", rel: "noopener" }, "log")] : null,
+        // a traces or autolink task says what it is doing: the latest line while it runs, all of it on request
+        t.output && t.status === "running" ? h("div.now.mono", { title: "the latest line of its output" }, t.output.last) : null,
+        t.output && !SNAPSHOT ? [" ", h("button.linkish", { type: "button", "data-output": t.id, "aria-expanded": String(outputOpen.has(t.id)),
+          on: { click: () => { outputOpen.has(t.id) ? outputOpen.delete(t.id) : outputOpen.add(t.id); renderTasks(); } } },
+          `${outputOpen.has(t.id) ? "hide" : "show"} output (${t.output.lines} line${t.output.lines === 1 ? "" : "s"})`)] : null),
       h("td", {}, t.status === "queued" && !SNAPSHOT ? h("button.btn", { type: "button", on: { click: async () => {
-        try { await post(`api/tasks/${t.id}/cancel`, {}); refreshTasks(); } catch (e) { alertRow(e); } } } }, "Cancel") : "")))
+        try { await post(`api/tasks/${t.id}/cancel`, {}); refreshTasks(); } catch (e) { alertRow(e); } } } }, "Cancel") : "")),
+      t.output && outputOpen.has(t.id) && !SNAPSHOT ? h("tr.output-row", {}, h("td", { colspan: 7 },
+        h("pre.task-output", { "data-task-output": t.id, tabindex: "0", "aria-label": `Output of task ${t.id}` }, (outputSeen.get(t.id)?.lines || []).join("\n")))) : null].filter(Boolean))
       : [h("tr", {}, h("td", { colspan: 7 }, h("span.note", {}, "No tasks yet. Add one on the right.")))]));
+  for (const id of [...outputOpen]) if (!T.tasks.some((t) => t.id === id && t.output)) { outputOpen.delete(id); outputSeen.delete(id); }
+  outputOpen.forEach(followOutput);
 
   // Clear the history: finished tasks only, after a second click.
   const finished = T.tasks.filter((t) => ["done", "failed", "cancelled"].includes(t.status)).length;

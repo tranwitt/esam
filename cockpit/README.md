@@ -44,6 +44,13 @@ last preview, with how often the rule picked the stated parent on this baseline,
 `POST /api/traces/undo-batch` is the endpoint. `POST /api/traces/decide` and `/api/traces/undo` are the endpoints; `crew.main traces` does the same
 from the command line.
 
+**What a task is doing.** A "Suggest traces" or "Link requirements automatically" task says each stage and each
+link while the worker runs it, the same lines `crew.main traces` prints. In the task list the row shows the
+latest line while it runs, and **show output** opens all of it; an open output follows the task by itself and is
+kept after the task has finished. The worker writes it to `work/tasks/<task>.log` (and to its own terminal);
+`GET /api/tasks/{id}/output?after=N` is the endpoint. Clearing the task list removes the output of the tasks
+it removes.
+
 A confirmation is checked: after the document's traces are rebuilt, the link has to be in the graph. If it is
 not (the document is not in the baseline, its file is missing, or it no longer states the requirement) the
 confirmation is not kept, the card comes back and says why. The same check runs on every link of a batch and

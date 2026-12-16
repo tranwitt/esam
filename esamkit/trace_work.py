@@ -141,30 +141,36 @@ def link_and_refresh(graph: GraphStore, s: Settings, embed, level: str = "standa
     return res
 
 
-def run_autolink_task(payload: dict, graph: GraphStore, s: Settings, embed, by: str = "") -> dict:
-    """What a worker does for an `autolink` task. `payload`: {"only", "level", "preview": bool}."""
+def run_autolink_task(payload: dict, graph: GraphStore, s: Settings, embed, by: str = "", say=None) -> dict:
+    """What a worker does for an `autolink` task. `payload`: {"only", "level", "preview": bool}.
+    `say(text)`: told each stage and each link while it runs (the task's output in the Cockpit)."""
     reqs = requirements_in(graph)
     if not reqs:
         return {"ok": False, "run_id": "", "outcome": "the graph holds no requirements: python -m crew.main graph reload", "result": {}}
     res = link_and_refresh(graph, s, embed, payload.get("level") or "standard", payload.get("only") or None, by,
-                           dry_run=bool(payload.get("preview")), requirements=reqs)
+                           dry_run=bool(payload.get("preview")), requirements=reqs, say=say)
+    if say:
+        say(describe(res))
     return {"ok": True, "run_id": "", "outcome": describe(res),
             "result": {k: res[k] for k in ("batch", "level", "untraced", "linked", "left", "measured", "only", "dry_run")}}
 
 
-def run_task(payload: dict, graph: GraphStore, s: Settings, embed, path: Path | None = None) -> dict:
+def run_task(payload: dict, graph: GraphStore, s: Settings, embed, path: Path | None = None, say=None) -> dict:
     """What a worker does for a `traces` task: make the suggestions, and say in one line what an SE does next.
-    Returns the task's outcome ({"ok", "run_id", "outcome", "result"}). No agent, no chat model, no run folder."""
+    Returns the task's outcome ({"ok", "run_id", "outcome", "result"}). No agent, no chat model, no run folder.
+    `say(text)`: told each stage and each suggestion while it runs (the task's output in the Cockpit)."""
     reqs = requirements_in(graph)
     only = payload.get("only") or None
     if not reqs:
         return {"ok": False, "run_id": "", "outcome": "the graph holds no requirements: python -m crew.main graph reload", "result": {}}
-    found = make_suggestions(graph, s, embed, k=int(payload.get("k") or 3), min_score=float(payload.get("min_score") or 0.3),
-                             only=only, requirements=reqs, path=path)
+    found = make_suggestions(graph, s, remembering(embed, say) if say else embed, k=int(payload.get("k") or 3),
+                             min_score=float(payload.get("min_score") or 0.3), only=only, requirements=reqs, path=path, say=say)
     n, where = sum(len(x["candidates"]) for x in found), f" in {only}" if only else ""
     line = (f"{len(found)} requirement(s){where} with no parent have suggestions ({n} candidates): confirm or reject them in the "
             "Cockpit (Tasks, Suggested traces) or with crew.main traces" if found
             else f"no suggestions{where}: every requirement that needs a parent has one, or no candidate is close enough")
+    if say:
+        say(line)
     return {"ok": True, "run_id": "", "outcome": line, "result": {"requirements": len(found), "candidates": n, "only": only or ""}}
 
 

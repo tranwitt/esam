@@ -70,6 +70,10 @@ Branch `feature/word-diagrams-endpoint-failover` (not merged).
   document cannot be rebuilt (`_cannot_rebuild`) and, after the rebuild, look for each link in the graph
   (`_not_linked`); a missing one is dropped from the decisions (`td.discard`, no record) and reported (`ValueError`
   for one, `not_linked` + examples for many).
+- **Running output**: `say=` through `suggest` / `make_suggestions` / `auto_link` / `decide_many` /
+  `link_and_refresh` / `run_task` / `run_autolink_task`; CLI prints it (`--quiet` off); a worker writes it with
+  `esamkit/task_output.py` (`work/tasks/<id>.log`, `writer/read/summary/prune`), Cockpit `t.output`,
+  `GET /api/tasks/{id}/output`, page `outputOpen` / `followOutput`.
 - **Suggested traces are a job with decisions and undo**: task kind `traces` (`tasks.KINDS`; payload `only`, `k`,
   `min_score`; worker handler `_suggest_traces` -> `esamkit/trace_work.run_task`). `esamkit/trace_work.py` is
   shared by the CLI (`crew/traces_admin.py`, new `traces undo`), the worker and the Cockpit: `make_suggestions`,

@@ -710,9 +710,12 @@ def _suggest_traces(task: dict, auto: bool = False) -> dict:
     from esamkit.factory import get_embedder, get_graph_store
     s = settings_for(load_profile(task["environment"] or None))
     graph, embed = get_graph_store(s), get_embedder(s).embed_documents
+    # Each stage and each link, as it happens: kept for the Cockpit (the task's "output") and shown by the worker.
+    from esamkit import task_output
+    say = task_output.writer(task["id"], also=lambda text: print(text, flush=True))
     if auto:
-        return trace_work.run_autolink_task(task["payload"], graph, s, embed, by=task["created_by"])
-    return trace_work.run_task(task["payload"], graph, s, embed)
+        return trace_work.run_autolink_task(task["payload"], graph, s, embed, by=task["created_by"], say=say)
+    return trace_work.run_task(task["payload"], graph, s, embed, say=say)
 
 
 def cmd_tasks(args) -> int:
