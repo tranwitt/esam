@@ -75,26 +75,47 @@ def saved(path: Path | None = None) -> list[dict]:
         return []
 
 
-def remembering(embed):
+_EMBED_AT_A_TIME = 256
+
+
+def remembering(embed, say=None):
     """`embed`, asked for each text once only. An automatic run ranks the same requirements three times
-    (to link, to check the rule, to refresh the suggestions); the model is the slow part."""
+    (to link, to check the rule, to refresh the suggestions); the model is the slow part.
+    With `say`, the texts go to the model a few hundred at a time and each step is reported."""
     known: dict[str, object] = {}
 
     def once(texts):
         new = list(dict.fromkeys(t for t in texts if t not in known))
-        if new:
-            known.update(zip(new, embed(new)))
+        step = _EMBED_AT_A_TIME if say else max(1, len(new))
+        for at in range(0, len(new), step):
+            part = new[at:at + step]
+            known.update(zip(part, embed(part)))
+            if say and len(new) > step:
+                say(f"  embedded {min(at + step, len(new))} of {len(new)}")
         return [known[t] for t in texts]
     return once
 
 
+def _line(what: str, x: dict, c: dict | None = None) -> str:
+    """One link on one line, for the output of a run: "  link  SW-SRS-BRK-020 -> SYS-SSDD-SUSP-044  0.82 ..."."""
+    c = c or x
+    more = len(x.get("candidates") or []) - 1
+    tail = (f"  (+{c['margin']:.2f} ahead)" if "margin" in c else "") + ("  " + "; ".join(c["evidence"]) if c.get("evidence") else "") \
+        + (f"  (and {more} more candidate{'s' if more != 1 else ''})" if more > 0 else "")
+    return f"  {what:<8} {x['requirement']} -> {c['parent']}  {c['score']:.2f}{tail}"
+
+
 def make_suggestions(graph: GraphStore, s: Settings, embed, k: int = 3, min_score: float = 0.3, only: str | None = None,
-                     requirements: dict | None = None, path: Path | None = None) -> list[dict]:
-    """Rank the candidates and save them. `only`: the requirements of one document. Returns the suggestions."""
+                     requirements: dict | None = None, path: Path | None = None, say=None) -> list[dict]:
+    """Rank the candidates and save them. `only`: the requirements of one document. Returns the suggestions.
+    `say(text)`: told each stage and each suggestion as it is found, to show the work while it runs."""
     path = path or SUGGESTIONS
     from .trace_suggestions import suggest
     reqs = requirements if requirements is not None else requirements_in(graph)
-    found = suggest(reqs, embed, rejected=td.pairs(td.load(s.trace_decisions_yaml), td.REJECTED), k=k, min_score=min_score)
+    shown = (lambda x: say(_line("suggest", x, x["candidates"][0]))
+             if not only or reqs[x["requirement"]].get("source_artifact") == only else None) if say else None
+    found = suggest(reqs, embed, rejected=td.pairs(td.load(s.trace_decisions_yaml), td.REJECTED), k=k, min_score=min_score,
+                    say=say, on_found=shown)
     if only:
         found = [x for x in found if reqs[x["requirement"]].get("source_artifact") == only]
     for x in found:
@@ -106,15 +127,17 @@ def make_suggestions(graph: GraphStore, s: Settings, embed, k: int = 3, min_scor
 
 
 def link_and_refresh(graph: GraphStore, s: Settings, embed, level: str = "standard", only: str | None = None, by: str = "",
-                     dry_run: bool = False, requirements: dict | None = None, path: Path | None = None) -> dict:
+                     dry_run: bool = False, requirements: dict | None = None, path: Path | None = None, say=None) -> dict:
     """An automatic run, whole: link the clear cases (auto_link), then make the suggestions again so that what
     is saved is what an SE still has to decide. The command line and a worker's `autolink` task both do exactly
     this, so the two leave the same links and the same suggestions. A preview (`dry_run`) changes neither.
     Returns auto_link's result, with `suggestions`: how many requirements are left with a suggestion."""
-    embed = remembering(embed)
-    res = auto_link(graph, s, embed, level, only, by, dry_run=dry_run, requirements=requirements)
+    embed = remembering(embed, say)
+    res = auto_link(graph, s, embed, level, only, by, dry_run=dry_run, requirements=requirements, say=say)
     if not res["dry_run"]:
-        res["suggestions"] = len(make_suggestions(graph, s, embed, only=only, path=path))    # from the graph as it is now
+        if say:
+            say("Making the suggestions again for what is left to decide...")
+        res["suggestions"] = len(make_suggestions(graph, s, embed, only=only, path=path, say=say))    # from the graph as it is now
     return res
 
 
@@ -190,6 +213,12 @@ def _not_linked(graph: GraphStore, s: Settings, pairs: list, reqs: dict) -> list
     if missing:
         td.discard(s.trace_decisions_yaml, [(m["requirement"], m["parent"]) for m in missing])
     return missing
+
+
+def _say_made(say, asked: int, failed: list[dict]) -> None:
+    for m in failed:
+        say(f"  NOT made {m['requirement']} -> {m['parent']}: {m['why']}")
+    say(f"Checked in the graph: {asked - len(failed)} of {asked} link(s) made" + (f", {len(failed)} not made and left undecided." if failed else "."))
 
 
 def decide(graph: GraphStore, s: Settings, child: str, parent: str, decision: str, by: str, note: str = "",
@@ -301,7 +330,7 @@ def overview(s: Settings, path: Path | None = None, document: str = "", min_scor
 
 def decide_many(graph: GraphStore, s: Settings, decision: str, by: str, note: str = "", document: str = "",
                 min_score: float = 0.0, pairs: list | None = None, requirements: dict | None = None,
-                path: Path | None = None, now: datetime | None = None) -> dict:
+                path: Path | None = None, now: datetime | None = None, say=None) -> dict:
     """Decide many suggested traces at once, for a baseline with more than an SE can decide one by one.
     Without `pairs`: the best undecided candidate of every open suggestion of `document` scoring `min_score`
     or more (what the Cockpit shows under that filter). They are recorded as one batch, which can be taken
@@ -339,15 +368,23 @@ def decide_many(graph: GraphStore, s: Settings, decision: str, by: str, note: st
     batch = None if pairs is not None else "bulk-" + now.strftime("%Y%m%d-%H%M%S")
     where = f"{document or 'every document'}, score {min_score:.2f} or more"
     score = lambda c, p: next((x["score"] for x in (index.get(c) or {}).get("candidates", []) if x["parent"] == p), None)  # noqa: E731
+    say = say or (lambda text: None)
+    for c, p in chosen:
+        say(_line("confirm" if decision == td.CONFIRMED else "reject", {"requirement": c, "parent": p, "score": score(c, p) or 0.0}))
+    say(f"Recording {len(chosen)} decision(s)" + (f" as batch {batch}" if batch else "") + "...")
     td.record_many(s.trace_decisions_yaml, [
         {"requirement": c, "parent": p, "decision": decision, "by": by.strip(), "score": score(c, p),
          "note": note.strip() or (f"{decision} with {len(chosen) - 1} others ({where})" if batch else ""),
          **({"batch": batch, "origin": "bulk"} if batch else {})} for c, p in chosen], today=now.date().isoformat())
     documents = sorted({reqs[c].get("source_artifact") for c, _ in chosen} - {None, ""})
+    if decision == td.CONFIRMED and documents:
+        say(f"Making the links: rebuilding the traces of {len(documents)} document(s) in the graph ({', '.join(documents[:8])}"
+            + (", ..." if len(documents) > 8 else "") + ")...")
     res = load_traceability(graph, load_baseline(s.baseline_yaml), s.documents_dir, only=set(documents),
                             decisions_path=s.trace_decisions_yaml) if decision == td.CONFIRMED and documents else {"traces": None}
     if decision == td.CONFIRMED:
         failed = _not_linked(graph, s, chosen, reqs)                   # each link is seen in the graph, or does not stand
+        _say_made(say, len(chosen), failed)
         if len(failed) == len(chosen):
             raise ValueError(f"not linked: {failed[0]['why']}. No confirmation was kept")
         skipped += failed
@@ -411,9 +448,9 @@ def pick(found: list[dict], rule: dict, reqs: dict | None = None, above: dict | 
     return links, rest
 
 
-def _ranked(reqs: dict, s: Settings, embed, only: str | None, rejected: set) -> list[dict]:
+def _ranked(reqs: dict, s: Settings, embed, only: str | None, rejected: set, say=None) -> list[dict]:
     from .trace_suggestions import suggest
-    found = suggest(reqs, embed, rejected=rejected, k=2, min_score=0.0)
+    found = suggest(reqs, embed, rejected=rejected, k=2, min_score=0.0, say=say)
     for x in found:
         x["document"] = reqs[x["requirement"]].get("source_artifact", "")
     return [x for x in found if not only or x["document"] == only]
@@ -443,16 +480,23 @@ def measure(reqs: dict, embed, rule: dict, above: dict | None = None) -> dict:
 
 
 def auto_link(graph: GraphStore, s: Settings, embed, level: str | dict = "standard", only: str | None = None, by: str = "",
-              dry_run: bool = False, requirements: dict | None = None, now: datetime | None = None) -> dict:
+              dry_run: bool = False, requirements: dict | None = None, now: datetime | None = None, say=None) -> dict:
     """Link the clear cases: for every requirement with no parent, its best candidate when it passes the rule.
     `dry_run`: say what would be linked and write nothing but the preview file. Otherwise the links are
     recorded as one batch (confirmed, origin auto) and the graph is rebuilt for the documents concerned.
-    Returns {"batch", "level", "rule", "untraced", "linked", "left", "links", "measured", "documents"}."""
+    Returns {"batch", "level", "rule", "untraced", "linked", "left", "links", "measured", "documents"}.
+    `say(text)`: told each stage and each link, as it is chosen and when it is made, to show the work while it runs."""
     name, rule = rule_of(level)
+    say = say or (lambda text: None)
     reqs = requirements if requirements is not None else requirements_in(graph)
-    found = _ranked(reqs, s, embed, only, td.pairs(td.load(s.trace_decisions_yaml), td.REJECTED))
+    found = _ranked(reqs, s, embed, only, td.pairs(td.load(s.trace_decisions_yaml), td.REJECTED), say)
     above = branches(graph)
+    say(f"Choosing among {len(found)} requirement(s) with no parent" + (f" in {only}" if only else "") + f" (rule: {name})...")
     links, rest = pick(found, rule, reqs, above)
+    for x in links:
+        say(_line("would link" if dry_run else "link", x))
+    say(f"{len(links)} pass the rule; {len(rest)} are left for an SE to decide.")
+    say("Checking the rule against the parents the documents state...")
     now = now or datetime.now(timezone.utc)
     out = {"batch": None, "level": name, "rule": rule, "only": only or "", "untraced": len(found), "linked": len(links),
            "left": len(rest), "links": links, "left_examples": rest[:20], "measured": measure(reqs, embed, rule, above),
@@ -467,15 +511,19 @@ def auto_link(graph: GraphStore, s: Settings, embed, level: str | dict = "standa
     if not (by or "").strip():
         raise ValueError("say who starts the automatic linking: the batch is recorded under that name")
     out["batch"] = batch = "auto-" + now.strftime("%Y%m%d-%H%M%S")
+    say(f"Recording {len(links)} link(s) as batch {batch}...")
     td.record_many(s.trace_decisions_yaml, [
         {"requirement": x["requirement"], "parent": x["parent"], "decision": td.CONFIRMED, "by": by.strip(), "score": x["score"],
          "note": f"linked automatically ({name}): score {x['score']:.2f}, {x['margin']:.2f} ahead of the next"
                  + (f"; {'; '.join(x['evidence'])}" if x["evidence"] else ""),
          "origin": "auto", "batch": batch, "rule": name} for x in links], today=now.date().isoformat())
+    say(f"Making the links: rebuilding the traces of {len(out['documents'])} document(s) in the graph ({', '.join(out['documents'][:8])}"
+        + (", ..." if len(out["documents"]) > 8 else "") + ")...")
     res = load_traceability(graph, load_baseline(s.baseline_yaml), s.documents_dir, only=set(out["documents"]),
                             decisions_path=s.trace_decisions_yaml)
     out["traces"] = res["traces"]
     missing = _not_linked(graph, s, [(x["requirement"], x["parent"]) for x in links], reqs)      # each link is seen in the graph, or does not stand
+    _say_made(say, len(links), missing)
     out["not_linked"], out["not_linked_examples"] = len(missing), missing[:20]
     out["linked"] -= len(missing)
     return out

@@ -16,7 +16,8 @@ No agent, no chat model.
     python -m crew.main traces decisions                     # every decision so far
     python -m crew.main tasks add traces [SRS-BRK-001]       # the same suggestions as a task for a worker;
                                                              # decide them in the Cockpit (Tasks tab)
-    (each takes --env <profile> and --by <who>)
+    (each takes --env <profile> and --by <who>; suggest, autolink and confirm-all show each link while they
+     work, --quiet shows the result only)
 
 `suggest` reads the requirements from the graph and ranks candidates with the
 local embedding model (esamkit/trace_suggestions.py). It writes nothing but
@@ -70,6 +71,8 @@ def add_arguments(p: argparse.ArgumentParser) -> None:
     p.add_argument("--level", choices=["strict", "standard", "loose"], default="standard",
                    help="autolink: how sure a candidate has to be (default standard)")
     p.add_argument("--dry-run", action="store_true", help="autolink: say what would be linked; link nothing")
+    p.add_argument("--quiet", action="store_true",
+                   help="suggest/autolink/confirm-all: do not show each link while the command works, only the result")
 
 
 def run(args, graph: GraphStore | None = None, s: Settings | None = None, embed=None) -> int:
@@ -97,7 +100,8 @@ def run(args, graph: GraphStore | None = None, s: Settings | None = None, embed=
     if args.action in ("confirm-all", "reject-all"):
         try:
             res = trace_work.decide_many(graph, s, td.CONFIRMED if args.action == "confirm-all" else td.REJECTED, args.by, args.note,
-                                         document=args.only or "", min_score=args.min_score, requirements=reqs, path=SUGGESTIONS)
+                                         document=args.only or "", min_score=args.min_score, requirements=reqs, path=SUGGESTIONS,
+                                         say=_say(args))
         except ValueError as e:
             print(str(e))
             return 1
@@ -122,9 +126,17 @@ def run(args, graph: GraphStore | None = None, s: Settings | None = None, embed=
     return _decide(args, reqs, graph, s)
 
 
+def _say(args):
+    """Where a run shows its work as it goes: the terminal, at once (None with --quiet)."""
+    return None if getattr(args, "quiet", False) else (lambda text: print(text, flush=True))
+
+
 def _suggest(args, reqs: dict, s: Settings, embed) -> int:
-    found = trace_work.make_suggestions(None, s, embed, k=args.k, min_score=args.min_score, only=args.only, requirements=reqs,
-                                        path=SUGGESTIONS)
+    say = _say(args)
+    found = trace_work.make_suggestions(None, s, trace_work.remembering(embed, say), k=args.k, min_score=args.min_score, only=args.only,
+                                        requirements=reqs, path=SUGGESTIONS, say=say)
+    if say:
+        print()
     if not found:
         print("No suggestions: every requirement that needs a parent has one, or no candidate scores "
               f"{args.min_score} or more.")
@@ -173,16 +185,20 @@ def _decide(args, reqs: dict, graph: GraphStore, s: Settings) -> int:
 
 def _autolink(args, reqs: dict, graph: GraphStore, s: Settings, embed) -> int:
     # The same run a worker does for the Cockpit's "Link requirements automatically" task.
+    say = _say(args)
+    name, rule = trace_work.rule_of(args.level)
+    print(f"Rule ({name}): score at least {rule['score']:.2f}, at least {rule['margin']:.2f} ahead of the next candidate"
+          + (", and a shared number or branch of the baseline." if rule["evidence"] else "."), flush=True)
     res = trace_work.link_and_refresh(graph, s, embed, args.level, args.only, args.by, dry_run=getattr(args, "dry_run", False),
-                                      requirements=reqs, path=SUGGESTIONS)
-    rule = res["rule"]
-    print(f"Rule ({res['level']}): score at least {rule['score']:.2f}, at least {rule['margin']:.2f} ahead of the next candidate"
-          + (", and a shared number or branch of the baseline." if rule["evidence"] else "."))
+                                      requirements=reqs, path=SUGGESTIONS, say=say)
+    if say:
+        print()
     print(trace_work.describe(res))
-    for x in res["links"][:12]:
-        print(f"  {x['requirement']} -> {x['parent']}  {x['score']:.2f} (+{x['margin']:.2f})  {'; '.join(x['evidence'])}")
-    if len(res["links"]) > 12:
-        print(f"  ... and {len(res['links']) - 12} more")
+    if not say:                                    # with --quiet the links were not shown as they were made
+        for x in res["links"][:12]:
+            print(f"  {x['requirement']} -> {x['parent']}  {x['score']:.2f} (+{x['margin']:.2f})  {'; '.join(x['evidence'])}")
+        if len(res["links"]) > 12:
+            print(f"  ... and {len(res['links']) - 12} more")
     if "suggestions" in res:
         print(f"The suggestions were made again: {res['suggestions']} requirement(s){' of ' + args.only if args.only else ''} "
               "still have one to decide (python -m crew.main traces suggest, or the Cockpit's Tasks tab).")

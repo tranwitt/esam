@@ -60,7 +60,7 @@ def _unit(vectors) -> np.ndarray:
 
 
 def suggest(requirements: dict[str, dict], embed, rejected: set[tuple[str, str]] = frozenset(),
-            k: int = 3, min_score: float = 0.3, rules: dict | None = None) -> list[dict]:
+            k: int = 3, min_score: float = 0.3, rules: dict | None = None, say=None, on_found=None) -> list[dict]:
     """For each requirement with no parent, its `k` likeliest parents.
 
     `requirements`: every requirement {id: props} (the graph's Requirement
@@ -68,7 +68,10 @@ def suggest(requirements: dict[str, dict], embed, rejected: set[tuple[str, str]]
     `rejected`: (requirement, parent) pairs an SE turned down.
     Returns [{"requirement", "text", "level", "subsystem", "candidates":
     [{"parent", "text", "score", "reasons"}]}] for requirements that have at
-    least one candidate scoring `min_score` or more, best first."""
+    least one candidate scoring `min_score` or more, best first.
+    To show the work while it runs: `say(text)` is told each stage, and
+    `on_found(suggestion)` each suggestion as soon as it is ranked (in the
+    order they are worked through, not best first)."""
     rules = rules or classification_rules()
     orphans = without_parent(requirements, rules=rules)
     if not orphans:
@@ -79,6 +82,9 @@ def suggest(requirements: dict[str, dict], embed, rejected: set[tuple[str, str]]
         return []
     ids = sorted(set(orphans) | set(uppers))
     text = {i: requirements[i].get("text") or requirements[i].get("name") or "" for i in ids}
+    if say:
+        say(f"Reading the wording of {len(ids)} requirement(s) with the embedding model "
+            f"({len(orphans)} with no parent, {len(uppers)} that can be a parent)...")
     vectors = dict(zip(ids, _unit(embed([text[i] for i in ids]))))
 
     # Ranked a block of requirements at a time with numpy: a baseline of tens of thousands of requirements
@@ -106,6 +112,8 @@ def suggest(requirements: dict[str, dict], embed, rejected: set[tuple[str, str]]
                 if candidates:
                     out.append({"requirement": r, "text": text[r], "level": requirements[r].get("level"),
                                 "subsystem": requirements[r].get("subsystem"), "candidates": candidates})
+                    if on_found:
+                        on_found(out[-1])
     out.sort(key=lambda s: (-s["candidates"][0]["score"], s["requirement"]))
     return out
 

@@ -542,3 +542,69 @@ def test_the_autolink_command_does_what_the_cockpits_task_does(bench, capsys, mo
     before = left_by(lambda graph, s: None)
     assert left_by(lambda graph, s: run(a, graph, s, embed)) == before
     assert "The suggestions were made again" not in capsys.readouterr().out
+
+
+# ── The commands show their work while they run ──
+
+def test_the_commands_show_each_link_as_it_is_suggested_and_made(bench, capsys, monkeypatch):
+    from crew import traces_admin
+    graph, s = bench
+    monkeypatch.setattr(traces_admin, "SUGGESTIONS", trace_work.SUGGESTIONS)
+    assert run(args("suggest", min_score=0.0), graph, s, embed) == 0
+    out = capsys.readouterr().out
+    found = trace_work.saved()
+    assert out.startswith("Reading the wording of ") and "with the embedding model" in out
+    for x in found:                                              # each one, before the final list
+        line = f"  suggest  {x['requirement']} -> {x['candidates'][0]['parent']}  {x['candidates'][0]['score']:.2f}"
+        assert line in out and out.index(line) < out.index("requirement(s) with no parent. Candidates, best first")
+    a = args("autolink", by="ana")
+    a.level, a.dry_run = "loose", False
+    assert run(a, graph, s, embed) == 0
+    out = capsys.readouterr().out
+    made = td.load(s.trace_decisions_yaml)
+    order = ["Rule (loose)", "Reading the wording", "Choosing among", f"  link     {made[0]['requirement']} -> {made[0]['parent']}",
+             f"{len(made)} pass the rule", "Recording", "Making the links: rebuilding the traces of", f"Checked in the graph: {len(made)} of {len(made)} link(s) made.",
+             "Making the suggestions again", "linked automatically (loose)"]
+    assert [out.index(x) for x in order] == sorted(out.index(x) for x in order)
+    assert all(f"  link     {d['requirement']} -> {d['parent']}  {d['score']:.2f}  (+" in out for d in made)
+    # a preview says so on each line; --quiet shows the result only
+    trace_work.undo_batch(graph, s, made[0]["batch"], "ana")
+    a.dry_run = True
+    run(a, graph, s, embed)
+    out = capsys.readouterr().out
+    assert f"  would link {made[0]['requirement']} -> {made[0]['parent']}" in out and "Recording" not in out and "Making the links" not in out
+    a.dry_run, a.quiet = False, True
+    run(a, graph, s, embed)
+    out = capsys.readouterr().out
+    assert "Reading the wording" not in out and "  link  " not in out and "linked automatically (loose)" in out
+    assert f"  {made[0]['requirement']} -> {made[0]['parent']}" in out            # the short list of the result
+
+
+def test_a_link_that_is_not_made_is_shown_as_such(bench, capsys, monkeypatch):
+    from crew import traces_admin
+    graph, s = bench
+    monkeypatch.setattr(traces_admin, "SUGGESTIONS", trace_work.SUGGESTIONS)
+    run(args("suggest", min_score=0.0, quiet=True), graph, s, embed)
+    lost = trace_work.saved()[0]
+    real = trace_work._in_graph
+    monkeypatch.setattr(trace_work, "_in_graph", lambda g: ({p for p in real(g)[0] if p[0] != lost["requirement"]}, real(g)[1]))
+    capsys.readouterr()
+    assert run(args("confirm-all", min_score=0.0, by="ana"), graph, s, embed) == 0
+    out = capsys.readouterr().out
+    n = len(trace_work.saved())
+    assert f"  confirm  {lost['requirement']} -> {lost['candidates'][0]['parent']}" in out
+    assert f"  NOT made {lost['requirement']} -> {lost['candidates'][0]['parent']}: the rebuild of" in out
+    assert f"Checked in the graph: {n - 1} of {n} link(s) made, 1 not made and left undecided." in out
+
+
+def test_the_model_is_fed_in_steps_that_are_reported():
+    said, sizes = [], []
+
+    def model(texts):
+        sizes.append(len(texts))
+        return [[float(len(t))] for t in texts]
+    once = trace_work.remembering(model, said.append)
+    texts = [f"t{n}" for n in range(600)]
+    assert once(texts + texts[:5]) == [[float(len(t))] for t in texts + texts[:5]]
+    assert sizes == [256, 256, 88] and said == ["  embedded 256 of 600", "  embedded 512 of 600", "  embedded 600 of 600"]
+    assert once(texts[:3]) and sizes == [256, 256, 88]           # known: not asked again

@@ -204,6 +204,11 @@ not count: everything is part of them. What does not pass stays in the suggestio
   link on its own. A link an SE has confirmed since is the SE's and stays. Undone links are untraced again.
 - In the Cockpit: under *Add a task*, "Preview automatic linking" and "Link requirements automatically", with the
   level and the document. The Suggested traces panel shows the last preview and every batch.
+  While `traces suggest`, `traces autolink` and `traces confirm-all` work, they show each stage and each link:
+  `suggest  A -> B  0.71` as a suggestion is ranked, `link  A -> B  0.82 (+0.10 ahead)` as the rule picks one
+  (`would link` in a preview), the step that makes the links in the graph, `NOT made A -> B: why` for any the graph
+  does not hold afterwards, and how far the embedding model is (`embedded 512 of 25000`). `--quiet` shows the
+  result only.
   The command and the task run the same code (`trace_work.link_and_refresh`): both link, then make the suggestions
   again, so the panel shows the same thing whichever was used. They can still differ in who the batch is recorded
   under (`--by`, default your login; the task uses "Your name") and in the environment: the task runs under the
