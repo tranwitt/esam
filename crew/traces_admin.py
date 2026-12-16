@@ -9,6 +9,9 @@ No agent, no chat model.
     python -m crew.main traces undo    SW-SRS-BRK-010 SYS-SSDD-SUSP-040   # take a decision back
     python -m crew.main traces autolink [--level strict|standard|loose] [--only SRS-BRK-001] [--dry-run]
                                                              # link the clear cases without asking, as one batch
+    python -m crew.main traces confirm-all --only SRS-BRK-001 --min-score 0.7
+                                                             # an SE confirms the best suggestion of every requirement
+                                                             # that scores that or more, as one batch (reject-all likewise)
     python -m crew.main traces undo-batch auto-20261214-123000   # take a whole batch back
     python -m crew.main traces decisions                     # every decision so far
     python -m crew.main tasks add traces [SRS-BRK-001]       # the same suggestions as a task for a worker;
@@ -57,7 +60,7 @@ TEST_SUGGESTIONS = ROOT / "work" / "traces" / "test_links.json"
 
 
 def add_arguments(p: argparse.ArgumentParser) -> None:
-    p.add_argument("action", choices=["suggest", "confirm", "reject", "undo", "autolink", "undo-batch", "decisions"])
+    p.add_argument("action", choices=["suggest", "confirm", "reject", "undo", "autolink", "confirm-all", "reject-all", "undo-batch", "decisions"])
     p.add_argument("pair", nargs="*", metavar="ID", help="confirm/reject/undo: the requirement, then the parent")
     p.add_argument("--k", type=int, default=3, help="suggest: candidates per requirement (default 3)")
     p.add_argument("--min-score", type=float, default=0.3, help="suggest: lowest wording score shown (default 0.3)")
@@ -91,6 +94,17 @@ def run(args, graph: GraphStore | None = None, s: Settings | None = None, embed=
             from esamkit.factory import get_embedder
             embed = get_embedder(s).embed_documents
         return _suggest(args, reqs, s, embed) if args.action == "suggest" else _autolink(args, reqs, graph, s, embed)
+    if args.action in ("confirm-all", "reject-all"):
+        try:
+            res = trace_work.decide_many(graph, s, td.CONFIRMED if args.action == "confirm-all" else td.REJECTED, args.by, args.note,
+                                         document=args.only or "", min_score=args.min_score, requirements=reqs, path=SUGGESTIONS)
+        except ValueError as e:
+            print(str(e))
+            return 1
+        print(f"{res['decision'].capitalize()}: the best suggestion of {res['decided']} requirement(s) "
+              f"({args.only or 'every document'}, score {args.min_score:.2f} or more), batch {res['batch']}, by {res['by']}.\n"
+              f"To take the batch back: python -m crew.main traces undo-batch {res['batch']}")
+        return 0
     if args.action == "undo-batch":
         if len(args.pair) != 1:
             print("undo-batch takes the batch's name (python -m crew.main traces decisions lists them)")

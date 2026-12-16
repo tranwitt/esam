@@ -11,6 +11,7 @@ from esamkit import tasks, trace_decisions as td, trace_work
 from esamkit.baseline import load_baseline
 from esamkit.config import PROJECT_ROOT, settings
 from esamkit.traceability import load_traceability
+from crew.traces_admin import run
 from test_trace_suggestions import Graph, args, embed
 
 PAGE = (PROJECT_ROOT / "cockpit" / "static" / "index.html").read_text()
@@ -205,7 +206,7 @@ def test_clear_cases_are_linked_as_one_batch_and_count_as_traces(bench):
     d = td.load(s.trace_decisions_yaml)[0]
     assert (d["decision"], d["origin"], d["batch"], d["rule"], d["by"]) == ("confirmed", "auto", res["batch"], "loose", "T. Witt")
     assert d["note"].startswith("linked automatically (loose): score ")
-    assert trace_work.batches(s) == [{"batch": res["batch"], "at": d["at"], "by": "T. Witt", "level": "loose",
+    assert trace_work.batches(s) == [{"batch": res["batch"], "kind": "auto", "decision": "confirmed", "at": d["at"], "by": "T. Witt", "level": "loose",
                                       "linked": len(untraced), "standing": len(untraced)}]
     assert "linked automatically (loose), batch " + res["batch"] in trace_work.describe(res)
 
@@ -327,8 +328,128 @@ def test_the_branch_of_the_baseline_counts_as_a_shared_fact(bench):
 def test_the_cockpit_offers_automatic_linking_and_batch_undo():
     assert '<option value="autolink">Link requirements automatically (clear cases)</option>' in PAGE
     assert '<option value="autolink-preview">Preview automatic linking (links nothing)</option>' in PAGE and 'id="tf-level"' in PAGE
+    assert 'post("api/traces/decide-many"' in PAGE and "traceGone.add(x.requirement)" in PAGE and 'id: "trace-all"' in PAGE
     assert 'post("api/traces/undo-batch", { batch: x.batch, by })' in PAGE and "`Undo batch (${b.standing})`" in PAGE
     assert '"linked automatically"' in PAGE and "Preview of automatic linking" in PAGE
     app = (PROJECT_ROOT / "cockpit" / "app.py").read_text()
     assert '@app.post("/api/traces/undo-batch")' in app and 'elif kind == "autolink":' in app
     assert '"autolink": lambda t: _suggest_traces(t, auto=True)' in (PROJECT_ROOT / "crew" / "main.py").read_text()
+
+
+# ── A large baseline: a view of the suggestions, and many decided at once ──
+
+def test_the_overview_is_a_view_with_counts(bench):
+    graph, s = bench
+    trace_work.run_task({"min_score": 0.0}, graph, s, embed)
+    found = trace_work.saved()
+    doc = found[0]["document"]
+    in_doc = [x for x in found if x["document"] == doc]
+    o = trace_work.overview(s, document=doc, limit=1)
+    assert (o["total"], o["open"], o["matching"], o["decided"]) == (len(found), len(found), len(in_doc), 0)
+    assert [x["requirement"] for x in o["suggestions"]] == [in_doc[0]["requirement"]]            # one page of it, best first
+    assert {d["document"]: d["open"] for d in o["documents"]}[doc] == len(in_doc) and o["view"]["document"] == doc
+    top = found[0]["candidates"][0]["score"]
+    assert trace_work.overview(s, min_score=top)["matching"] == sum(x["candidates"][0]["score"] >= top for x in found)
+    # a rejected best candidate: the next one is what counts for the score
+    x = found[0]
+    trace_work.decide(graph, s, x["requirement"], x["candidates"][0]["parent"], td.REJECTED, "ana")
+    assert trace_work.overview(s, min_score=top)["matching"] == sum(y["candidates"][0]["score"] >= top for y in found[1:])
+    o = trace_work.overview(s, decisions=0)
+    assert o["decisions"] == [] and o["decisions_total"] == 1 and o["open"] == len(found)
+
+
+def test_many_are_confirmed_at_once_as_a_batch_that_can_be_taken_back(bench):
+    graph, s = bench
+    trace_work.run_task({"min_score": 0.0}, graph, s, embed)
+    found = trace_work.saved()
+    doc = found[0]["document"]
+    in_doc = [x for x in found if x["document"] == doc]
+    with pytest.raises(ValueError, match="say who decides"):
+        trace_work.decide_many(graph, s, td.CONFIRMED, " ", document=doc)
+    with pytest.raises(ValueError, match="no suggestion matches"):
+        trace_work.decide_many(graph, s, td.CONFIRMED, "ana", min_score=2.0)
+    res = trace_work.decide_many(graph, s, td.CONFIRMED, "ana", document=doc)
+    assert res["decided"] == len(in_doc) and res["batch"].startswith("bulk-") and res["documents"] == [doc]
+    made = td.load(s.trace_decisions_yaml)
+    assert {(d["requirement"], d["parent"]) for d in made} == {(x["requirement"], x["candidates"][0]["parent"]) for x in in_doc}
+    assert all((d["decision"], d["by"], d["batch"], d["origin"]) == ("confirmed", "ana", res["batch"], "bulk") for d in made)
+    assert all(link(graph, d["requirement"], d["parent"])[0].props["origin"] == "se_decision" for d in made)   # an SE's, not automatic
+    assert trace_work.overview(s)["open"] == len(found) - len(in_doc)
+    assert trace_work.batches(s)[0] | {"at": ""} == {"batch": res["batch"], "kind": "bulk", "decision": "confirmed", "at": "", "by": "ana",
+                                                     "level": "", "linked": len(in_doc), "standing": len(in_doc)}
+    back = trace_work.undo_batch(graph, s, res["batch"], "ben")
+    assert back["undone"] == len(in_doc) and not td.load(s.trace_decisions_yaml) and not any(link(graph, d["requirement"], d["parent"]) for d in made)
+    assert trace_work.overview(s)["open"] == len(found)
+
+
+def test_none_of_these_rejects_every_candidate_of_one_requirement(bench):
+    graph, s = bench
+    trace_work.run_task({"min_score": 0.0}, graph, s, embed)
+    x = trace_work.saved()[0]
+    pairs = [[x["requirement"], c["parent"]] for c in x["candidates"]]
+    res = trace_work.decide_many(graph, s, td.REJECTED, "ana", "none fits", pairs=pairs)
+    assert res["batch"] is None and res["decided"] == len(pairs)
+    assert all((d["decision"], d["note"], d.get("batch")) == ("rejected", "none fits", None) for d in td.load(s.trace_decisions_yaml))
+    o = trace_work.overview(s)
+    assert x["requirement"] not in [y["requirement"] for y in o["suggestions"] if y["open"]] and o["decided"] == 1 and not trace_work.batches(s)
+    with pytest.raises(ValueError, match="not a requirement in the graph"):
+        trace_work.decide_many(graph, s, td.REJECTED, "ana", pairs=[["SW-SRS-NO-010", pairs[0][1]]])
+
+
+def test_the_command_line_confirms_many(bench, capsys, monkeypatch):
+    from crew import traces_admin
+    graph, s = bench
+    monkeypatch.setattr(traces_admin, "SUGGESTIONS", trace_work.SUGGESTIONS)
+    assert run(args("suggest", min_score=0.0), graph, s, embed) == 0
+    doc = trace_work.saved()[0]["document"]
+    n = sum(x["document"] == doc for x in trace_work.saved())
+    assert run(args("confirm-all", only=doc, min_score=0.0, by="ana"), graph, s, embed) == 0
+    out = capsys.readouterr().out
+    assert f"the best suggestion of {n} requirement(s) ({doc}, score 0.00 or more), batch bulk-" in out and "traces undo-batch bulk-" in out
+    assert len(td.load(s.trace_decisions_yaml)) == n
+    assert run(args("confirm-all", only=doc, min_score=0.0, by="ana"), graph, s, embed) == 1      # nothing left there
+
+
+def test_ranking_in_blocks_gives_what_ranking_one_by_one_gave(monkeypatch):
+    import numpy as np
+    from esamkit import trace_suggestions as ts
+    rng = np.random.default_rng(3)
+    reqs = {f"SYS-SSDD-A-{n:03d}": {"level": "system", "text": f"parent {n}"} for n in range(10, 50)}
+    reqs |= {f"SW-SRS-A-{n:03d}": {"level": "software", "text": f"child {n}", "traces_to": []} for n in range(10, 40)}
+    vec = {p["text"]: rng.standard_normal(16) for p in reqs.values()}
+    fake = lambda texts: [vec[t] for t in texts]  # noqa: E731
+    rejected = {("SW-SRS-A-010", "SYS-SSDD-A-011"), ("SW-SRS-A-010", "SYS-SSDD-A-020")}
+    monkeypatch.setattr(ts, "_BLOCK", 7)                       # several blocks
+    got = ts.suggest(reqs, fake, rejected=rejected, k=3, min_score=-1.0)
+    unit = lambda v: v / np.linalg.norm(v)  # noqa: E731
+    for x in got:
+        want = sorted(((float(unit(vec[x["text"]]) @ unit(vec[p["text"]])), i) for i, p in reqs.items()
+                       if p["level"] == "system" and (x["requirement"], i) not in rejected), key=lambda t: (-t[0], t[1]))[:3]
+        assert [c["parent"] for c in x["candidates"]] == [i for _, i in want]
+    assert len(got) == 30 and got == sorted(got, key=lambda x: (-x["candidates"][0]["score"], x["requirement"]))
+
+
+def test_the_model_is_asked_for_each_text_once_in_an_automatic_run(bench):
+    graph, s = bench
+    asked = []
+
+    def counting(texts):
+        asked.extend(texts)
+        return embed(texts)
+    trace_work.run_autolink_task({"level": "loose"}, graph, s, counting, by="ana")
+    assert len(asked) == len(set(asked))
+
+
+def test_the_decisions_file_is_read_once_per_change(tmp_path, monkeypatch):
+    import yaml
+    path = tmp_path / "d.yaml"
+    td.record(path, "SW-SRS-A-010", "SYS-SSDD-A-010", td.CONFIRMED, "ana")
+    reads = []
+    real = yaml.load
+    monkeypatch.setattr(td.yaml, "load", lambda *a, **k: reads.append(1) or real(*a, **k))
+    first = td.load(path)
+    assert td.load(path) == first and td.undone(path) == [] and len(reads) == 1
+    first[0]["decision"] = "changed by the caller"              # a caller's copy: the next reader does not see it
+    assert td.load(path)[0]["decision"] == td.CONFIRMED
+    td.record(path, "SW-SRS-A-020", "SYS-SSDD-A-010", td.REJECTED, "ana")
+    assert len(td.load(path)) == 2 and len(reads) == 2          # read again only because the file changed

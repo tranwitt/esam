@@ -163,12 +163,14 @@ def collect(graph: GraphStore, doc_types: list[str], runs: list[dict] | None = N
     }
 
 
-def tasks_payload(dsn: str) -> dict:
-    """The Tasks tab: the queue (if the database has one), runs, and what can be queued."""
+def tasks_payload(dsn: str, trace_document: str = "", trace_min_score: float = 0.0, trace_limit: int = 8) -> dict:
+    """The Tasks tab: the queue (if the database has one), runs, and what can be queued. The `trace_` arguments
+    are the view of the suggested traces the page is looking at (a baseline can hold more than a page can)."""
     out = {"runs": crew_runs.list_runs(), "choices": crew_runs.choices(), "tasks": [], "queue": None, "traces": None}
     try:
         from esamkit import trace_work
-        out["traces"] = trace_work.overview(settings)
+        out["traces"] = trace_work.overview(settings, document=trace_document, min_score=trace_min_score,
+                                            limit=max(1, min(int(trace_limit), 200)))
         out["choices"] = {**out["choices"], "requirement_documents": _requirement_documents()}
     except Exception as e:  # a decisions file that can't be read: the rest of the tab still shows
         out["traces"] = {"error": f"{type(e).__name__}: {e}", "suggestions": [], "decisions": [], "open": 0, "made_at": None, "undone": 0}
@@ -255,8 +257,9 @@ def _queue(dsn: str):
 
 
 @app.get("/api/tasks")
-def tasks_api(runs_dsn: str = Depends(get_runs_dsn)) -> dict:
-    return tasks_payload(runs_dsn)
+def tasks_api(trace_document: str = Query(""), trace_min_score: float = Query(0.0), trace_limit: int = Query(8),
+              runs_dsn: str = Depends(get_runs_dsn)) -> dict:
+    return tasks_payload(runs_dsn, trace_document, trace_min_score, trace_limit)
 
 
 @app.post("/api/tasks")
@@ -313,6 +316,19 @@ def decide_trace(requirement: str = Body(...), parent: str = Body(...), decision
     from esamkit import trace_work
     try:
         return trace_work.decide(graph, settings, requirement.strip(), parent.strip(), decision, by, note)
+    except ValueError as e:
+        raise HTTPException(422, str(e)) from None
+
+
+@app.post("/api/traces/decide-many")
+def decide_traces(decision: str = Body(...), by: str = Body(...), note: str = Body(""), document: str = Body(""),
+                  min_score: float = Body(0.0), pairs: list | None = Body(None), graph: GraphStore = Depends(get_graph)) -> dict:
+    """Decide many suggestions at once. With `pairs`: those (every candidate of one requirement, "none of
+    these"). Without: the best undecided candidate of every open suggestion of `document` scoring `min_score`
+    or more, as one batch that can be taken back whole."""
+    from esamkit import trace_work
+    try:
+        return trace_work.decide_many(graph, settings, decision, by, note, document=document.strip(), min_score=min_score, pairs=pairs)
     except ValueError as e:
         raise HTTPException(422, str(e)) from None
 

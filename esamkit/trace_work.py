@@ -15,7 +15,11 @@ For a baseline with more untraced requirements than an SE can decide one by one:
 
     auto_link          link the clear cases without asking, as one batch; the rest stay suggestions
     measure            how often the same rule picks the parent a document states, on this baseline
-    undo_batch         take a whole automatic batch back
+    undo_batch         take a whole batch back
+    decide_many        an SE confirms (or rejects) the best suggestion of many requirements at once, as a batch
+
+The Cockpit never holds all of it: `overview` is a view (one document, a least score, a page), and the
+files are read once per change, so a baseline of tens of thousands of requirements stays usable.
 
 A wording score alone does not say a trace exists, so `auto_link` asks for more than a score (RULES): a
 high score, a clear gap to the runner-up, and a fact both requirements share (a number with its unit, or
@@ -51,12 +55,37 @@ def requirements_in(graph: GraphStore) -> dict[str, dict]:
     return {v["eid"]: dict(v["props"]) for v in graph.snapshot()["vertices"] if v["label"] == "Requirement"}
 
 
+_SAVED: dict[str, tuple] = {}
+
+
 def saved(path: Path | None = None) -> list[dict]:
+    """The saved suggestions, best first. Read once per change of the file (it is tens of MB on a large baseline);
+    shared between callers, so copy before changing anything in it."""
+    path = path or SUGGESTIONS
     try:
-        got = json.loads((path or SUGGESTIONS).read_text())
-        return got if isinstance(got, list) else []
+        st = path.stat()
+        held = _SAVED.get(str(path))
+        if held and held[0] == (st.st_mtime_ns, st.st_size):
+            return held[1]
+        got = json.loads(path.read_text())
+        got = got if isinstance(got, list) else []
+        _SAVED[str(path)] = ((st.st_mtime_ns, st.st_size), got)
+        return got
     except (OSError, ValueError):
         return []
+
+
+def remembering(embed):
+    """`embed`, asked for each text once only. An automatic run ranks the same requirements three times
+    (to link, to check the rule, to refresh the suggestions); the model is the slow part."""
+    known: dict[str, object] = {}
+
+    def once(texts):
+        new = list(dict.fromkeys(t for t in texts if t not in known))
+        if new:
+            known.update(zip(new, embed(new)))
+        return [known[t] for t in texts]
+    return once
 
 
 def make_suggestions(graph: GraphStore, s: Settings, embed, k: int = 3, min_score: float = 0.3, only: str | None = None,
@@ -72,6 +101,7 @@ def make_suggestions(graph: GraphStore, s: Settings, embed, k: int = 3, min_scor
         x["document"] = reqs[x["requirement"]].get("source_artifact", "")
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(found, indent=1))
+    _SAVED.pop(str(path), None)
     return found
 
 
@@ -80,6 +110,7 @@ def run_autolink_task(payload: dict, graph: GraphStore, s: Settings, embed, by: 
     reqs = requirements_in(graph)
     if not reqs:
         return {"ok": False, "run_id": "", "outcome": "the graph holds no requirements: python -m crew.main graph reload", "result": {}}
+    embed = remembering(embed)
     res = auto_link(graph, s, embed, payload.get("level") or "standard", payload.get("only") or None, by,
                     dry_run=bool(payload.get("preview")), requirements=reqs)
     if not res["dry_run"]:      # what is left is what an SE still decides: refresh the suggestions to match
@@ -124,7 +155,7 @@ def decide(graph: GraphStore, s: Settings, child: str, parent: str, decision: st
     if level_above(reqs[child].get("level"), classification_rules()) != reqs[parent].get("level"):
         raise ValueError(f"{parent} ({reqs[parent].get('level')}) is not a level above {child} ({reqs[child].get('level')}): "
                          "a trace runs from a requirement to one a level above it")
-    score = next((c["score"] for x in saved(path) if x["requirement"] == child for c in x["candidates"] if c["parent"] == parent), None)
+    score = next((c["score"] for c in (_by_requirement(path).get(child) or {}).get("candidates", []) if c["parent"] == parent), None)
     entry = td.record(s.trace_decisions_yaml, child, parent, decision, by.strip(), note.strip(), score)
     document = reqs[child].get("source_artifact")
     res = _rebuild(graph, s, document)
@@ -145,26 +176,111 @@ def undo(graph: GraphStore, s: Settings, child: str, parent: str, by: str = "", 
             else "the pair can be suggested again (make the suggestions again to see it)"}
 
 
-def overview(s: Settings, path: Path | None = None) -> dict:
-    """For the Cockpit: the saved suggestions, each candidate with the decision that stands on it, and every
-    decision. A requirement is `open` while none of its candidates is confirmed and one is still undecided."""
+def _by_requirement(path: Path | None = None) -> dict[str, dict]:
+    found = saved(path)
+    held = _SAVED.get("index:" + str(path or SUGGESTIONS))
+    if not held or held[0] is not found:
+        held = (found, {x["requirement"]: x for x in found})
+        _SAVED["index:" + str(path or SUGGESTIONS)] = held
+    return held[1]
+
+
+def _undecided(s: Settings, path: Path | None = None) -> tuple[dict, list[tuple[dict, dict]], list[dict]]:
+    """(the decision that stands on each pair, the open suggestions each with its best candidate still to
+    decide, the suggestions that are decided). A requirement is open while none of its candidates is confirmed
+    and one is still undecided."""
     stand = td.latest(td.load(s.trace_decisions_yaml))
-    suggestions = []
+    has_parent = {r for (r, _), d in stand.items() if d["decision"] == td.CONFIRMED}
+    still, done = [], []
     for x in saved(path):
-        cands = [{**c, "decision": (stand.get((x["requirement"], c["parent"])) or {}).get("decision")} for c in x.get("candidates") or []]
-        confirmed = [p for (r, p), d in stand.items() if r == x["requirement"] and d["decision"] == td.CONFIRMED]
-        suggestions.append({**x, "candidates": cands, "confirmed": confirmed,
-                            "open": not confirmed and any(c["decision"] is None for c in cands)})
+        best = None if x["requirement"] in has_parent else next(
+            (c for c in x.get("candidates") or [] if (x["requirement"], c["parent"]) not in stand), None)
+        (still.append((x, best)) if best else done.append(x))
+    return stand, still, done
+
+
+def _matching(still: list, document: str = "", min_score: float = 0.0) -> list[tuple[dict, dict]]:
+    return [(x, best) for x, best in still if (not document or x.get("document") == document) and best["score"] >= min_score]
+
+
+def overview(s: Settings, path: Path | None = None, document: str = "", min_score: float = 0.0, limit: int = 50,
+             decided: int = 20, decisions: int = 200) -> dict:
+    """For the Cockpit: the suggestions still to decide, each candidate with the decision that stands on it,
+    and the decisions made. A large baseline has more than a page can hold, so this is a view: the first
+    `limit` open suggestions of `document` whose best undecided candidate scores `min_score` or more (best
+    first), `decided` of the decided ones, the latest `decisions`; the counts say how many there are in all."""
+    stand, still, done = _undecided(s, path)
+    matching = _matching(still, document, min_score)
+    confirmed: dict[str, list] = {}
+    for (r, p), d in stand.items():
+        if d["decision"] == td.CONFIRMED:
+            confirmed.setdefault(r, []).append(p)
+
+    def shown(x: dict, is_open: bool) -> dict:
+        return {**x, "open": is_open, "confirmed": confirmed.get(x["requirement"], []),
+                "candidates": [{**c, "decision": (stand.get((x["requirement"], c["parent"])) or {}).get("decision")}
+                               for c in x.get("candidates") or []]}
+    per_document: dict[str, int] = {}
+    for x, _ in still:
+        per_document[x.get("document", "")] = per_document.get(x.get("document", ""), 0) + 1
     try:
         made = datetime.fromtimestamp((path or SUGGESTIONS).stat().st_mtime, timezone.utc).isoformat(timespec="seconds")
     except OSError:
         made = None
-    decisions = sorted(stand.values(), key=lambda d: (str(d.get("at", "")), d["requirement"], d["parent"]), reverse=True)
-    return {"made_at": made, "suggestions": suggestions, "open": sum(x["open"] for x in suggestions),
+    latest = sorted(stand.values(), key=lambda d: (str(d.get("at", "")), d["requirement"], d["parent"]), reverse=True)
+    return {"made_at": made,
+            "suggestions": [shown(x, True) for x, _ in matching[:max(0, limit)]] + [shown(x, False) for x in done[:max(0, decided)]],
+            "total": len(still) + len(done), "open": len(still), "matching": len(matching), "decided": len(done),
+            "view": {"document": document, "min_score": min_score, "limit": limit},
+            "documents": [{"document": d, "open": n} for d, n in sorted(per_document.items())],
             "decisions": [{k: d.get(k) for k in ("requirement", "parent", "decision", "by", "at", "note", "score", "origin", "batch")}
-                          for d in decisions],
+                          for d in latest[:max(0, decisions)]],
+            "decisions_total": len(latest),
             "undone": len(td.undone(s.trace_decisions_yaml)), "batches": batches(s), "preview": preview(),
             "linked_automatically": sum(d.get("origin") == "auto" for d in stand.values()), "levels": RULES}
+
+
+def decide_many(graph: GraphStore, s: Settings, decision: str, by: str, note: str = "", document: str = "",
+                min_score: float = 0.0, pairs: list | None = None, requirements: dict | None = None,
+                path: Path | None = None, now: datetime | None = None) -> dict:
+    """Decide many suggested traces at once, for a baseline with more than an SE can decide one by one.
+    Without `pairs`: the best undecided candidate of every open suggestion of `document` scoring `min_score`
+    or more (what the Cockpit shows under that filter). They are recorded as one batch, which can be taken
+    back whole (undo_batch), and the graph is rebuilt once for each document concerned.
+    With `pairs` ([[requirement, parent], ...]): just those, e.g. every candidate of one requirement ("none of
+    these"); no batch. Raises ValueError when a pair cannot stand or nothing matches."""
+    if decision not in (td.CONFIRMED, td.REJECTED):
+        raise ValueError(f"decision must be {td.CONFIRMED} or {td.REJECTED}")
+    if not (by or "").strip():
+        raise ValueError("say who decides")
+    reqs = requirements if requirements is not None else requirements_in(graph)
+    rules = classification_rules()
+    index = _by_requirement(path)
+    chosen = [(str(c), str(p)) for c, p in pairs] if pairs is not None \
+        else [(x["requirement"], best["parent"]) for x, best in _matching(_undecided(s, path)[1], document, min_score)]
+    if not chosen:
+        raise ValueError("no suggestion matches: nothing was decided")
+    for child, parent in chosen:
+        for rid in (child, parent):
+            if rid not in reqs:
+                raise ValueError(f"{rid} is not a requirement in the graph (make the suggestions again): nothing was decided")
+        if level_above(reqs[child].get("level"), rules) != reqs[parent].get("level"):
+            raise ValueError(f"{parent} is not a level above {child}: nothing was decided")
+    if decision == td.CONFIRMED and len({c for c, _ in chosen}) != len(chosen) and pairs is None:
+        raise ValueError("a requirement appears twice: nothing was decided")
+    now = now or datetime.now(timezone.utc)
+    batch = None if pairs is not None else "bulk-" + now.strftime("%Y%m%d-%H%M%S")
+    where = f"{document or 'every document'}, score {min_score:.2f} or more"
+    score = lambda c, p: next((x["score"] for x in (index.get(c) or {}).get("candidates", []) if x["parent"] == p), None)  # noqa: E731
+    td.record_many(s.trace_decisions_yaml, [
+        {"requirement": c, "parent": p, "decision": decision, "by": by.strip(), "score": score(c, p),
+         "note": note.strip() or (f"{decision} with {len(chosen) - 1} others ({where})" if batch else ""),
+         **({"batch": batch, "origin": "bulk"} if batch else {})} for c, p in chosen], today=now.date().isoformat())
+    documents = sorted({reqs[c].get("source_artifact") for c, _ in chosen} - {None, ""})
+    res = load_traceability(graph, load_baseline(s.baseline_yaml), s.documents_dir, only=set(documents),
+                            decisions_path=s.trace_decisions_yaml) if decision == td.CONFIRMED and documents else {"traces": None}
+    return {"batch": batch, "decision": decision, "decided": len(chosen), "documents": documents, "traces": res["traces"],
+            "by": by.strip(), "at": now.isoformat(timespec="seconds")}
 
 
 # ── Linking automatically ────────────────────────────────────────────────────
@@ -301,16 +417,17 @@ def undo_batch(graph: GraphStore, s: Settings, batch: str, by: str = "", require
 
 
 def batches(s: Settings) -> list[dict]:
-    """The automatic batches, newest first: when, by whom, at which strictness, how many links it made and
-    how many of them still stand."""
+    """The batches, newest first: an automatic run (`kind` "auto") or an SE's decision on many at once
+    ("bulk"). When, by whom, how many pairs it decided and how many of those decisions still stand."""
     out: dict[str, dict] = {}
     for d, stands in [(d, True) for d in td.load(s.trace_decisions_yaml)] + [(d, False) for d in td.undone(s.trace_decisions_yaml)]:
-        if d.get("origin") == "auto" and d.get("batch"):
-            b = out.setdefault(d["batch"], {"batch": d["batch"], "at": str(d.get("at", "")), "by": d.get("by", ""),
+        if d.get("batch") and d.get("origin") in ("auto", "bulk"):
+            b = out.setdefault(d["batch"], {"batch": d["batch"], "kind": d["origin"], "decision": d.get("decision", td.CONFIRMED),
+                                            "at": str(d.get("at", "")), "by": d.get("by", ""),
                                             "level": d.get("rule", ""), "linked": 0, "standing": 0})
             b["linked"] += 1
             b["standing"] += stands
-    return sorted(out.values(), key=lambda b: b["batch"], reverse=True)
+    return sorted(out.values(), key=lambda b: b["batch"].split("-", 1)[1], reverse=True)
 
 
 def preview() -> dict | None:

@@ -1523,7 +1523,7 @@ function renderDetails() {
 }
 
 // ── Tasks tab ────────────────────────────────────────────────────────────────
-let TASKS = null, SNAPSHOT = false, tasksTimer = null;
+let TASKS = null, SNAPSHOT = false, tasksTimer = null, tasksAsked = 0;
 const KIND_NAME = { ask: "Question", review: "Review", intake: "Review", approve: "Approval", author: "SRS draft", env: "Environment", traces: "Suggest traces", autolink: "Link automatically" };
 const stamp = (iso) => { const d = new Date(iso); return isNaN(d) ? (iso || "") : d.toLocaleString(undefined, { dateStyle: "short", timeStyle: "short" }); };
 const STATE_NAME = { verified: "ingested · health passed", ingested_health_blocked: "ingested · health blocked", ingestion_failed: "ingestion failed" };
@@ -1556,50 +1556,99 @@ async function post(url, body) {
 }
 
 // ── Suggested traces: confirm, reject, undo ──────────────────────────────────
-// TASKS.traces comes from esamkit/trace_work.py: the saved suggestions, each candidate with the decision that
-// stands on it, and every decision. A `traces` task (Add a task) makes the suggestions; deciding is done here,
-// at once, under the name in "Your name". Nothing is a link until it is confirmed.
+// TASKS.traces comes from esamkit/trace_work.py: a view of the saved suggestions (one document, a least score,
+// a page of them), each candidate with the decision that stands on it, the latest decisions and the counts.
+// A `traces` task (Add a task) makes the suggestions; deciding is done here, at once, under the name in
+// "Your name". Nothing is a link until it is confirmed.
 const traceNotes = new Map();          // requirement -> the note being written for its next decision
-let tracesShown = 8;
+const traceView = { document: "", min: 0, limit: 8 };   // what the panel looks at; the server sends just that
+const traceGone = new Set();           // requirements decided here: closed at once, before the server has answered
+const traceFailed = new Map();         // requirement -> why its decision did not go through
+const traceOpen = new Map();           // the lists the reader opened or closed, kept from one drawing to the next
+let bulkArmed = false, bulkMsg = "";
+const tasksUrl = () => "api/tasks?" + new URLSearchParams({ trace_document: traceView.document, trace_min_score: String(traceView.min), trace_limit: String(traceView.limit) });
+const traceDefault = () => !traceView.document && !traceView.min && traceView.limit === 8;
+const needName = (say) => { const by = whoIs(); if (!by) { say("Type your name in “Add a task” first: decisions are recorded under it."); $("#tf-by").focus(); } return by; };
+
+// One decision. The card closes the moment it is clicked: the server then records it and rebuilds the
+// document's traces, which takes a while on a large baseline. If it fails, the card comes back and says why.
 async function decideTrace(x, c, decision, msg) {
-  const by = whoIs();
-  if (!by) { msg.className = "msg bad"; msg.textContent = "Type your name in “Add a task” first: decisions are recorded under it."; $("#tf-by").focus(); return; }
+  const say = (t) => { if (msg) { msg.className = "msg bad"; msg.textContent = t; } };
+  const by = needName(say);
+  if (!by) return;
+  const open = (x.candidates || []).filter((k) => !k.decision);
+  const closes = decision === "confirmed" || decision === "none" || (decision === "rejected" && open.length === 1 && open[0] === c);
+  const marked = decision === "rejected" ? [c] : decision === "none" ? open : [];
   try {
+    if (closes) traceGone.add(x.requirement);
+    marked.forEach((k) => { k.decision = "rejected"; });
+    traceFailed.delete(x.requirement);
+    if (closes || marked.length) renderTraces();
+    const note = traceNotes.get(x.requirement) || "";
     if (decision === "undo-batch") await post("api/traces/undo-batch", { batch: x.batch, by });
     else if (decision === "undo") await post("api/traces/undo", { requirement: x.requirement, parent: c.parent, by });
-    else await post("api/traces/decide", { requirement: x.requirement, parent: c.parent, decision, by, note: traceNotes.get(x.requirement) || "" });
-    if (decision === "confirmed" || decision === "rejected") traceNotes.delete(x.requirement);
+    else if (decision === "none") await post("api/traces/decide-many", { decision: "rejected", by, note, pairs: marked.map((k) => [x.requirement, k.parent]) });
+    else await post("api/traces/decide", { requirement: x.requirement, parent: c.parent, decision, by, note });
+    if (closes) traceNotes.delete(x.requirement);
     await refreshTasks();
     if (watching) watch();             // a confirmed trace is a link in the graph: draw it
-  } catch (e) { msg.className = "msg bad"; msg.textContent = e.message; }
+  } catch (e) {
+    marked.forEach((k) => { k.decision = null; });
+    if (closes || marked.length) traceFailed.set(x.requirement, e.message);   // the card comes back, with the reason
+    else say(e.message);
+  }
+  if (closes || marked.length) { traceGone.delete(x.requirement); renderTraces(); }
+}
+// Many at once: the best suggestion of every requirement the filter shows, as one batch. Two clicks.
+async function decideShown(n) {
+  const by = needName((t) => { bulkMsg = t; renderTraces(); });
+  if (!by) return;
+  if (!bulkArmed) { bulkArmed = true; bulkMsg = ""; renderTraces(); return; }
+  bulkArmed = false; bulkMsg = `Confirming ${n}…`; renderTraces();
+  try {
+    const r = await post("api/traces/decide-many", { decision: "confirmed", by, document: traceView.document, min_score: traceView.min });
+    bulkMsg = `${r.decided} confirmed as batch ${r.batch}. It can be taken back whole under Batches.`;
+    await refreshTasks();
+    if (watching) watch();
+  } catch (e) { bulkMsg = e.message; renderTraces(); }
 }
 function traceCard(x) {
-  const msg = h("span.msg", { role: "status" });
+  const msg = h("span.msg" + (traceFailed.has(x.requirement) ? ".bad" : ""), { role: "status" }, traceFailed.get(x.requirement) || "");
   const note = h("input", { type: "text", value: traceNotes.get(x.requirement) || "", placeholder: "Note for your decision (optional)", "aria-label": `Note for ${x.requirement}`,
     "data-trace": x.requirement, on: { input: () => traceNotes.set(x.requirement, note.value) } });
   const button = (label, cls, c, what) => h("button.btn.small" + cls, { type: "button", on: { click: () => decideTrace(x, c, what, msg) } }, label);
+  // A card still to decide shows what is left to decide; a turned-down candidate is in "Every decision", where it can be undone.
+  const cands = x.open ? x.candidates.filter((c) => !c.decision) : x.candidates, hidden = x.candidates.length - cands.length;
   return h("div.trace", { "data-requirement": x.requirement },
     h("div.head", {}, h("strong.mono", {}, x.requirement), " ", h("span.note", {}, `${x.level || ""} · ${x.document || ""} · ${x.subsystem || ""}`),
-      x.confirmed.length ? h("span.note", {}, " · traces to ", x.confirmed.join(", "), " (confirmed)") : null),
+      x.confirmed.length ? h("span.note", {}, " · traces to ", x.confirmed.join(", "), " (confirmed)") : null,
+      hidden ? h("span.note", {}, ` · ${hidden} candidate${hidden === 1 ? "" : "s"} rejected`) : null),
     h("div", {}, x.text),
-    ...x.candidates.map((c) => h("div.cand", { "data-parent": c.parent },
+    ...cands.map((c) => h("div.cand", { "data-parent": c.parent },
       h("div", {}, h("span.mono", {}, c.parent), " ", h("span.chip", { title: "how close the wording is; it ranks these candidates and says nothing more" }, c.score.toFixed(2)), " ", c.text,
         h("div.why", {}, (c.reasons || []).slice(1).join("; ") || "no shared numbers or terms")),
       h("div.acts", {}, c.decision
         ? [h("span.st." + (c.decision === "confirmed" ? "verified" : "rejected"), {}, c.decision), SNAPSHOT ? null : button("Undo", "", c, "undo")]
         : SNAPSHOT ? null : [button("Confirm", ".primary", c, "confirmed"), button("Reject", ".danger", c, "rejected")]))),
-    SNAPSHOT || !x.candidates.some((c) => !c.decision) ? null : note, msg);
+    SNAPSHOT || !x.open ? null : h("div.row2", {}, note, cands.length > 1 ? button("None of these", "", null, "none") : null), msg);
 }
+// A list that stays as the reader left it, open or closed, when the panel is drawn again.
+const kept = (key, openAtFirst, summary, ...children) => {
+  const d = h("details", { "data-list": key, open: traceOpen.has(key) ? traceOpen.get(key) : openAtFirst }, h("summary", {}, summary), ...children);
+  d.addEventListener("toggle", () => traceOpen.set(key, d.open));
+  return d;
+};
 function renderTraces() {
   const X = TASKS && TASKS.traces, box = $("#traces"), count = $("#traces-count");
   if (!box) return;
   const was = document.activeElement?.dataset?.trace, caret = was ? document.activeElement.selectionStart : null;
   count.hidden = !(X && X.open); count.textContent = X ? `${X.open} to decide` : "";
   if (!X || X.error) { box.replaceChildren(h("p.note", {}, X && X.error ? "The suggestions can't be read: " + X.error : "Not available.")); return; }
-  const open = X.suggestions.filter((x) => x.open), rest = X.suggestions.filter((x) => !x.open);
+  const total = X.total ?? X.suggestions.length, matching = X.matching ?? X.open;
+  const open = X.suggestions.filter((x) => x.open && !traceGone.has(x.requirement)), rest = X.suggestions.filter((x) => !x.open);
   const parts = [];
   parts.push(h("p.note", {}, X.made_at
-    ? [`Suggestions made `, stamp(X.made_at), `: ${X.suggestions.length} requirement${X.suggestions.length === 1 ? "" : "s"} with no parent, ${X.open} still to decide. `,
+    ? [`Suggestions made `, stamp(X.made_at), `: ${total} requirement${total === 1 ? "" : "s"} with no parent, ${X.open} still to decide. `,
        "A new document or a changed graph is not in them: queue “Suggest traces” again to refresh."]
     : "No suggestions yet. Choose “Suggest traces for requirements with no parent” under Add a task: a worker makes them, with the local embedding model (no agent, no chat model)."));
   // Automatic linking: what a preview found, and the batches made, each of which can be taken back whole.
@@ -1608,18 +1657,43 @@ function renderTraces() {
   if (X.preview) parts.push(h("div.trace", { id: "autolink-preview" }, h("div.head", {}, h("strong", {}, "Preview of automatic linking"), " ", h("span.note", {}, `${X.preview.level} · ${X.preview.only || "every document"} · `, stamp(X.preview.at))),
     h("div", {}, `${X.preview.linked} of ${X.preview.untraced} requirements with no parent would be linked; ${X.preview.left} would be left to decide. `, pct(X.preview.measured)),
     h("div.why", {}, "Nothing was linked. To link them, queue “Link requirements automatically” with the same strictness.")));
-  if ((X.batches || []).length) parts.push(h("div.trace", { id: "autolink-batches" }, h("div.head", {}, h("strong", {}, "Linked automatically"), " ",
-      h("span.note", {}, `${X.linked_automatically} link${X.linked_automatically === 1 ? "" : "s"} stand. They count as traces; each is marked as automatic and can be undone, one by one below or a batch at a time.`)),
+  if ((X.batches || []).length) parts.push(h("div.trace", { id: "autolink-batches" }, h("div.head", {}, h("strong", {}, "Batches"), " ",
+      h("span.note", {}, `Decided many at a time: by the automatic linking (${X.linked_automatically} link${X.linked_automatically === 1 ? "" : "s"} stand, each marked as automatic) or by an SE. `
+        + "A batch can be taken back whole here, or one decision at a time below.")),
     ...X.batches.map((b) => { const msg = h("span.msg", { role: "status" }); return h("div.cand", { "data-batch": b.batch },
-      h("div", {}, h("span.mono", {}, b.batch), " ", h("span.note", {}, `${b.level || ""} · by ${b.by || "—"} · ${b.at}`),
-        h("div.why", {}, b.standing ? `${b.linked} linked, ${b.standing} still stand` : `${b.linked} linked, all taken back`)),
-      h("div.acts", {}, b.standing && !SNAPSHOT ? h("button.btn.small.danger", { type: "button", title: "Take every link of this batch out of the graph again",
+      h("div", {}, h("span.mono", {}, b.batch), " ", h("span.note", {}, `${b.kind === "bulk" ? `${b.decision} at once` : `linked automatically · ${b.level || ""}`} · by ${b.by || "—"} · ${b.at}`),
+        h("div.why", {}, b.standing ? `${b.linked} decided, ${b.standing} still stand` : `${b.linked} decided, all taken back`)),
+      h("div.acts", {}, b.standing && !SNAPSHOT ? h("button.btn.small.danger", { type: "button", title: "Take every decision of this batch back: its links leave the graph again",
         on: { click: () => decideTrace(b, {}, "undo-batch", msg) } }, `Undo batch (${b.standing})`) : null, msg)); })));
-  parts.push(...open.slice(0, tracesShown).map(traceCard));
-  if (open.length > tracesShown) parts.push(h("div.row2", {}, h("button.btn.small", { type: "button", on: { click: () => { tracesShown += 8; renderTraces(); } } },
-    `Show ${Math.min(8, open.length - tracesShown)} more`), h("span.note", {}, `${open.length - tracesShown} more to decide`)));
-  if (rest.length) parts.push(h("details", {}, h("summary", {}, `Decided in these suggestions (${rest.length})`), ...rest.map(traceCard)));
-  if (X.decisions.length) parts.push(h("details", { open: X.decisions.length <= 12 }, h("summary", {}, `Every decision (${X.decisions.length})` + (X.undone ? ` · ${X.undone} taken back` : "")),
+  // The filter: a large baseline has more to decide than one page, so look at one document, the surest first.
+  if (!SNAPSHOT && (X.open > 0 || !traceDefault())) {
+    const docs = h("select", { id: "trace-doc", "aria-label": "Document", on: { change: (e) => { traceView.document = e.target.value; traceView.limit = 8; bulkArmed = false; bulkMsg = ""; refreshTasks(); } } },
+      h("option", { value: "" }, `Every document (${X.open})`),
+      ...(X.documents || []).map((d) => h("option", { value: d.document, selected: d.document === traceView.document }, `${d.document || "no document"} (${d.open})`)),
+      traceView.document && !(X.documents || []).some((d) => d.document === traceView.document) ? h("option", { value: traceView.document, selected: true }, `${traceView.document} (0)`) : null);
+    const least = h("input", { id: "trace-min", type: "number", min: "0", max: "1", step: "0.05", value: String(traceView.min), "aria-label": "Least score",
+      on: { change: (e) => { traceView.min = Math.max(0, Math.min(1, Number(e.target.value) || 0)); traceView.limit = 8; bulkArmed = false; bulkMsg = ""; refreshTasks(); } } });
+    parts.push(h("div.trace", { id: "trace-filter" },
+      h("div.row2", {}, h("label", {}, "Document ", docs), h("label", { title: "Only requirements whose best candidate still to decide scores this or more" }, "Score at least ", least),
+        h("span.note", {}, `${matching} of ${X.open} to decide match`)),
+      matching ? h("div.row2", {},
+        h("button.btn.small" + (bulkArmed ? ".danger" : ""), { id: "trace-all", type: "button",
+          title: "Confirm, for every requirement that matches, its best candidate still to decide. Recorded as one batch, which can be taken back whole.",
+          on: { click: () => decideShown(matching) } }, bulkArmed ? `Click again: confirm ${matching} trace${matching === 1 ? "" : "s"}` : `Confirm the best suggestion of all ${matching}`),
+        bulkArmed ? h("button.btn.small", { type: "button", on: { click: () => { bulkArmed = false; renderTraces(); } } }, "Cancel") : null,
+        h("span.note", {}, bulkArmed ? "Each becomes a link in the graph, under your name. Raise the least score to confirm only the surest." : "")) : null,
+      bulkMsg ? h("span.msg", { role: "status" }, bulkMsg) : null));
+  }
+  parts.push(...open.map(traceCard));
+  if (matching > X.suggestions.filter((x) => x.open).length) parts.push(h("div.row2", {}, h("button.btn.small", { id: "trace-more", type: "button",
+    on: { click: () => { traceView.limit = Math.min(200, traceView.limit + (traceView.limit < 40 ? 8 : 40)); refreshTasks(); } } }, "Show more"),
+    h("span.note", {}, `${matching - X.suggestions.filter((x) => x.open).length} more to decide` + (traceView.limit >= 200 ? " (a page holds 200: decide these, or narrow the filter)" : ""))));
+  const decided = X.decided ?? rest.length;
+  if (rest.length) parts.push(kept("decided", false, `Decided in these suggestions (${decided})`,
+    decided > rest.length ? h("p.note", {}, `The first ${rest.length} are shown. Every decision is in the list below.`) : null, ...rest.map(traceCard)));
+  const all = X.decisions_total ?? X.decisions.length;
+  if (X.decisions.length) parts.push(kept("decisions", all <= 12, `Every decision (${all})` + (X.undone ? ` · ${X.undone} taken back` : ""),
+    all > X.decisions.length ? h("p.note", {}, `The latest ${X.decisions.length} are shown; all ${all} are in data/trace_decisions.yaml and in “crew.main traces decisions”.`) : null,
     h("div.scroll", {}, h("table.decisions", {},
       h("thead", {}, h("tr", {}, ...["Decision", "Requirement", "Parent", "By", "Note", ""].map((c) => h("th", {}, c)))),
       h("tbody", {}, X.decisions.map((d) => { const msg = h("span.msg", { role: "status" }); return h("tr", { "data-pair": d.requirement + ">" + d.parent },
@@ -1814,8 +1888,9 @@ $("#task-form").addEventListener("submit", async (e) => {
 async function refreshTasks() {
   if (SNAPSHOT) return;
   try {
-    const r = await fetch("api/tasks");
-    if (r.ok) { TASKS = await r.json(); renderTasks(); }       // notes in progress are kept (drafts)
+    const asked = ++tasksAsked;
+    const r = await fetch(tasksUrl());
+    if (r.ok && asked === tasksAsked) { TASKS = await r.json(); renderTasks(); }   // the latest answer wins; notes in progress are kept (drafts)
   } catch { /* the main loader reports connection problems */ }
   clearTimeout(tasksTimer);
   const busy = TASKS && TASKS.tasks.some((t) => t.status === "queued" || t.status === "running");
@@ -1935,7 +2010,9 @@ function render(data, again) {
   $("#footer").textContent = snap
     ? "Snapshot: the data is baked into this page and does not update. Re-export after each ingest."
     : "Live: the page follows the graph database and the baseline by itself. After an ingest, an undo, a graph reload or a change to the baseline or the ontology it draws again within a few seconds; no reload is needed.";
+  const lookedAt = !snap && TASKS && data.tasks && !traceDefault() ? TASKS.traces : null;   // the page's own view of the suggested traces
   SNAPSHOT = snap; TASKS = data.tasks || (again ? TASKS : null);
+  if (lookedAt) { TASKS.traces = lookedAt; refreshTasks(); }
   renderDashboard(); renderChecks(); renderOntology(); renderTasks(); renderLegend(); renderView();
   if (!selected || !M.byId.has(selected)) selected = M.byId.has("SUB-BRK-ECU") ? "SUB-BRK-ECU" : M.roots[0];
   select(selected);

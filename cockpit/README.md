@@ -44,6 +44,19 @@ last preview, with how often the rule picked the stated parent on this baseline,
 `POST /api/traces/undo-batch` is the endpoint. `POST /api/traces/decide` and `/api/traces/undo` are the endpoints; `crew.main traces` does the same
 from the command line.
 
+A card closes the moment you decide it: on **Confirm**, on **None of these** (rejects every candidate left), or when
+its last candidate is rejected. The server records the decision afterwards; if that fails the card comes back
+and says why. A rejected candidate leaves its card; it is in the list of every decision, where it can be undone.
+The lists ("Decided in these suggestions", "Every decision") stay open or closed as you left them.
+
+**Many requirements.** The panel never holds all of them: it shows a page of the suggestions still to decide,
+the surest first, with the counts. Above the cards, choose a **Document** and a least **Score** to look at one
+part; **Show more** brings the next cards. **Confirm the best suggestion of all N** confirms, for every
+requirement the filter matches, its best candidate still to decide. It asks for a second click, records them
+under your name as one batch (`bulk-...`), and the batch is listed under **Batches** with **Undo batch**.
+These are your decisions, not automatic links. `GET /api/tasks?trace_document=&trace_min_score=&trace_limit=`
+and `POST /api/traces/decide-many` are the endpoints.
+
 ## Decisions and their reasons
 
 Every decision on a run is listed with who made it, when, and the reason they gave, in full:

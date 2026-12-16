@@ -204,6 +204,15 @@ not count: everything is part of them. What does not pass stays in the suggestio
   link on its own. A link an SE has confirmed since is the SE's and stays. Undone links are untraced again.
 - In the Cockpit: under *Add a task*, "Preview automatic linking" and "Link requirements automatically", with the
   level and the document. The Suggested traces panel shows the last preview and every batch.
+- **What the rule leaves.** An SE can decide the rest many at a time: `traces confirm-all --only SRS-BRK-001
+  --min-score 0.7 --by "T. Witt"` confirms the best suggestion of every requirement of that document scoring 0.7
+  or more (`reject-all` likewise), as one batch (`bulk-...`) that `traces undo-batch` takes back. In the Cockpit
+  it is the filter above the cards and **Confirm the best suggestion of all N**. These are recorded as the SE's
+  decisions, not as automatic links.
+- **Size.** Ranking is done in blocks with numpy, the model is asked for each text once per run, and the
+  decisions and suggestions files are read once per change. With a stand-in for the model, 20,000 untraced
+  requirements against 5,000 parents rank in about 6 s (it was 53 s) and the Cockpit's view of them takes
+  about a second (it was 30 s and 21 MB). The embedding model itself is the part that takes time on a real run.
 
 **Undo.** Every decision can be taken back, from its card, from the list of decisions, or with `traces undo`:
 a confirmed link leaves the graph again, and a rejected pair can be suggested again (queue the job once more

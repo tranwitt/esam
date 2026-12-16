@@ -59,6 +59,13 @@ Branch `feature/word-diagrams-endpoint-failover` (not merged).
   `#tf-level`. With the stand-in embedder the sample baseline links nothing at strict/standard and measures 50%
   at loose; the real model was not run here. A page-wide `[hidden] { display: none !important }` was added
   (labels and chips with their own display ignored `hidden`).
+- **Linking at scale, and cards that close**: `trace_work.overview(s, document=, min_score=, limit=)` is a view
+  (counts `total/open/matching/decided`, `documents`, capped `decisions` + `decisions_total`); `decide_many`
+  (filter -> batch `bulk-…`, origin `bulk`, an SE's decision; or explicit `pairs`, no batch); `batches()` lists
+  auto and bulk; `saved()`/`td._read` cache by file stamp (C YAML loader); `suggest` ranks in `_BLOCK`s;
+  `remembering(embed)`. CLI `traces confirm-all|reject-all`; `GET /api/tasks?trace_document&trace_min_score&
+  trace_limit`, `POST /api/traces/decide-many`. Page: `traceView`, `traceGone` (card closes on click, comes back
+  with the reason on failure), `kept()` details, `decideShown` (two clicks), "None of these".
 - **Suggested traces are a job with decisions and undo**: task kind `traces` (`tasks.KINDS`; payload `only`, `k`,
   `min_score`; worker handler `_suggest_traces` -> `esamkit/trace_work.run_task`). `esamkit/trace_work.py` is
   shared by the CLI (`crew/traces_admin.py`, new `traces undo`), the worker and the Cockpit: `make_suggestions`,

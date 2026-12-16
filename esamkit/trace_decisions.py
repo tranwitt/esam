@@ -58,11 +58,35 @@ _HEADER = ("# The SE's decisions on suggested traces and test links (python -m c
            "# Written by ESAM; applied every time the graph is built. See esamkit/trace_decisions.py.\n")
 
 
+# The file is read on every decision and every look at the Cockpit, and a large baseline has tens of
+# thousands of decisions: read it with the C parser when PyYAML has one, and once per change of the file.
+_Loader = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+_Dumper = getattr(yaml, "CSafeDumper", yaml.SafeDumper)
+_READ: dict[str, tuple] = {}
+
+
+def _read(path: Path | str | None) -> dict:
+    """The file's content. Shared between callers: copy before changing anything in it."""
+    if path is None:
+        return {}
+    path = Path(path)
+    try:
+        st = path.stat()
+    except OSError:
+        return {}
+    stamp = (st.st_mtime_ns, st.st_size)
+    held = _READ.get(str(path))
+    if held and held[0] == stamp:
+        return held[1]
+    data = yaml.load(path.read_text(encoding="utf-8"), Loader=_Loader) or {}
+    data = data if isinstance(data, dict) else {}
+    _READ[str(path)] = (stamp, data)
+    return data
+
+
 def load(path: Path | str | None) -> list[dict]:
     """Every decision in the file, oldest first. No file: none."""
-    if path is None or not Path(path).is_file():
-        return []
-    data = yaml.safe_load(Path(path).read_text(encoding="utf-8")) or {}
+    data = _read(path)
     out = []
     for d in data.get("decisions") or []:
         if not (isinstance(d, dict) and d.get("requirement") and d.get("decision") in (CONFIRMED, REJECTED)):
@@ -142,10 +166,7 @@ def record_verifies(path: Path | str, test_case: str, requirement: str, decision
 
 def undone(path: Path | str | None) -> list[dict]:
     """The decisions that were taken back, oldest first."""
-    if path is None or not Path(path).is_file():
-        return []
-    data = yaml.safe_load(Path(path).read_text(encoding="utf-8")) or {}
-    return [d for d in data.get("undone") or [] if isinstance(d, dict)]
+    return [dict(d) for d in _read(path).get("undone") or [] if isinstance(d, dict)]
 
 
 def remove(path: Path | str, requirement: str, parent: str, by: str = "", today: str | None = None) -> dict | None:
@@ -159,8 +180,8 @@ def remove(path: Path | str, requirement: str, parent: str, by: str = "", today:
 
 
 def remove_batch(path: Path | str, batch: str, by: str = "", today: str | None = None) -> list[dict]:
-    """Take back every decision that still stands from an automatic batch. A pair an SE has decided since
-    is no longer the batch's and is left alone. Returns the decisions taken back."""
+    """Take back every decision that still stands from a batch (an automatic run, or an SE's decision on many
+    at once). A pair decided again since is no longer the batch's and is left alone. Returns the decisions taken back."""
     was = [d for d in load(path) if d.get("batch") == batch]
     if not was:
         return []
@@ -175,8 +196,9 @@ def _write(path: Path | str, decisions: list[dict], taken_back: list[dict] | tup
     path.parent.mkdir(parents=True, exist_ok=True)
     data = {"decisions": decisions, **({"undone": list(taken_back)} if taken_back else {})}
     tmp = path.with_suffix(path.suffix + ".tmp")
-    tmp.write_text(_HEADER + yaml.safe_dump(data, sort_keys=False, allow_unicode=True), encoding="utf-8")
+    tmp.write_text(_HEADER + yaml.dump(data, Dumper=_Dumper, sort_keys=False, allow_unicode=True), encoding="utf-8")
     tmp.replace(path)
+    _READ.pop(str(path), None)
 
 
 def apply(vertices: list, edges: list, decisions: list[dict]) -> list[tuple[str, str]]:
