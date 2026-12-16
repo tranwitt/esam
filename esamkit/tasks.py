@@ -12,6 +12,12 @@ same task.
     author    Pipeline B: SRS draft + evidence pack      {"brief": path}
     ask       a question to the three agents             {"question": text}
     env       the environment check                      {}
+    traces    suggest a parent for every requirement     {"only": document id or "", "k": 3, "min_score": 0.3}
+              that has none (no agent, no chat model);
+              an SE confirms or rejects each in the Cockpit
+    autolink  link the clear cases automatically, as     {"only": document id or "", "level": strict | standard |
+              one batch that can be undone; with         loose, "preview": bool}
+              "preview" it only says what it would do
 
 Statuses: queued → running → done | failed; queued → cancelled. A task that
 ends waiting for a person (a review awaiting approval) is `done`, and its
@@ -30,7 +36,7 @@ import socket
 import traceback
 from typing import Callable
 
-KINDS = ("review", "approve", "author", "ask", "env")
+KINDS = ("review", "approve", "author", "ask", "env", "traces", "autolink")
 FINISHED = ("done", "failed", "cancelled")      # the history: tasks no worker will touch again
 
 SCHEMA = """
@@ -176,7 +182,18 @@ def clear_history(queue, status: str | None = None, older_than_days: float | Non
             "work/runs/, are untouched.")
     if reset_numbers:
         text += " " + numbering_line(queue.reset_numbers())
+    forget_output(queue)
     return text, 0
+
+
+def forget_output(queue) -> None:
+    """Drop the kept output (esamkit/task_output.py) of tasks that are no longer in the list, so that a task
+    that later gets the same number does not show it."""
+    from . import task_output
+    try:
+        task_output.prune({t["id"] for t in queue.list(limit=100000)})
+    except Exception:  # noqa: BLE001  tidying up never fails a clear
+        pass
 
 
 def worker_name() -> str:

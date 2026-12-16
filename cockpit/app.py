@@ -163,16 +163,37 @@ def collect(graph: GraphStore, doc_types: list[str], runs: list[dict] | None = N
     }
 
 
-def tasks_payload(dsn: str) -> dict:
-    """The Tasks tab: the queue (if the database has one), runs, and what can be queued."""
-    out = {"runs": crew_runs.list_runs(), "choices": crew_runs.choices(), "tasks": [], "queue": None}
+def tasks_payload(dsn: str, trace_document: str = "", trace_min_score: float = 0.0, trace_limit: int = 8) -> dict:
+    """The Tasks tab: the queue (if the database has one), runs, and what can be queued. The `trace_` arguments
+    are the view of the suggested traces the page is looking at (a baseline can hold more than a page can)."""
+    out = {"runs": crew_runs.list_runs(), "choices": crew_runs.choices(), "tasks": [], "queue": None, "traces": None}
+    try:
+        from esamkit import trace_work
+        out["traces"] = trace_work.overview(settings, document=trace_document, min_score=trace_min_score,
+                                            limit=max(1, min(int(trace_limit), 200)))
+        out["choices"] = {**out["choices"], "requirement_documents": _requirement_documents()}
+    except Exception as e:  # a decisions file that can't be read: the rest of the tab still shows
+        out["traces"] = {"error": f"{type(e).__name__}: {e}", "suggestions": [], "decisions": [], "open": 0, "made_at": None, "undone": 0}
     try:
         from esamkit.tasks import TaskQueue
         out["tasks"] = TaskQueue(dsn).list(limit=50)
+        from esamkit import task_output
+        for t in out["tasks"]:                      # what a task said while it ran: how much, and the latest line
+            if t["kind"] in ("traces", "autolink") and t["status"] != "queued":
+                t["output"] = task_output.summary(t["id"])
         out["queue"] = "ok"
     except Exception as e:  # no database: runs still show
         out["queue"] = f"{type(e).__name__}: {e}"
     return out
+
+
+def _requirement_documents() -> list[str]:
+    """The baseline's documents that state requirements below the top level: the ones a `traces` task can be kept to."""
+    from esamkit.baseline import load_baseline
+    from esamkit.traceability import classification_rules, level_above, level_of_document
+    rules = classification_rules()
+    return sorted(a["id"] for a in load_baseline(settings.baseline_yaml).artifacts
+                  if level_above(level_of_document(a.get("type"), rules), rules))
 
 
 def render_page(data: dict | None = None, source: str = "live") -> str:
@@ -240,13 +261,15 @@ def _queue(dsn: str):
 
 
 @app.get("/api/tasks")
-def tasks_api(runs_dsn: str = Depends(get_runs_dsn)) -> dict:
-    return tasks_payload(runs_dsn)
+def tasks_api(trace_document: str = Query(""), trace_min_score: float = Query(0.0), trace_limit: int = Query(8),
+              runs_dsn: str = Depends(get_runs_dsn)) -> dict:
+    return tasks_payload(runs_dsn, trace_document, trace_min_score, trace_limit)
 
 
 @app.post("/api/tasks")
 def add_task(kind: str = Body(...), arg: str = Body(""), by: str = Body(...), note: str = Body(""),
              against_recommendation: bool = Body(False), priority: int = Body(0),
+             level: str = Body("standard"), preview: bool = Body(False),
              runs_dsn: str = Depends(get_runs_dsn)) -> dict:
     by, arg = by.strip(), arg.strip()
     if not by:
@@ -262,6 +285,17 @@ def add_task(kind: str = Body(...), arg: str = Body(""), by: str = Body(...), no
         payload = {"question": arg}
     elif kind == "env":
         payload = {}
+    elif kind == "traces":          # suggest parents for requirements that have none; `arg` keeps it to one document
+        if arg and arg not in _requirement_documents():
+            raise HTTPException(422, f"{arg!r} is not a document of the baseline that states requirements with a parent level")
+        payload = {"only": arg, "k": 3, "min_score": 0.3}
+    elif kind == "autolink":        # link the clear cases as one batch; `level` says how sure; `preview` links nothing
+        from esamkit import trace_work
+        if arg and arg not in _requirement_documents():
+            raise HTTPException(422, f"{arg!r} is not a document of the baseline that states requirements with a parent level")
+        if level not in trace_work.RULES:
+            raise HTTPException(422, f"the strictness is one of {', '.join(trace_work.RULES)}")
+        payload = {"only": arg, "level": level, "preview": preview}
     elif kind == "approve":
         if not crew_runs.valid_run_id(arg):
             raise HTTPException(404, f"no run {arg!r}")
@@ -276,6 +310,56 @@ def add_task(kind: str = Body(...), arg: str = Body(""), by: str = Body(...), no
         raise HTTPException(422, f"unknown task kind {kind!r}")
     tid = _queue(runs_dsn).add(kind, payload, created_by=by, priority=priority)
     return {"id": tid, "kind": kind, "payload": payload}
+
+
+@app.post("/api/traces/decide")
+def decide_trace(requirement: str = Body(...), parent: str = Body(...), decision: str = Body(...), by: str = Body(...),
+                 note: str = Body(""), graph: GraphStore = Depends(get_graph)) -> dict:
+    """An SE confirms or rejects a suggested trace. A confirmed one becomes a TRACES_TO link at once (the
+    traceability of the requirement's document is rebuilt); a rejected one is not suggested again."""
+    from esamkit import trace_work
+    try:
+        return trace_work.decide(graph, settings, requirement.strip(), parent.strip(), decision, by, note)
+    except ValueError as e:
+        raise HTTPException(422, str(e)) from None
+
+
+@app.post("/api/traces/decide-many")
+def decide_traces(decision: str = Body(...), by: str = Body(...), note: str = Body(""), document: str = Body(""),
+                  min_score: float = Body(0.0), pairs: list | None = Body(None), graph: GraphStore = Depends(get_graph)) -> dict:
+    """Decide many suggestions at once. With `pairs`: those (every candidate of one requirement, "none of
+    these"). Without: the best undecided candidate of every open suggestion of `document` scoring `min_score`
+    or more, as one batch that can be taken back whole."""
+    from esamkit import trace_work
+    try:
+        return trace_work.decide_many(graph, settings, decision, by, note, document=document.strip(), min_score=min_score, pairs=pairs)
+    except ValueError as e:
+        raise HTTPException(422, str(e)) from None
+
+
+@app.post("/api/traces/undo-batch")
+def undo_trace_batch(batch: str = Body(...), by: str = Body(...), graph: GraphStore = Depends(get_graph)) -> dict:
+    """Take a whole automatic batch back: every link of it that still stands leaves the graph."""
+    from esamkit import trace_work
+    if not by.strip():
+        raise HTTPException(422, "say who takes the batch back")
+    try:
+        return trace_work.undo_batch(graph, settings, batch.strip(), by)
+    except LookupError as e:
+        raise HTTPException(404, str(e)) from None
+
+
+@app.post("/api/traces/undo")
+def undo_trace(requirement: str = Body(...), parent: str = Body(...), by: str = Body(...),
+               graph: GraphStore = Depends(get_graph)) -> dict:
+    """Take a decision back: a confirmed trace leaves the graph, a rejected pair can be suggested again."""
+    from esamkit import trace_work
+    if not by.strip():
+        raise HTTPException(422, "say who takes the decision back")
+    try:
+        return trace_work.undo(graph, settings, requirement.strip(), parent.strip(), by)
+    except LookupError as e:
+        raise HTTPException(404, str(e)) from None
 
 
 @app.post("/api/tasks/{task_id}/cancel")
@@ -296,7 +380,17 @@ def clear_tasks(older_than_days: float | None = Body(None), reset_numbers: bool 
     out = {"removed": q.clear(older_than_days=older_than_days)}
     if reset_numbers:
         out["numbers"] = q.reset_numbers()
+    from esamkit.tasks import forget_output
+    forget_output(q)
     return out
+
+
+@app.get("/api/tasks/{task_id}/output")
+def task_output_api(task_id: int, after: int = Query(0)) -> dict:
+    """What the task has said so far, from line `after` on: each stage and each link of a traces or autolink
+    task, written by the worker as it goes. Ask again with the returned `after` to follow a running task."""
+    from esamkit import task_output
+    return task_output.read(task_id, after=max(0, after))
 
 
 @app.post("/api/runs/{run_id}/reject")

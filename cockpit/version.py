@@ -6,7 +6,7 @@ What the Cockpit page asks every few seconds: has anything it shows changed?
     data   the graph, the baseline file, the ontology file, the documents folder and the stored chunks.
            When it changes (an ingest, an undo, a graph reload, a baseline or ontology edit) the page
            fetches everything again and redraws, keeping the SE's place.
-    work   the task list and the run folders. When only this changes the page refreshes its Tasks tab.
+    work   the task list, the run folders, and the suggested traces with the decisions on them. When only this changes the page refreshes its Tasks tab.
 
 A part that cannot be read (the database is down) becomes the text of the error, so the page also
 notices when it comes back.
@@ -64,9 +64,16 @@ def _runs(folder: Path) -> str:
                            for p in folder.iterdir() if p.is_dir()))
 
 
+def _traces(s: Settings) -> str:
+    """The suggested traces and the SE's decisions on them (the Tasks tab's Suggested traces panel)."""
+    from esamkit import trace_work
+    return _digest(_file(trace_work.SUGGESTIONS), _file(trace_work.PREVIEW), _file(s.trace_decisions_yaml))
+
+
 def version_of(graph, dsn: str, s: Settings = default_settings) -> dict:
     parts = {"graph": _try(graph.fingerprint), "baseline": _file(s.baseline_yaml), "ontology": _file(s.ontology_yaml),
              "documents": _folder(s.documents_dir), "chunks": _try(lambda: _chunks(dsn, s.collection)),
-             "tasks": _try(lambda: _tasks(dsn)), "runs": _runs(crew_runs.RUNS)}
+             "tasks": _try(lambda: _tasks(dsn)), "runs": _runs(crew_runs.RUNS),
+             "traces": _traces(s)}
     return {"data": _digest(*(parts[k] for k in ("graph", "baseline", "ontology", "documents", "chunks"))),
-            "work": _digest(parts["tasks"], parts["runs"]), "parts": parts}
+            "work": _digest(parts["tasks"], parts["runs"], parts["traces"]), "parts": parts}

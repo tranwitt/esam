@@ -208,6 +208,12 @@ class Settings:
     # locally. 0 = no limit.
     picture_model_limit: int = int(os.getenv("ESAM_PICTURE_MODEL_LIMIT", "0") or 0)
     # How many pictures of one document are read at the same time (vision model calls, OCR). 1 = one by one.
+    # At review, requirements a document states in another layout (a table, numbered paragraphs, its own ids)
+    # are converted to ESAM's form so they are read. 0 = review the document exactly as written.
+    convert_requirements: bool = (os.getenv("ESAM_CONVERT_REQUIREMENTS", "1") or "1").strip().lower() not in ("0", "no", "false", "off")
+    # Sentences that only read like requirements (a 'shall' outside a requirements section; must, should, is
+    # required to) are converted too, each flagged for the SE. 0 = list them in the review and leave them as text.
+    convert_candidates: bool = (os.getenv("ESAM_CONVERT_CANDIDATES", "1") or "1").strip().lower() not in ("0", "no", "false", "off")
     picture_workers: int = int(os.getenv("ESAM_PICTURE_WORKERS", "4") or 4)
     # Descriptions are cached by picture content and model.
     diagram_cache_dir: Path = _path("ESAM_DIAGRAM_CACHE_DIR", "work/cache/diagrams")

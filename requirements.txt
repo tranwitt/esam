@@ -16,4 +16,5 @@ fastapi>=0.110
 uvicorn>=0.29
 
 # Nothing to install for Word files (built-in readers). Used when present on the machine:
-# LibreOffice (soffice) for .doc/.rtf, tesseract for text in picture diagrams.
+# LibreOffice (soffice) for .doc/.rtf/.odt, tesseract for text in picture diagrams,
+# pdftotext (poppler-utils) or `pip install pypdf` for .pdf.

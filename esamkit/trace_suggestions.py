@@ -42,6 +42,9 @@ _QUANTITY = re.compile(r"\b\d+(?:\.\d+)?\s*(?:ms|s|min|h|hz|khz|mhz|v|mv|a|ma|w|
                        r"kg|n|nm|bar|kpa|psi|rpm|bps|kbps|mbps)\b", re.I)
 
 
+_BLOCK = 512        # requirements ranked at a time: 512 x 20,000 scores is 40 MB
+
+
 def _quantities(text: str) -> set[str]:
     return {re.sub(r"\s+", " ", q.lower()) for q in _QUANTITY.findall(text)}
 
@@ -57,7 +60,7 @@ def _unit(vectors) -> np.ndarray:
 
 
 def suggest(requirements: dict[str, dict], embed, rejected: set[tuple[str, str]] = frozenset(),
-            k: int = 3, min_score: float = 0.3, rules: dict | None = None) -> list[dict]:
+            k: int = 3, min_score: float = 0.3, rules: dict | None = None, say=None, on_found=None) -> list[dict]:
     """For each requirement with no parent, its `k` likeliest parents.
 
     `requirements`: every requirement {id: props} (the graph's Requirement
@@ -65,7 +68,10 @@ def suggest(requirements: dict[str, dict], embed, rejected: set[tuple[str, str]]
     `rejected`: (requirement, parent) pairs an SE turned down.
     Returns [{"requirement", "text", "level", "subsystem", "candidates":
     [{"parent", "text", "score", "reasons"}]}] for requirements that have at
-    least one candidate scoring `min_score` or more, best first."""
+    least one candidate scoring `min_score` or more, best first.
+    To show the work while it runs: `say(text)` is told each stage, and
+    `on_found(suggestion)` each suggestion as soon as it is ranked (in the
+    order they are worked through, not best first)."""
     rules = rules or classification_rules()
     orphans = without_parent(requirements, rules=rules)
     if not orphans:
@@ -76,20 +82,38 @@ def suggest(requirements: dict[str, dict], embed, rejected: set[tuple[str, str]]
         return []
     ids = sorted(set(orphans) | set(uppers))
     text = {i: requirements[i].get("text") or requirements[i].get("name") or "" for i in ids}
+    if say:
+        say(f"Reading the wording of {len(ids)} requirement(s) with the embedding model "
+            f"({len(orphans)} with no parent, {len(uppers)} that can be a parent)...")
     vectors = dict(zip(ids, _unit(embed([text[i] for i in ids]))))
-    upper_matrix = np.stack([vectors[u] for u in uppers])
 
+    # Ranked a block of requirements at a time with numpy: a baseline of tens of thousands of requirements
+    # is millions of pairs, too many to walk one by one.
+    turned_down: dict[str, set] = {}
+    for r, u in rejected:
+        turned_down.setdefault(r, set()).add(u)
     out = []
-    for r in orphans:
-        scores = upper_matrix @ vectors[r]
-        ranked = [(float(s), u) for s, u in zip(scores, uppers)
-                  if requirements[u].get("level") == wanted[r] and (r, u) not in rejected and s >= min_score]
-        ranked.sort(key=lambda x: (-x[0], x[1]))
-        candidates = [{"parent": u, "text": text[u], "score": round(s, 3), "reasons": _reasons(s, requirements[r],
-                       requirements[u], text[r], text[u])} for s, u in ranked[:k]]
-        if candidates:
-            out.append({"requirement": r, "text": text[r], "level": requirements[r].get("level"),
-                        "subsystem": requirements[r].get("subsystem"), "candidates": candidates})
+    for level in sorted(set(wanted.values()) - {None}):
+        mine = [r for r in orphans if wanted[r] == level]
+        theirs = [u for u in uppers if requirements[u].get("level") == level]
+        if not mine or not theirs:
+            continue
+        upper_matrix = np.stack([vectors[u] for u in theirs])
+        for at in range(0, len(mine), _BLOCK):
+            block = mine[at:at + _BLOCK]
+            scores = np.stack([vectors[r] for r in block]) @ upper_matrix.T
+            for row, r in zip(scores, block):
+                want = min(len(theirs), k + len(turned_down.get(r, ())))        # room for the ones turned down
+                top = np.argpartition(-row, want - 1)[:want] if want < len(theirs) else np.arange(len(theirs))
+                ranked = sorted(((float(row[n]), theirs[n]) for n in top if row[n] >= min_score
+                                 and theirs[n] not in turned_down.get(r, ())), key=lambda x: (-x[0], x[1]))
+                candidates = [{"parent": u, "text": text[u], "score": round(s, 3), "reasons": _reasons(s, requirements[r],
+                               requirements[u], text[r], text[u])} for s, u in ranked[:k]]
+                if candidates:
+                    out.append({"requirement": r, "text": text[r], "level": requirements[r].get("level"),
+                                "subsystem": requirements[r].get("subsystem"), "candidates": candidates})
+                    if on_found:
+                        on_found(out[-1])
     out.sort(key=lambda s: (-s["candidates"][0]["score"], s["requirement"]))
     return out
 

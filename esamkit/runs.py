@@ -63,6 +63,23 @@ def verification_lines(state: dict) -> list[str]:
             "Health verification: NOT RUN"]
 
 
+def record_decision(state: dict, decision: dict) -> None:
+    """Make `decision` the run's decision (state["approval"]) and add it to its history (state["decisions"]).
+    A run can be decided more than once: an approval whose ingest was refused and undone is approved again."""
+    if state.get("approval") and not state.get("decisions"):
+        state["decisions"] = [state["approval"]]                   # a run decided before the history was kept
+    state["approval"] = decision
+    state.setdefault("decisions", []).append(decision)
+
+
+def decisions_of(state: dict) -> list[dict]:
+    """Every decision an SE made on the run, oldest first: who, when, which, the reason given, and whether an
+    approval went against the reviewer's recommendation."""
+    made = state.get("decisions") or ([state["approval"]] if state.get("approval") else [])
+    return [{"decision": d.get("decision", ""), "by": d.get("by", ""), "at": d.get("at", ""), "note": (d.get("note") or "").strip(),
+             "against_recommendation": bool(d.get("against_recommendation"))} for d in made]
+
+
 def awaits_decision(folder: Path, state: dict) -> bool:
     """Can an SE approve or reject this run? Yes while it awaits approval, and again after an ingest that was
     refused and undone (nothing of it is in the baseline, so approving runs the ingest afresh)."""
@@ -78,9 +95,11 @@ def summary(folder: Path) -> dict:
     return {"run_id": folder.name, "kind": s.get("kind") or _kind(folder.name), "state": s.get("state", ""),
             "document": (s.get("entry") or {}).get("id", ""), "recommendation": s.get("recommendation", ""),
             "verdict": s.get("verdict", ""), "lint": s.get("final_lint"), "approval": s.get("approval"),
+            "decisions": decisions_of(s),
             "ingestion": ((s.get("verification") or {}).get("ingestion") or {}).get("ok"),      # None: not verified (yet)
             "health": ((s.get("verification") or {}).get("health") or {}).get("ok"),
             "awaits_decision": awaits_decision(folder, s),
+            "converted_requirements": len((s.get("requirement_conversion") or {}).get("converted") or []),
             "refusal": {"reason": refusal["reason"], "undone": refusal["clean"], "left": refusal["left"]} if refusal else None,
             "undone": bool(s.get("undo")) or s.get("state") == "undone",
             "created": s.get("created") or datetime.fromtimestamp(folder.stat().st_mtime, timezone.utc).isoformat(timespec="seconds"),
@@ -105,8 +124,9 @@ def reject(run_id: str, by: str, note: str) -> dict:
     state = read_state(folder)
     if not awaits_decision(folder, state):
         raise ValueError(f"{run_id} is {state.get('state') or 'not a pipeline run'}, not awaiting approval")
-    state.update(state="rejected", approval={"decision": "rejected", "by": by.strip(), "note": note.strip(),
-                                             "at": datetime.now(timezone.utc).isoformat(timespec="seconds")})
+    state["state"] = "rejected"
+    record_decision(state, {"decision": "rejected", "by": by.strip(), "note": note.strip(),
+                            "at": datetime.now(timezone.utc).isoformat(timespec="seconds")})
     (folder / "state.json").write_text(json.dumps(state, indent=1, default=str))
     return state
 

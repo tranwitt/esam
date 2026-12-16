@@ -1,0 +1,34 @@
+﻿SRS-BRK-002 Brake ECU software requirements, increment 2
+Revision: A
+1. Scope
+This document states the software requirements of increment 2. The supplier shall deliver a build every month. The harness must be shielded.
+3. Requirements
+REQ-012: The software shall release the brake on throttle.
+Verification: Test
+Parent: SYS-SSDD-SUSP-040
+BRK-REQ-13
+The software shall dim the lamp. The software shall then confirm it.
+The software shall beep twice. [REQ-77]
+Requirement 14: The software shall chirp.
+    • The software shall log every fault.
+    • The software shall time-stamp every fault.
+3.2.1 Brake hold
+The software shall hold the brake on a slope.
+3.3 Tables
+Identifier
+Shall Statement
+Verif.
+R-1
+The software shall start in 2 s.
+Test
+R-2
+The software must stop in 1 s.
+Analysis
+
+ID
+BRK-9
+Requirement
+The software shall latch the fault.
+Verification
+Inspection
+In normal operation the software shall poll the sensor at 100 Hz. The driver should be seated.

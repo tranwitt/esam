@@ -157,9 +157,75 @@ machine), and the evidence for each: numbers with units both state, terms both u
 ```bash
 python -m crew.main traces suggest [--k 3] [--min-score 0.3] [--only SRS-BRK-001]
 python -m crew.main traces confirm SW-SRS-DCL-022 SYS-SSDD-SUSP-042 [--note "..."]
+python -m crew.main traces undo    SW-SRS-DCL-022 SYS-SSDD-SUSP-042     # take a decision back
+python -m crew.main tasks add traces [SRS-DCL-001]                      # the same suggestions, as a task
 python -m crew.main traces reject  SW-SRS-DCL-022 SYS-SSDD-SUSP-044 [--note "..."]
 python -m crew.main traces decisions
 ```
+
+**As a job, decided in the Cockpit.** "Suggest traces for requirements with no parent" is a kind of task: choose it
+under *Add a task* in the Cockpit (for every document or the requirements of one), or `tasks add traces
+[document]`. A worker makes the suggestions; no agent and no chat model is involved. The Tasks tab's **Suggested
+traces** panel then lists each requirement with its candidates, their scores and the evidence, with **Confirm**
+and **Reject** on every candidate and an optional note. A confirmed trace is a link in the graph at once; a
+rejected pair is not suggested again. Decisions are recorded under the name in "Your name" and listed below the
+suggestions.
+
+**Linking automatically, for a large backlog.** When there are more untraced requirements than an SE can decide
+one by one, the clear cases can be linked without asking:
+
+```bash
+python -m crew.main traces autolink --dry-run [--level strict|standard|loose] [--only SRS-BRK-001]   # what it would do
+python -m crew.main traces autolink [--level standard] --by "T. Witt"                               # do it, as one batch
+python -m crew.main traces undo-batch auto-20261214-124200                                          # take the batch back
+python -m crew.main tasks add autolink [SRS-BRK-001] [--level strict] [--preview]                   # the same, as a task
+```
+
+A wording score alone does not say a trace exists, so a candidate has to pass a rule to be linked:
+
+| Level | Score of the best candidate | Ahead of the next candidate by | A shared fact |
+|---|---|---|---|
+| `strict` | at least 0.70 | at least 0.15 | required |
+| `standard` (default) | at least 0.60 | at least 0.10 | required |
+| `loose` | at least 0.50 | at least 0.05 | not required |
+
+A shared fact is a number with its unit that both state ("15 ms"), the same subsystem, or the requirement's
+subsystem being part of the system (or subsystem) the candidate is allocated to. The variant and the vehicle do
+not count: everything is part of them. What does not pass stays in the suggestions for an SE.
+
+- **They count at once.** An automatic link is a `TRACES_TO` link like any other: the requirement is no longer
+  untraced, in the health report, the coverage and the Cockpit. It is marked `origin: auto` (an SE's is
+  `se_decision`), with its batch and score, and the Graph tab says "linked automatically" beside it.
+- **Measured on your baseline.** Every run, preview or not, also checks the rule against what your documents
+  state: it hides the parents they name, lets the rule pick, and reports "of N requirements whose parent a
+  document states, the rule links M and K of those are the stated parent (P%)". Preview first and choose the
+  level by that figure, not by the level's name. With few stated parents the figure says little, and it says so.
+- **Undo.** A batch can be taken back whole (`traces undo-batch`, or **Undo batch** in the Cockpit), and any one
+  link on its own. A link an SE has confirmed since is the SE's and stays. Undone links are untraced again.
+- In the Cockpit: under *Add a task*, "Preview automatic linking" and "Link requirements automatically", with the
+  level and the document. The Suggested traces panel shows the last preview and every batch.
+  While `traces suggest`, `traces autolink` and `traces confirm-all` work, they show each stage and each link:
+  `suggest  A -> B  0.71` as a suggestion is ranked, `link  A -> B  0.82 (+0.10 ahead)` as the rule picks one
+  (`would link` in a preview), the step that makes the links in the graph, `NOT made A -> B: why` for any the graph
+  does not hold afterwards, and how far the embedding model is (`embedded 512 of 25000`). `--quiet` shows the
+  result only.
+  The command and the task run the same code (`trace_work.link_and_refresh`): both link, then make the suggestions
+  again, so the panel shows the same thing whichever was used. They can still differ in who the batch is recorded
+  under (`--by`, default your login; the task uses "Your name") and in the environment: the task runs under the
+  worker's `ESAM_ENV` and `.env`, the command under your shell's or `--env`.
+- **What the rule leaves.** An SE can decide the rest many at a time: `traces confirm-all --only SRS-BRK-001
+  --min-score 0.7 --by "T. Witt"` confirms the best suggestion of every requirement of that document scoring 0.7
+  or more (`reject-all` likewise), as one batch (`bulk-...`) that `traces undo-batch` takes back. In the Cockpit
+  it is the filter above the cards and **Confirm the best suggestion of all N**. These are recorded as the SE's
+  decisions, not as automatic links.
+- **Size.** Ranking is done in blocks with numpy, the model is asked for each text once per run, and the
+  decisions and suggestions files are read once per change. With a stand-in for the model, 20,000 untraced
+  requirements against 5,000 parents rank in about 6 s (it was 53 s) and the Cockpit's view of them takes
+  about a second (it was 30 s and 21 MB). The embedding model itself is the part that takes time on a real run.
+
+**Undo.** Every decision can be taken back, from its card, from the list of decisions, or with `traces undo`:
+a confirmed link leaves the graph again, and a rejected pair can be suggested again (queue the job once more
+to see it). What was taken back, by whom and when, is kept under `undone:` in the decisions file.
 
 A suggestion is never a link. `confirm` and `reject` write the SE's decision, with who and when, to
 `data/traceability/decisions.yaml` (`ESAM_TRACE_DECISIONS`) and rebuild that document's traceability. A
@@ -557,7 +623,7 @@ comparison ESAM defines, not a rule of the DID), and only the top-level paragrap
 agents are told to say, from the text, whether each paragraph without a heading is covered elsewhere, and can
 quote what a paragraph must contain with `standard_clause` (`DI-IPSC-81439 4.x.y.4`).
 
-**Word documents and pictures.** `review` and `inbox` take `.md .txt .docx .doc .rtf` and picture files.
+**Word documents, PDFs and pictures.** `review` and `inbox` take `.md .txt .docx .docm .doc .rtf .odt .pdf` and picture files.
 The file is converted to markdown once, when it arrives (`esamkit/readers.py`); the agents review that
 markdown, the approval request says it was converted and by what, and lists every picture with how it was
 read (described by a model: compare with the picture; not described: its content is not searchable). On
@@ -789,7 +855,89 @@ word (`Test`), or other names (`Parent:`, `Verification method:`, `Qualification
 it says shall, must or will, and an unindented attribute line only when its values look like values
 (`Verification: see table 4` stays a sentence). The review lists the requirements it read this way
 (`read_loosely`, and a note with the line numbers) so the SE can confirm them. Requirements in a table, under
-numbered paragraphs or with another id (`REQ-012`) are not read; `restructure` drafts those.
+numbered paragraphs or with another id (`REQ-012`) are not read as written; the review converts them.
+
+**Requirements in another layout are converted at review.** When `review` (or `inbox`) receives an SRS or SSDD,
+Word files (`.doc`, `.docx`) included, whatever the document marks as a requirement without writing it in ESAM's
+form is written in that form before the agents see it, so that it reaches the graph:
+
+| The document has | Example |
+|---|---|
+| its own id or number at the start of a paragraph | `REQ-012: The software shall …`, `3.2.1 The software shall …`, `Requirement 12: …` |
+| its own id inside the statement | at the end `… shall beep. [REQ-77]`, `… flash once (REQ-78).`, `… ID: BRK-9`, `… the brake - REQ-83`; in the middle `The software (REQ-80) shall …`; at the start `[REQ-77] …`, `<REQ-87> …`, `Requirement ID BRK-91: …`, `ID BRK-92 …`, `[12345] …` |
+| its own id written loosely | `[req-88]`, `[REQ 90]`; several in one tag or side by side, `[REQ-96, REQ-97]`, `[REQ-94] [REQ-95]`: the first is taken and the rest are noted for the SE |
+| its own id on the line above or below | **BRK-REQ-12** then the sentence; the sentence then `Requirement ID: BRK-10` or `[REQ-201]` |
+| one id for a paragraph of several sentences | `[REQ-204] … shall hold. It shall release …`: one requirement, flagged when it holds more than one "shall" |
+| a heading with one requirement under it | `3.2.1 Brake hold`, `REQ-202 Brake hold` or `Requirement 12: Brake hold`, then `The software shall …` |
+| a requirements table | with headings (`Identifier`, `Shall Statement`, `Verif.` …), without a heading row, or one small table per requirement |
+| a "shall" sentence in a requirements section | a list item or a paragraph under a heading that speaks of requirements |
+
+Attribute paragraphs below a statement (`Verification: Test`, `Parent: SYS-SSDD-SUSP-040`) go with it.
+
+What only looks like an id stays in the statement's words:
+
+- a tag at the end that does not say it is a requirement's id, `… report to the unit (ECU-1).`, `… AES-256 (FIPS-197).`
+  It is taken as the id only when the document uses such ids elsewhere (`IF-012: …` at the start of a paragraph,
+  an id column) or tags three or more statements alike (`(GW-1)`, `(GW-2)`, `(GW-3)`); the SE is then asked to check;
+- an id that is the subject of the sentence, `ECU-1 shall hold the brake.` (`BRK-7 The controller shall …` and
+  `REQ-6: shall …` are ids);
+- another document's ESAM id. One of the level above (`SYS-SSDD-BRK-010` over a statement of an SRS) becomes
+  `Traces to:`; any other is dropped and noted.
+
+```
+Requirements in another layout:
+  11 requirement(s) the document states in another layout were converted to ESAM's form so they are read (4 from paragraphs with their own id, 2 from list items, …); 0 already readable as written.
+  SW-SRS-BRK-040  ← REQ-012: The software shall release the brake on throttle.
+  ...
+  2 of them need a look (e.g. SW-SRS-BRK-050: holds 2 requirement sentences: it may be more than one requirement): check them before approving.
+  3 more sentence(s) read like requirements and were left as text for you to judge (1 with 'shall' outside a requirements section, 2 with must, should or the like); …
+```
+
+- **Every file format.** The conversion works on the text ESAM reads from the file, so it is the same for
+  `.doc`, `.docx`, `.docm`, `.rtf`, `.odt`, `.md`, `.txt` and `.pdf`. Formats that keep tables (`.doc`, `.docx`,
+  `.rtf`, `.odt`, `.md`) keep what a table says about each requirement. A `.pdf` or `.txt` gives one table cell
+  per line: the requirement and an id on the line above are still found, its verification column is not.
+- **Every document type that states requirements.** An SSDD's become system requirements (`SYS-SSDD-…`), an
+  SRS's software requirements (`SW-SRS-…`); the ontology says which types state requirements. For any other type
+  (ICD, SDD, STD, STP, STR) nothing is converted, because there is no requirement id of that type to give, but
+  the statements the document marks as requirements are listed with their original ids, so you see they are
+  there and can move them to an SRS or SSDD.
+- **Candidates are converted too.** In the same pass, anything else that reads like a requirement is found: a
+  "shall" sentence outside a requirements section, and sentences that say must, should, is required to, needs
+  to, has to (or "The … will …"). The document does not mark these as requirements, and many are design rules
+  or explanation, so each is converted as a *candidate*: the summary names them, the conversion report lists
+  them under their own heading, and each carries the reason it needs your check. Reject the run, or review with
+  `--no-convert-candidates`, if they should stay text; `ESAM_CONVERT_CANDIDATES=0` leaves candidates as text for
+  every review and lists them instead (`restructure <file> --choose` then lets you pick).
+- **The original id.** The id the document gives a statement is looked for in the statement itself: a tag or
+  label at its start or end is taken off the words; one in the middle stays, so the words remain the
+  document's. Each sentence of a paragraph is looked at on its own, and so is each requirement cell of a table
+  that has no id column. An id that is a reference is not taken: an id ESAM follows (`SYS-SSDD-SUSP-040`,
+  `ICD-BRK-001`), a baseline node (`VAR-001`), a standard or a bus (`ISO-26262`, `CAN-2`), or a bare id in
+  running text ("as in REQ-12"). With several ids in one statement the first is its own and the rest are flagged.
+- **Requirements already in ESAM's form are analysed too.** At review every requirement's statement is looked
+  at for an original id, not only the ones being converted. A requirement with no `Original id:` line whose
+  statement carries one (`… shall hold. [REQ-12]`, `(BRK-REQ-7)`, `(ID: X-9)`) gets it as its original id; the
+  words are left as they are. Here the tag has to name a requirement or be labelled, so "(GW-1)" at the end
+  of a sentence is not taken. Each requirement in the review has `original_id` and where it was found, the
+  review counts them (`original_ids`), and a note names the ones read from the statement for you to confirm.
+  The original id is a property of the requirement in the graph and shows in the Cockpit.
+- **Flags.** A converted statement that says must or will, not shall, or that holds more than one requirement
+  sentence under one id, is converted whole and flagged for a look.
+- **Word for word, insert-only.** Each converted line is added directly after the statement it comes from, with
+  the columns ESAM knows (verification, parent, safety) as its attribute line. Nothing is changed or removed,
+  and that is checked; if the check fails the document is reviewed as it came and the review says so.
+- **Ids.** ESAM gives each one an id of the document's series; the document's own id stays on an
+  `Original id:` line and shows in the Cockpit. In a later revision a statement with the same own id, or else
+  the same words, keeps its ESAM id, and an id a dropped requirement had is not given to another.
+- **The SE decides.** The run folder holds `requirement_conversion.md` (every converted line beside its source)
+  and the document as it came (`incoming/as_received/`, kept with the originals on approval). The approval
+  request ends with a "Requirements converted to ESAM's form" section, and the Cockpit's decision card says how
+  many were converted. Approving ingests the converted text; rejecting ingests nothing.
+- **Off:** `review <file> --no-convert` for one document, `ESAM_CONVERT_REQUIREMENTS=0` for all. The document is
+  then reviewed exactly as written and the review reports the statements it could not read.
+
+`restructure` remains for a document that is already ingested, and for choosing statements one by one.
 
 **A software requirement traces to a system requirement** and sits one level below it. The ontology gives
 the order (`requirement_classification.order: [system, software]`; `tier` 1 and 2). The two are joined by one

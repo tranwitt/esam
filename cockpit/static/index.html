@@ -332,6 +332,16 @@ footer { color: var(--ink-2); font-size: 12px; }
 .decide + .decide { margin-top: 10px; }
 .decide h3 { margin: 0; font: 600 14px var(--f-display); letter-spacing: 0.02em; }
 .decide .meta { color: var(--ink-2); font-size: 12.5px; }
+[hidden] { display: none !important; }   /* an element's own display rule must not bring a hidden one back */
+.trace { border: 1px solid var(--line, #d8dde3); border-radius: 8px; padding: 10px 12px; margin-top: 10px; display: grid; gap: 6px; }
+.trace .head { font-size: 13px; } .trace .cand { display: grid; grid-template-columns: 1fr auto; gap: 4px 12px; align-items: start; padding-top: 6px; border-top: 1px dashed var(--line, #d8dde3); }
+.trace .cand .why { font-size: 12px; color: var(--ink-2); } .trace .cand .acts { display: flex; gap: 6px; align-items: center; white-space: nowrap; }
+.trace input[type=text] { width: 100%; } table.decisions td { font-size: 12.5px; vertical-align: top; }
+.decided { font-size: 12.5px; color: var(--ink-2); margin-top: 4px; }
+.decided strong { color: var(--ink); }
+.decided[data-decision="rejected"] strong { color: var(--bad, #a33); }
+.reason { font-size: 12.5px; color: var(--ink); margin-top: 2px; white-space: normal; overflow-wrap: anywhere; max-width: 60ch; }
+.reason q { font-style: italic; }
 .links { display: flex; flex-wrap: wrap; gap: 4px 12px; font-size: 12.5px; }
 .links a { color: var(--accent); }
 .form { display: grid; gap: 10px; }
@@ -349,6 +359,11 @@ footer { color: var(--ink-2); font-size: 12px; }
 .msg.bad { color: var(--crit); }
 .msg.good { color: var(--ok); }
 .outcome { max-width: 46ch; min-width: 24ch; overflow-wrap: anywhere; }
+.outcome .now { color: var(--muted, #5b6673); font-size: 12px; margin-top: 2px; }
+button.linkish { background: none; border: 0; padding: 0; color: var(--accent); cursor: pointer; font: inherit; text-decoration: underline; }
+tr.output-row td { padding-top: 0; max-width: 0; }       /* max-width 0: a long line scrolls inside the box, it does not widen the table */
+pre.task-output { margin: 0; max-height: 320px; overflow: auto; background: #0f1720; color: #e6edf3; padding: 10px 12px; border-radius: 6px;
+  font: 12px/1.5 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; white-space: pre; }
 .cmd { font-family: var(--f-mono); font-size: 12px; background: var(--paper); border: 1px solid var(--rule); border-radius: 4px; padding: 6px 8px;
        overflow-x: auto; white-space: nowrap; }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
@@ -471,6 +486,13 @@ footer { color: var(--ink-2); font-size: 12px; }
             <div id="awaiting"></div>
           </div>
           <div class="panel">
+            <h2>Suggested traces <span class="chip" id="traces-count" hidden></span></h2>
+            <p class="sub">For a requirement no document joins to a parent, the requirements a level above whose wording is closest.
+              A suggestion is not a link: confirm it and it becomes one, reject it and it is not suggested again. Either can be undone.
+              The score ranks the candidates of one requirement; it does not say a trace exists.</p>
+            <div id="traces"></div>
+          </div>
+          <div class="panel">
             <h2>Task list</h2>
             <p class="sub">Work queued for the crew, newest first. A worker takes the highest-priority, oldest queued task.</p>
             <div class="scroll"><table id="task-table"></table></div>
@@ -491,11 +513,20 @@ footer { color: var(--ink-2); font-size: 12px; }
                   <option value="ask">Ask a question</option>
                   <option value="review">Review a document for ingestion</option>
                   <option value="author">Draft an SRS from a brief</option>
+                  <option value="traces">Suggest traces for requirements with no parent</option>
+                  <option value="autolink-preview">Preview automatic linking (links nothing)</option>
+                  <option value="autolink">Link requirements automatically (clear cases)</option>
                   <option value="env">Check the environment</option>
                 </select></label>
               <label id="tf-arg-label"><span id="tf-arg-name">Question</span>
                 <textarea id="tf-question" placeholder="Which brake requirements have no test?"></textarea>
                 <select id="tf-file" hidden></select></label>
+              <label id="tf-level-label" hidden>How sure a link has to be
+                <select id="tf-level">
+                  <option value="strict">Strict: a high score, far ahead of the next, and a shared fact</option>
+                  <option value="standard" selected>Standard: a good score, ahead of the next, and a shared fact</option>
+                  <option value="loose">Loose: a fair score, just ahead of the next</option>
+                </select></label>
               <label>Your name <input type="text" id="tf-by" autocomplete="name" placeholder="e.g. A. Engineer"></label>
               <div class="row2"><button class="btn primary" type="submit" id="tf-submit">Queue task</button>
                 <span class="msg" id="tf-msg" role="status"></span></div>
@@ -647,6 +678,18 @@ function kinds(items, textOf) {
 const isEntry = (v) => v && (v.label === "Requirement" || v.label === "TestCase");
 const BIG = 12;                     // a document with more requirements or test cases than this is drawn as a stack
 const drawAll = new Set();          // documents the SE asked to see drawn in full
+const STEP = 24;                    // how many more entries a click on a stack draws
+const opened = new Map();           // document -> how many of its entries the SE has opened out of its stack
+// Clicking a stack opens it: the next entries are drawn (all of them when few are left), and the document is
+// selected so the panel lists them. A stack that still holds more stays, with what is left.
+function openStack(doc) {
+  const total = (M.children.get(doc) || []).filter((k) => isEntry(M.byId.get(k))).length;
+  const now = (opened.get(doc) || 0) + STEP;
+  opened.set(doc, total - now <= STEP / 2 ? total : now);       // do not leave a stack of a handful
+  selected = doc; netPos = null;
+  renderView();
+}
+function closeStack(doc) { opened.delete(doc); drawAll.delete(doc); netPos = null; renderView(); }
 let V = null;                       // what the drawings show: M, less the entries folded into stacks
 // The entries in focus: the selected one and what it is linked to (a few of each).
 function inFocus() {
@@ -664,7 +707,9 @@ function viewModel(focus) {
   for (const [p, kids] of M.children) {
     const pv = M.byId.get(p), entries = kids.filter((k) => isEntry(M.byId.get(k)));
     if (!pv || pv.label !== "DesignArtifact" || entries.length <= BIG || drawAll.has(p)) { children.set(p, kids); continue; }
-    const keep = kids.filter((k) => !isEntry(M.byId.get(k)) || focus.has(k)), hidden = entries.filter((k) => !focus.has(k));
+    const open = new Set(entries.slice(0, opened.get(p) || 0));
+    const keep = kids.filter((k) => !isEntry(M.byId.get(k)) || focus.has(k) || open.has(k)), hidden = entries.filter((k) => !focus.has(k) && !open.has(k));
+    if (!hidden.length) { children.set(p, kids); continue; }       // everything is opened: no stack left
     for (const k of hidden) byId.delete(k);
     const first = M.byId.get(entries[0]), id = "stack:" + p;
     const what = first.label === "TestCase" ? "test cases" : LEVELS[levelOf(first)].name.toLowerCase() + "s";
@@ -1151,10 +1196,10 @@ $("#onto-copy").addEventListener("click", async () => {
 
 // ── Graph: tree outline ──────────────────────────────────────────────────────
 function treeRow(v) {
-  if (v.label === "Stack") return h("button.row.stack", { type: "button", title: "Listed in the panel on the right, a page at a time",
-    on: { click: (ev) => { ev.preventDefault(); select(v.props.of); } } }, "… ", v.props.name,
+  if (v.label === "Stack") return h("button.row.stack", { type: "button", title: `Show the next ${Math.min(STEP, v.props.count)} here; all of them are listed in the panel on the right`,
+    on: { click: (ev) => { ev.preventDefault(); openStack(v.props.of); } } }, "… ", v.props.name,
     v.props.tested != null ? h("span.note", {}, ` · ${num(v.props.tested)} of ${num(v.props.total)} tested`) : null,
-    h("span.note", {}, " · click to list them, or use Find"));
+    h("span.note", {}, ` · click to show ${v.props.count <= STEP * 1.5 ? "them" : "the next " + STEP}`));
   const outs = M.ifaces.filter((e) => e.from_eid === v.eid).length, ins = M.ifaces.filter((e) => e.to_eid === v.eid).length;
   return h("button.row", { type: "button", "data-eid": v.eid, on: { click: (ev) => { ev.preventDefault(); select(v.eid); } } },
     chip(v), h("span.mono", {}, v.eid), h("span.nm", {}, v.props.name || ""),
@@ -1266,17 +1311,17 @@ function renderCombined() {
   }
   for (const v of shown) {
     const { x, y: yy } = at(v.eid), stack = v.label === "Stack", t = stack ? { cls: "stack" } : typeOf(v);
-    const target = stack ? v.props.of : v.eid;                       // a stack opens its document, whose panel lists the entries
+    const target = v.eid, pick = () => (stack ? openStack(v.props.of) : select(target));   // a click on a stack opens it
     const g = s("g", { class: "node" + (stack ? " stack" : ""), tabindex: 0, role: "button",
       "aria-label": stack ? `${v.props.name} of ${v.props.of}: list them` : `${v.eid} ${v.props.name || ""}` });
     if (!stack) g.setAttribute("data-eid", v.eid);
     g.append(s("rect", { class: "box s-" + t.cls, x, y: yy, width: W, height: H, rx: 5 }));
     g.append(s("text", { class: "eid", x: x + 8, y: yy + 14 }, stack ? `+ ${num(v.props.count)}${v.props.count < v.props.total ? " more" : ""}` : v.eid));
     g.append(s("text", { class: "nm", x: x + 8, y: yy + 28 }, fit(stack ? v.props.what : v.props.name || "", 20)));
-    if (stack) g.append(s("title", {}, `${v.props.name} in ${v.props.of}. Click to list them in the panel; Find jumps to one.`));
+    if (stack) g.append(s("title", {}, `${v.props.name} in ${v.props.of}. Click to draw ${v.props.count <= STEP * 1.5 ? "them" : "the next " + STEP}; Find jumps to one.`));
     if (v.props.safety_critical) g.append(s("text", { class: "scmark", x: x + W - 6, y: yy + 13, "text-anchor": "end" }, "SC"));
-    g.addEventListener("click", () => select(target));
-    g.addEventListener("keydown", (ev) => { if (ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); select(target); } });
+    g.addEventListener("click", pick);
+    g.addEventListener("keydown", (ev) => { if (ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); pick(); } });
     svg.append(g);
   }
   return svg;
@@ -1345,15 +1390,15 @@ function renderNetwork() {
   }
   const nodes = new Map();
   for (const v of N.byId.values()) {
-    const stack = v.label === "Stack", target = stack ? v.props.of : v.eid;
+    const stack = v.label === "Stack", pick = () => (stack ? openStack(v.props.of) : select(v.eid));
     const t = stack ? { r: 9, cls: "stack", name: "Stack" } : typeOf(v);
     const g = s("g", { class: "node", tabindex: 0, role: "button", "aria-label": stack ? v.props.name : v.eid });
     if (!stack) g.setAttribute("data-eid", v.eid);
     g.append(s("circle", { r: t.r, class: "f-" + t.cls }));
     g.append(s("text", { class: "eid halo", y: t.r + 13, "text-anchor": "middle" }, stack ? `+ ${num(v.props.count)}` : v.eid));
-    g.append(s("title", {}, stack ? `${v.props.name} in ${v.props.of}. Click to list them in the panel.` : `${t.name}: ${v.props.name || v.eid}`));
+    g.append(s("title", {}, stack ? `${v.props.name} in ${v.props.of}. Click to draw ${v.props.count <= STEP * 1.5 ? "them" : "the next " + STEP}.` : `${t.name}: ${v.props.name || v.eid}`));
     nodes.set(v.eid, g); svg.append(g);
-    g.addEventListener("keydown", (ev) => { if (ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); select(target); } });
+    g.addEventListener("keydown", (ev) => { if (ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); pick(); } });
     // drag to rearrange; a press without movement is a click (select)
     g.addEventListener("pointerdown", (ev) => {
       ev.preventDefault(); g.setPointerCapture(ev.pointerId);
@@ -1364,7 +1409,7 @@ function renderNetwork() {
         if (Math.abs(q.x - start.x) + Math.abs(q.y - start.y) > 3) moved = true;
         p.x = Math.max(10, Math.min(w - 10, ox + q.x - start.x)); p.y = Math.max(10, Math.min(ht - 10, oy + q.y - start.y)); place();
       };
-      const up = () => { g.removeEventListener("pointermove", move); g.removeEventListener("pointerup", up); if (!moved) select(target); };
+      const up = () => { g.removeEventListener("pointermove", move); g.removeEventListener("pointerup", up); if (!moved) pick(); };
       g.addEventListener("pointermove", move); g.addEventListener("pointerup", up);
     });
   }
@@ -1381,7 +1426,7 @@ function renderNetwork() {
 
 // ── Details panel ────────────────────────────────────────────────────────────
 const HIDE = new Set(["id", "name", "level", "level_source", "tier"]);      // the last three are said in words under "Level"
-const LABEL = { traces_to: "traces to", source_artifact: "stated in", subsystem: "allocated to", artifact_type: "type", original_id: "original id" };
+const LABEL = { traces_to: "traces to", source_artifact: "stated in", subsystem: "allocated to", artifact_type: "type", original_id: "original id", original_id_from: "original id found in", original_id_note: "original id note" };
 const fmt = (v) => (v === true ? "yes" : v === false ? "no" : Array.isArray(v) ? v.join(", ") : typeof v === "object" ? JSON.stringify(v) : String(v));
 function renderDetails() {
   const box = $("#details");
@@ -1409,9 +1454,13 @@ function renderDetails() {
     parts.push(h("h4", {}, `Contains (${num(kids.length)})`), paged(kids, kidItem, { text: (id) => id + " " + (M.byId.get(id).props.text || M.byId.get(id).props.name || "") }));
     // more than fits in the drawing: the SE may still ask for all of them, up to a size a drawing can carry
     if (v.label === "DesignArtifact" && entries > BIG) parts.push(h("p.note", {},
-      drawAll.has(v.eid) ? "All of them are drawn. " : `The drawing shows them as one stack, plus the ones linked to what you select. `,
-      entries <= 400 ? h("button.btn.small", { type: "button", on: { click: () => { drawAll.has(v.eid) ? drawAll.delete(v.eid) : drawAll.add(v.eid); netPos = null; renderView(); } } },
-        drawAll.has(v.eid) ? "Fold them into a stack" : `Draw all ${num(entries)}`) : `(${num(entries)} are too many to draw at once.)`));
+      drawAll.has(v.eid) || (opened.get(v.eid) || 0) >= entries ? "All of them are drawn. "
+        : opened.get(v.eid) ? `The first ${num(opened.get(v.eid))} are drawn; the rest are one stack. Click the stack for the next ${STEP}. `
+        : `The drawing shows them as one stack, plus the ones linked to what you select. Click the stack to draw the next ${STEP}. `,
+      drawAll.has(v.eid) || opened.get(v.eid) ? h("button.btn.small", { type: "button", on: { click: () => closeStack(v.eid) } }, "Fold them into a stack") : null,
+      " ", drawAll.has(v.eid) || (opened.get(v.eid) || 0) >= entries ? null
+        : entries <= 400 ? h("button.btn.small", { type: "button", on: { click: () => { drawAll.add(v.eid); netPos = null; renderView(); } } }, `Draw all ${num(entries)}`)
+        : `(${num(entries)} are too many to draw all at once.)`));
   }
 
   const outs = M.ifaces.filter((e) => e.from_eid === v.eid), ins = M.ifaces.filter((e) => e.to_eid === v.eid);
@@ -1432,7 +1481,10 @@ function renderDetails() {
     const reqItem = (id) => h("li", {}, nodeLink(id), " ", h("span.note", {}, M.byId.get(id)?.props.name || ""));
     parts.push(h("h4", {}, "Level"), h("p", {}, h("span.chip.t-req", {}, LEVELS[lv].code), " ", LEVELS[lv].name,
       h("span.note", {}, " (" + ({ document: "its document says so: an SSDD states system requirements, an SRS software requirements", id: "from its id", stated: "stated on its Level: line", wording: "from the subject of its \"shall\"", assumed: "assumed: neither stated nor clear from its wording" }[v.props.level_source] || "not recorded; reload the graph") + ")")));
-    if (up.length) parts.push(h("h4", {}, "Traces to system requirement"), h("ul", {}, up.map((e) => reqItem(e.to_eid))));
+    // how the trace came about: stated by a document (nothing said), confirmed by an SE, or linked automatically
+    const how = (e) => (e.props?.origin === "auto" ? h("span.note", { title: e.props.batch || "" }, ` · linked automatically${e.props.score != null ? ` (score ${Number(e.props.score).toFixed(2)})` : ""}: undo it under Tasks, Suggested traces`)
+      : e.props?.origin === "se_decision" ? h("span.note", {}, ` · confirmed by ${e.props.by || "an SE"}`) : null);
+    if (up.length) parts.push(h("h4", {}, "Traces to system requirement"), h("ul", {}, up.map((e) => h("li", {}, nodeLink(e.to_eid), " ", h("span.note", {}, M.byId.get(e.to_eid)?.props.name || ""), how(e)))));
     else if (lv === "software" && [...M.byId.values()].some((x) => levelOf(x) === "system"))
       parts.push(h("h4", {}, "Traces to system requirement"), h("p", {}, h("span.state.miss", {}, "none"),
         h("span.note", {}, " A software requirement traces to a system requirement, which an SSDD states: name it on the Traces to: line of either.")));
@@ -1476,8 +1528,8 @@ function renderDetails() {
 }
 
 // ── Tasks tab ────────────────────────────────────────────────────────────────
-let TASKS = null, SNAPSHOT = false, tasksTimer = null;
-const KIND_NAME = { ask: "Question", review: "Review", intake: "Review", approve: "Approval", author: "SRS draft", env: "Environment" };
+let TASKS = null, SNAPSHOT = false, tasksTimer = null, tasksAsked = 0;
+const KIND_NAME = { ask: "Question", review: "Review", intake: "Review", approve: "Approval", author: "SRS draft", env: "Environment", traces: "Suggest traces", autolink: "Link automatically" };
 const stamp = (iso) => { const d = new Date(iso); return isNaN(d) ? (iso || "") : d.toLocaleString(undefined, { dateStyle: "short", timeStyle: "short" }); };
 const STATE_NAME = { verified: "ingested · health passed", ingested_health_blocked: "ingested · health blocked", ingestion_failed: "ingestion failed" };
 const st = (s) => h("span.st." + (s || "none"), {}, STATE_NAME[s] || (s || "—").replace(/_/g, " "));
@@ -1487,8 +1539,9 @@ const twoResults = (r) => r.ingestion == null ? null : h("div.note", {},
   "health verification: ", h("strong", {}, r.health ? "passed" : "blocked"));
 const runHref = (run, file) => `runs/${encodeURIComponent(run)}/${encodeURIComponent(file)}`;
 const fileLinks = (r) => {
-  const want = ["terminal.html", "approval_request.md", "verification_report.md", "answer.md", "environment_report.md", "error.log"];
+  const want = ["terminal.html", "approval_request.md", "requirement_conversion.md", "verification_report.md", "answer.md", "environment_report.md", "error.log"];
   const names = { "terminal.html": "terminal log", "approval_request.md": "approval request", "verification_report.md": "verification",
+                  "requirement_conversion.md": "converted requirements",
                   "answer.md": "answer", "environment_report.md": "report", "error.log": "error" };
   const links = r.files.filter((f) => want.includes(f) || /^terminal_.*\.html$/.test(f))
     .map((f) => SNAPSHOT ? h("span.mono", {}, names[f] || f) : h("a", { href: runHref(r.run_id, f), target: "_blank", rel: "noopener" }, names[f] || f.replace(".html", "")));
@@ -1507,9 +1560,177 @@ async function post(url, body) {
   return j;
 }
 
-function decisionCard(r) {
-  const note = h("input", { type: "text", placeholder: "Note (required to reject, or to approve against the recommendation)", "aria-label": "Decision note" });
-  const against = h("input", { type: "checkbox" });
+// ── Suggested traces: confirm, reject, undo ──────────────────────────────────
+// TASKS.traces comes from esamkit/trace_work.py: a view of the saved suggestions (one document, a least score,
+// a page of them), each candidate with the decision that stands on it, the latest decisions and the counts.
+// A `traces` task (Add a task) makes the suggestions; deciding is done here, at once, under the name in
+// "Your name". Nothing is a link until it is confirmed.
+const traceNotes = new Map();          // requirement -> the note being written for its next decision
+const traceView = { document: "", min: 0, limit: 8 };   // what the panel looks at; the server sends just that
+const traceGone = new Set();           // requirements decided here: closed at once, before the server has answered
+const traceFailed = new Map();         // requirement -> why its decision did not go through
+const traceOpen = new Map();           // the lists the reader opened or closed, kept from one drawing to the next
+let bulkArmed = false, bulkMsg = "";
+const tasksUrl = () => "api/tasks?" + new URLSearchParams({ trace_document: traceView.document, trace_min_score: String(traceView.min), trace_limit: String(traceView.limit) });
+const traceDefault = () => !traceView.document && !traceView.min && traceView.limit === 8;
+const needName = (say) => { const by = whoIs(); if (!by) { say("Type your name in “Add a task” first: decisions are recorded under it."); $("#tf-by").focus(); } return by; };
+
+// One decision. The card closes the moment it is clicked: the server then records it and rebuilds the
+// document's traces, which takes a while on a large baseline. If it fails, the card comes back and says why.
+async function decideTrace(x, c, decision, msg) {
+  const say = (t) => { if (msg) { msg.className = "msg bad"; msg.textContent = t; } };
+  const by = needName(say);
+  if (!by) return;
+  const open = (x.candidates || []).filter((k) => !k.decision);
+  const closes = decision === "confirmed" || decision === "none" || (decision === "rejected" && open.length === 1 && open[0] === c);
+  const marked = decision === "rejected" ? [c] : decision === "none" ? open : [];
+  try {
+    if (closes) traceGone.add(x.requirement);
+    marked.forEach((k) => { k.decision = "rejected"; });
+    traceFailed.delete(x.requirement);
+    if (closes || marked.length) renderTraces();
+    const note = traceNotes.get(x.requirement) || "";
+    if (decision === "undo-batch") await post("api/traces/undo-batch", { batch: x.batch, by });
+    else if (decision === "undo") await post("api/traces/undo", { requirement: x.requirement, parent: c.parent, by });
+    else if (decision === "none") await post("api/traces/decide-many", { decision: "rejected", by, note, pairs: marked.map((k) => [x.requirement, k.parent]) });
+    else await post("api/traces/decide", { requirement: x.requirement, parent: c.parent, decision, by, note });
+    if (closes) traceNotes.delete(x.requirement);
+    await refreshTasks();
+    if (watching) watch();             // a confirmed trace is a link in the graph: draw it
+  } catch (e) {
+    marked.forEach((k) => { k.decision = null; });
+    if (closes || marked.length) traceFailed.set(x.requirement, e.message);   // the card comes back, with the reason
+    else say(e.message);
+  }
+  if (closes || marked.length) { traceGone.delete(x.requirement); renderTraces(); }
+}
+// Many at once: the best suggestion of every requirement the filter shows, as one batch. Two clicks.
+async function decideShown(n) {
+  const by = needName((t) => { bulkMsg = t; renderTraces(); });
+  if (!by) return;
+  if (!bulkArmed) { bulkArmed = true; bulkMsg = ""; renderTraces(); return; }
+  bulkArmed = false; bulkMsg = `Confirming ${n}…`; renderTraces();
+  try {
+    const r = await post("api/traces/decide-many", { decision: "confirmed", by, document: traceView.document, min_score: traceView.min });
+    bulkMsg = `${r.linked} confirmed and linked in the graph, as batch ${r.batch}. It can be taken back whole under Batches.`
+      + (r.not_linked ? ` ${r.not_linked} could not be linked and stay to decide: ${r.not_linked_examples[0].why}.` : "");
+    await refreshTasks();
+    if (watching) watch();
+  } catch (e) { bulkMsg = e.message; renderTraces(); }
+}
+function traceCard(x) {
+  const msg = h("span.msg" + (traceFailed.has(x.requirement) ? ".bad" : ""), { role: "status" }, traceFailed.get(x.requirement) || "");
+  const note = h("input", { type: "text", value: traceNotes.get(x.requirement) || "", placeholder: "Note for your decision (optional)", "aria-label": `Note for ${x.requirement}`,
+    "data-trace": x.requirement, on: { input: () => traceNotes.set(x.requirement, note.value) } });
+  const button = (label, cls, c, what) => h("button.btn.small" + cls, { type: "button", on: { click: () => decideTrace(x, c, what, msg) } }, label);
+  // A card still to decide shows what is left to decide; a turned-down candidate is in "Every decision", where it can be undone.
+  const cands = x.open ? x.candidates.filter((c) => !c.decision) : x.candidates, hidden = x.candidates.length - cands.length;
+  return h("div.trace", { "data-requirement": x.requirement },
+    h("div.head", {}, h("strong.mono", {}, x.requirement), " ", h("span.note", {}, `${x.level || ""} · ${x.document || ""} · ${x.subsystem || ""}`),
+      x.confirmed.length ? h("span.note", {}, " · traces to ", x.confirmed.join(", "), " (confirmed)") : null,
+      hidden ? h("span.note", {}, ` · ${hidden} candidate${hidden === 1 ? "" : "s"} rejected`) : null),
+    h("div", {}, x.text),
+    ...cands.map((c) => h("div.cand", { "data-parent": c.parent },
+      h("div", {}, h("span.mono", {}, c.parent), " ", h("span.chip", { title: "how close the wording is; it ranks these candidates and says nothing more" }, c.score.toFixed(2)), " ", c.text,
+        h("div.why", {}, (c.reasons || []).slice(1).join("; ") || "no shared numbers or terms")),
+      h("div.acts", {}, c.decision
+        ? [h("span.st." + (c.decision === "confirmed" ? "verified" : "rejected"), {}, c.decision), SNAPSHOT ? null : button("Undo", "", c, "undo")]
+        : SNAPSHOT ? null : [button("Confirm", ".primary", c, "confirmed"), button("Reject", ".danger", c, "rejected")]))),
+    SNAPSHOT || !x.open ? null : h("div.row2", {}, note, cands.length > 1 ? button("None of these", "", null, "none") : null), msg);
+}
+// A list that stays as the reader left it, open or closed, when the panel is drawn again.
+const kept = (key, openAtFirst, summary, ...children) => {
+  const d = h("details", { "data-list": key, open: traceOpen.has(key) ? traceOpen.get(key) : openAtFirst }, h("summary", {}, summary), ...children);
+  d.addEventListener("toggle", () => traceOpen.set(key, d.open));
+  return d;
+};
+function renderTraces() {
+  const X = TASKS && TASKS.traces, box = $("#traces"), count = $("#traces-count");
+  if (!box) return;
+  const was = document.activeElement?.dataset?.trace, caret = was ? document.activeElement.selectionStart : null;
+  count.hidden = !(X && X.open); count.textContent = X ? `${X.open} to decide` : "";
+  if (!X || X.error) { box.replaceChildren(h("p.note", {}, X && X.error ? "The suggestions can't be read: " + X.error : "Not available.")); return; }
+  const total = X.total ?? X.suggestions.length, matching = X.matching ?? X.open;
+  const open = X.suggestions.filter((x) => x.open && !traceGone.has(x.requirement)), rest = X.suggestions.filter((x) => !x.open);
+  const parts = [];
+  parts.push(h("p.note", {}, X.made_at
+    ? [`Suggestions made `, stamp(X.made_at), `: ${total} requirement${total === 1 ? "" : "s"} with no parent, ${X.open} still to decide. `,
+       "A new document or a changed graph is not in them: queue “Suggest traces” again to refresh."]
+    : "No suggestions yet. Choose “Suggest traces for requirements with no parent” under Add a task: a worker makes them, with the local embedding model (no agent, no chat model)."));
+  // Automatic linking: what a preview found, and the batches made, each of which can be taken back whole.
+  const pct = (m) => (m && m.tested && m.linked ? `Checked on this baseline: of ${m.tested} requirements whose parent a document states, the rule links ${m.linked} and ${m.right} of those are the stated parent (${Math.round(100 * m.precision)}%).`
+    : "The rule could not be checked on this baseline: too few requirements have a stated parent that passes it.");
+  if (X.preview) parts.push(h("div.trace", { id: "autolink-preview" }, h("div.head", {}, h("strong", {}, "Preview of automatic linking"), " ", h("span.note", {}, `${X.preview.level} · ${X.preview.only || "every document"} · `, stamp(X.preview.at))),
+    h("div", {}, `${X.preview.linked} of ${X.preview.untraced} requirements with no parent would be linked; ${X.preview.left} would be left to decide. `, pct(X.preview.measured)),
+    h("div.why", {}, "Nothing was linked. To link them, queue “Link requirements automatically” with the same strictness.")));
+  if ((X.batches || []).length) parts.push(h("div.trace", { id: "autolink-batches" }, h("div.head", {}, h("strong", {}, "Batches"), " ",
+      h("span.note", {}, `Decided many at a time: by the automatic linking (${X.linked_automatically} link${X.linked_automatically === 1 ? "" : "s"} stand, each marked as automatic) or by an SE. `
+        + "A batch can be taken back whole here, or one decision at a time below.")),
+    ...X.batches.map((b) => { const msg = h("span.msg", { role: "status" }); return h("div.cand", { "data-batch": b.batch },
+      h("div", {}, h("span.mono", {}, b.batch), " ", h("span.note", {}, `${b.kind === "bulk" ? `${b.decision} at once` : `linked automatically · ${b.level || ""}`} · by ${b.by || "—"} · ${b.at}`),
+        h("div.why", {}, b.standing ? `${b.linked} decided, ${b.standing} still stand` : `${b.linked} decided, all taken back`)),
+      h("div.acts", {}, b.standing && !SNAPSHOT ? h("button.btn.small.danger", { type: "button", title: "Take every decision of this batch back: its links leave the graph again",
+        on: { click: () => decideTrace(b, {}, "undo-batch", msg) } }, `Undo batch (${b.standing})`) : null, msg)); })));
+  // The filter: a large baseline has more to decide than one page, so look at one document, the surest first.
+  if (!SNAPSHOT && (X.open > 0 || !traceDefault() || bulkMsg)) {     // also when all are decided: it says what the batch did
+    const docs = h("select", { id: "trace-doc", "aria-label": "Document", on: { change: (e) => { traceView.document = e.target.value; traceView.limit = 8; bulkArmed = false; bulkMsg = ""; refreshTasks(); } } },
+      h("option", { value: "" }, `Every document (${X.open})`),
+      ...(X.documents || []).map((d) => h("option", { value: d.document, selected: d.document === traceView.document }, `${d.document || "no document"} (${d.open})`)),
+      traceView.document && !(X.documents || []).some((d) => d.document === traceView.document) ? h("option", { value: traceView.document, selected: true }, `${traceView.document} (0)`) : null);
+    const least = h("input", { id: "trace-min", type: "number", min: "0", max: "1", step: "0.05", value: String(traceView.min), "aria-label": "Least score",
+      on: { change: (e) => { traceView.min = Math.max(0, Math.min(1, Number(e.target.value) || 0)); traceView.limit = 8; bulkArmed = false; bulkMsg = ""; refreshTasks(); } } });
+    parts.push(h("div.trace", { id: "trace-filter" },
+      h("div.row2", {}, h("label", {}, "Document ", docs), h("label", { title: "Only requirements whose best candidate still to decide scores this or more" }, "Score at least ", least),
+        h("span.note", {}, `${matching} of ${X.open} to decide match`)),
+      matching ? h("div.row2", {},
+        h("button.btn.small" + (bulkArmed ? ".danger" : ""), { id: "trace-all", type: "button",
+          title: "Confirm, for every requirement that matches, its best candidate still to decide. Recorded as one batch, which can be taken back whole.",
+          on: { click: () => decideShown(matching) } }, bulkArmed ? `Click again: confirm ${matching} trace${matching === 1 ? "" : "s"}` : `Confirm the best suggestion of all ${matching}`),
+        bulkArmed ? h("button.btn.small", { type: "button", on: { click: () => { bulkArmed = false; renderTraces(); } } }, "Cancel") : null,
+        h("span.note", {}, bulkArmed ? "Each becomes a link in the graph, under your name. Raise the least score to confirm only the surest." : "")) : null,
+      bulkMsg ? h("span.msg", { role: "status" }, bulkMsg) : null));
+  }
+  parts.push(...open.map(traceCard));
+  if (matching > X.suggestions.filter((x) => x.open).length) parts.push(h("div.row2", {}, h("button.btn.small", { id: "trace-more", type: "button",
+    on: { click: () => { traceView.limit = Math.min(200, traceView.limit + (traceView.limit < 40 ? 8 : 40)); refreshTasks(); } } }, "Show more"),
+    h("span.note", {}, `${matching - X.suggestions.filter((x) => x.open).length} more to decide` + (traceView.limit >= 200 ? " (a page holds 200: decide these, or narrow the filter)" : ""))));
+  const decided = X.decided ?? rest.length;
+  if (rest.length) parts.push(kept("decided", false, `Decided in these suggestions (${decided})`,
+    decided > rest.length ? h("p.note", {}, `The first ${rest.length} are shown. Every decision is in the list below.`) : null, ...rest.map(traceCard)));
+  const all = X.decisions_total ?? X.decisions.length;
+  if (X.decisions.length) parts.push(kept("decisions", all <= 12, `Every decision (${all})` + (X.undone ? ` · ${X.undone} taken back` : ""),
+    all > X.decisions.length ? h("p.note", {}, `The latest ${X.decisions.length} are shown; all ${all} are in data/trace_decisions.yaml and in “crew.main traces decisions”.`) : null,
+    h("div.scroll", {}, h("table.decisions", {},
+      h("thead", {}, h("tr", {}, ...["Decision", "Requirement", "Parent", "By", "Note", ""].map((c) => h("th", {}, c)))),
+      h("tbody", {}, X.decisions.map((d) => { const msg = h("span.msg", { role: "status" }); return h("tr", { "data-pair": d.requirement + ">" + d.parent },
+        h("td", {}, h("span.st." + (d.decision === "confirmed" ? "verified" : "rejected"), { title: d.batch || "" }, d.origin === "auto" ? "linked automatically" : d.decision)),
+        h("td.mono", {}, d.requirement), h("td.mono", {}, d.parent),
+        h("td", {}, h("div.who", {}, d.by || "—", h("small", {}, d.at || ""))),
+        h("td", {}, d.note ? h("q", {}, d.note) : h("span.note", {}, "—")),
+        h("td", {}, SNAPSHOT ? null : h("button.btn.small", { type: "button", title: d.decision === "confirmed" ? "Take the link out of the graph again" : "Let this pair be suggested again",
+          on: { click: () => decideTrace({ requirement: d.requirement }, { parent: d.parent }, "undo", msg) } }, "Undo"), msg)); }))))));
+  box.replaceChildren(...parts);
+  if (was) { const again = box.querySelector(`input[data-trace="${CSS.escape(was)}"]`); if (again) { again.focus(); again.setSelectionRange(caret, caret); } }
+}
+
+// A note being written for a run, and its "against the recommendation" tick, kept while the Tasks tab is drawn
+// again (it is drawn again whenever the task list changes), and dropped once the decision is made.
+const drafts = new Map();
+// The decisions an SE made on a run, each with who, when and the reason given. The reason is shown in full:
+// it is why a document was let in against the reviewer's advice, or kept out.
+function decisionsOf(r) {
+  const made = r.decisions || (r.approval ? [r.approval] : []);
+  return made.map((d) => h("div.decided", { "data-decision": d.decision },
+    h("strong", {}, d.decision === "rejected" ? "Rejected" : "Approved"), d.against_recommendation ? " against the recommendation" : "",
+    " by ", d.by || "—", d.at ? [" · ", stamp(d.at)] : null,
+    h("div.reason", {}, d.note ? ["Reason: ", h("q", {}, d.note)] : h("span.note", {}, "No reason was given."))));
+}
+function decisionCard(r, pending) {
+  const draft = drafts.get(r.run_id) || {};
+  const keep = () => drafts.set(r.run_id, { note: note.value, against: against.checked });
+  const note = h("input", { type: "text", value: draft.note || "", placeholder: "Note (required to reject, or to approve against the recommendation)", "aria-label": "Decision note", "data-run": r.run_id, "data-part": "note", on: { input: () => keep() } });
+  const against = h("input", { type: "checkbox", "data-run": r.run_id, "data-part": "against", on: { change: () => keep() } });
+  against.checked = !!draft.against;
   const msg = h("span.msg", { role: "status" });
   const recommended = r.recommendation === "INGEST";
   const act = async (what) => {
@@ -1519,7 +1740,10 @@ function decisionCard(r) {
       if (what === "approve") await post("api/tasks", { kind: "approve", arg: r.run_id, by, note: note.value, against_recommendation: against.checked });
       else await post(`api/runs/${encodeURIComponent(r.run_id)}/reject`, { by, note: note.value });
       msg.className = "msg good"; msg.textContent = what === "approve" ? "Approval queued: a worker will ingest and verify." : "Rejected. Nothing was ingested.";
-      refreshTasks();
+      // The decision is made: the note is no longer a draft, so nothing holds the page back from drawing again.
+      drafts.delete(r.run_id); note.value = ""; against.checked = false; note.blur();
+      await refreshTasks();
+      if (watching) watch();                       // and look for what the decision changes straight away
     } catch (e) { msg.className = "msg bad"; msg.textContent = e.message; }
   };
   const disabled = SNAPSHOT;
@@ -1527,10 +1751,16 @@ function decisionCard(r) {
     h("h3", {}, r.document || r.run_id),
     h("div.meta", {}, "Reviewed ", stamp(r.created), " · SE Reviewer recommends ", h("strong", {}, r.recommendation || "—"), " · run ", h("span.mono", {}, r.run_id)),
     fileLinks(r),
+    r.converted_requirements ? h("p.note", {}, h("strong", {}, `${r.converted_requirements} requirement${r.converted_requirements === 1 ? " was" : "s were"} converted to ESAM's form. `),
+      "The document states them in another layout (a table, numbered paragraphs, its own ids); ESAM wrote them in its form, word for word, so they reach the graph. Approving ingests the converted text: read “converted requirements” first.") : null,
+    decisionsOf(r),                                         // an earlier decision on this run, e.g. an approval whose ingest was refused
     r.refusal ? h("p.note", {}, h("strong", {}, "The last ingest was refused: "), r.refusal.reason, ". ",
       r.refusal.undone ? "It was undone: the document is not in the baseline. Fix the cause, then approve again."
                        : "It could NOT be fully undone: " + r.refusal.left.join("; ")) : null,
-    disabled ? h("p.note", {}, "Snapshot: decide in the live Cockpit or with crew.main approve / reject.") : [
+    disabled ? h("p.note", {}, "Snapshot: decide in the live Cockpit or with crew.main approve / reject.")
+    : pending ? h("p.note", { role: "status" }, h("strong", {}, pending.status === "running" ? "Approved: being ingested and verified now" : "Approved: waiting for a worker to ingest and verify it"),
+        ` (task ${pending.id}${pending.payload.against_recommendation ? ", against the recommendation" : ""}). This card goes when it is done; the outcome shows in the list below.`,
+        pending.payload.note ? h("div.reason", {}, "Reason: ", h("q", {}, pending.payload.note)) : null) : [
       h("div.form", {}, note,
         recommended ? null : h("label", { style: "display:flex;gap:6px;align-items:center" }, against, "Approve against the recommendation (needs a note)")),
       h("div.row2", {},
@@ -1538,6 +1768,31 @@ function decisionCard(r) {
         h("button.btn.danger", { type: "button", on: { click: () => act("reject") } }, "Reject"), msg)]);
 }
 
+// The output of a traces or autolink task (esamkit/task_output.py): each stage and each link, as the worker
+// writes it. An open one is read on from where it was each time the task list is refreshed (every 5 s while
+// a task runs), and stays at its end unless the reader has scrolled up.
+const outputOpen = new Set(), outputSeen = new Map();      // task id -> { lines, after }
+async function followOutput(id) {
+  const seen = outputSeen.get(id) || { lines: [], after: 0, busy: false };
+  outputSeen.set(id, seen);
+  if (seen.busy) return;
+  seen.busy = true;
+  try {
+    for (let n = 0; n < 20; n++) {
+      const r = await fetch(`api/tasks/${id}/output?after=${seen.after}`);
+      if (!r.ok) break;
+      const got = await r.json();
+      if (got.total < seen.after) { seen.lines = []; seen.after = 0; continue; }   // the task number was used again: start over
+      seen.lines.push(...got.lines); seen.after = got.after;
+      if (!got.more) break;
+    }
+  } catch { /* the next refresh tries again */ } finally { seen.busy = false; }
+  const pre = document.querySelector(`pre[data-task-output="${id}"]`);
+  if (!pre) return;
+  const atEnd = pre.scrollTop + pre.clientHeight >= pre.scrollHeight - 8 || !pre.textContent;
+  pre.textContent = seen.lines.join("\n") || "No output yet.";
+  if (atEnd) pre.scrollTop = pre.scrollHeight;
+}
 function renderTasks() {
   const T = TASKS;
   const banner = $("#tasks-banner");
@@ -1551,22 +1806,43 @@ function renderTasks() {
   const count = $("#tasks-count");
   count.textContent = String(waiting.length); count.hidden = !waiting.length;
   count.title = `${waiting.length} awaiting your decision`;
-  $("#awaiting").replaceChildren(...(waiting.length ? waiting.map(decisionCard) : [h("p.note", {}, "Nothing is waiting for a decision.")]));
+  // a run whose approval is already in the task list shows that, not the form again
+  const approving = (r) => T.tasks.find((t) => t.kind === "approve" && t.payload.run === r.run_id && (t.status === "queued" || t.status === "running"));
+  const was = document.activeElement, at = was?.dataset?.run, part = was?.dataset?.part, caret = part === "note" ? was.selectionStart : null;
+  $("#awaiting").replaceChildren(...(waiting.length ? waiting.map((r) => decisionCard(r, approving(r))) : [h("p.note", {}, "Nothing is waiting for a decision.")]));
+  for (const id of [...drafts.keys()]) if (!waiting.some((r) => r.run_id === id)) drafts.delete(id);
+  if (at) {       // the SE was in a card: put the cursor back where it was
+    const again = document.querySelector(`#awaiting input[data-run="${CSS.escape(at)}"][data-part="${part}"]`);
+    if (again) { again.focus(); if (caret != null) again.setSelectionRange(caret, caret); }
+  }
 
   const hasLog = (id) => !!id && T.runs.some((r) => r.run_id === id && r.files.includes("terminal.html"));
-  const what = (t) => t.payload.question || t.payload.file || t.payload.brief || t.payload.run || "";
+  const what = (t) => t.payload.question || t.payload.file || t.payload.brief || t.payload.run || (t.kind === "traces" ? (t.payload.only || "every document")
+    : t.kind === "autolink" ? `${t.payload.preview ? "preview · " : ""}${t.payload.level} · ${t.payload.only || "every document"}` : "");
+  renderTraces();
   $("#task-table").replaceChildren(
     h("thead", {}, h("tr", {}, ...["#", "Status", "Task", "", "Added", "Outcome", ""].map((c) => h("th", {}, c)))),
-    h("tbody", {}, T.tasks.length ? T.tasks.map((t) => h("tr", {},
+    h("tbody", {}, T.tasks.length ? T.tasks.flatMap((t) => [h("tr", { "data-task": t.id },
       h("td.mono", {}, t.id), h("td", {}, st(t.status)),
-      h("td", {}, h("div.who", {}, h("strong", {}, KIND_NAME[t.kind] || t.kind), h("small", { title: what(t) }, fit(String(what(t)), 60)))),
+      h("td", {}, h("div.who", {}, h("strong", {}, KIND_NAME[t.kind] || t.kind), h("small", { title: what(t) }, fit(String(what(t)), 60))),
+        t.kind === "approve" && (t.payload.note || t.payload.against_recommendation) ? h("div.reason", {},
+          t.payload.against_recommendation ? "Against the recommendation. " : "", t.payload.note ? ["Reason: ", h("q", {}, t.payload.note)] : null) : null),
       h("td", {}, t.priority ? h("span.chip", { title: "priority" }, "P" + t.priority) : ""),
       h("td", {}, h("div.who", {}, stamp(t.created_at), h("small", {}, "by " + (t.created_by || "—")))),
       h("td.outcome", {}, t.outcome || (t.status === "running" ? `running on ${t.worker}` : ""),
-        hasLog(t.run_id) && !SNAPSHOT ? [" ", h("a", { href: runHref(t.run_id, "terminal.html"), target: "_blank", rel: "noopener" }, "log")] : null),
+        hasLog(t.run_id) && !SNAPSHOT ? [" ", h("a", { href: runHref(t.run_id, "terminal.html"), target: "_blank", rel: "noopener" }, "log")] : null,
+        // a traces or autolink task says what it is doing: the latest line while it runs, all of it on request
+        t.output && t.status === "running" ? h("div.now.mono", { title: "the latest line of its output" }, t.output.last) : null,
+        t.output && !SNAPSHOT ? [" ", h("button.linkish", { type: "button", "data-output": t.id, "aria-expanded": String(outputOpen.has(t.id)),
+          on: { click: () => { outputOpen.has(t.id) ? outputOpen.delete(t.id) : outputOpen.add(t.id); renderTasks(); } } },
+          `${outputOpen.has(t.id) ? "hide" : "show"} output (${t.output.lines} line${t.output.lines === 1 ? "" : "s"})`)] : null),
       h("td", {}, t.status === "queued" && !SNAPSHOT ? h("button.btn", { type: "button", on: { click: async () => {
-        try { await post(`api/tasks/${t.id}/cancel`, {}); refreshTasks(); } catch (e) { alertRow(e); } } } }, "Cancel") : "")))
+        try { await post(`api/tasks/${t.id}/cancel`, {}); refreshTasks(); } catch (e) { alertRow(e); } } } }, "Cancel") : "")),
+      t.output && outputOpen.has(t.id) && !SNAPSHOT ? h("tr.output-row", {}, h("td", { colspan: 7 },
+        h("pre.task-output", { "data-task-output": t.id, tabindex: "0", "aria-label": `Output of task ${t.id}` }, (outputSeen.get(t.id)?.lines || []).join("\n")))) : null].filter(Boolean))
       : [h("tr", {}, h("td", { colspan: 7 }, h("span.note", {}, "No tasks yet. Add one on the right.")))]));
+  for (const id of [...outputOpen]) if (!T.tasks.some((t) => t.id === id && t.output)) { outputOpen.delete(id); outputSeen.delete(id); }
+  outputOpen.forEach(followOutput);
 
   // Clear the history: finished tasks only, after a second click.
   const finished = T.tasks.filter((t) => ["done", "failed", "cancelled"].includes(t.status)).length;
@@ -1598,7 +1874,7 @@ function renderTasks() {
         r.undone && r.state !== "undone" ? h("div.note", {}, "undone automatically: not in the baseline") : null,
         r.refusal ? h("div.note", { title: r.refusal.reason }, r.refusal.undone ? "undone: not in the baseline" : "NOT fully undone") : null, r.verdict ? h("div.note", {}, "reviewer: " + r.verdict) : null,
         r.lint ? h("div.note", {}, `lint ${r.lint.errors} errors / ${r.lint.warnings} warnings`) : null,
-        r.approval ? h("div.note", {}, `${r.approval.decision} by ${r.approval.by}`) : null),
+        decisionsOf(r)),
       h("td.mono", {}, r.document || ""),
       h("td", {}, fileLinks(r))))));
 
@@ -1618,9 +1894,15 @@ function alertRow(e) { const m = $("#tf-msg"); m.className = "msg bad"; m.textCo
 function fillFiles(kind) {
   const isFile = kind === "review" || kind === "author";
   $("#tf-question").hidden = kind !== "ask";
-  $("#tf-file").hidden = !isFile;
+  const linking = kind === "traces" || kind.startsWith("autolink");
+  $("#tf-file").hidden = !isFile && !linking;
+  $("#tf-level-label").hidden = !kind.startsWith("autolink");
   $("#tf-arg-label").hidden = kind === "env";
-  $("#tf-arg-name").textContent = kind === "ask" ? "Question" : kind === "review" ? "Document (inbox or staged)" : "Brief";
+  $("#tf-arg-name").textContent = kind === "ask" ? "Question" : kind === "review" ? "Document (inbox or staged)" : linking ? "Requirements of" : "Brief";
+  if (linking) {                 // every document, or the requirements of one
+    const docs = (TASKS && TASKS.choices.requirement_documents) || [];
+    $("#tf-file").replaceChildren(h("option", { value: "" }, "every document"), ...docs.map((d) => h("option", { value: d }, d)));
+  }
   if (isFile && TASKS) {
     const list = TASKS.choices[kind === "review" ? "documents" : "briefs"] || [];
     $("#tf-file").replaceChildren(...(list.length ? list.map((f) => h("option", { value: f }, f)) : [h("option", { value: "" }, "none available")]));
@@ -1632,9 +1914,11 @@ $("#tf-by").addEventListener("change", (e) => store.set("by", e.target.value.tri
 $("#task-form").addEventListener("submit", async (e) => {
   e.preventDefault();
   const kind = $("#tf-kind").value, msg = $("#tf-msg");
-  const arg = kind === "ask" ? $("#tf-question").value : kind === "env" ? "" : $("#tf-file").value;
+  const arg = kind === "ask" ? $("#tf-question").value : kind === "env" ? "" : $("#tf-file").value;      // traces: "" = every document
   try {
-    const r = await post("api/tasks", { kind, arg, by: whoIs() });
+    const r = await post("api/tasks", kind.startsWith("autolink")
+      ? { kind: "autolink", arg, by: whoIs(), level: $("#tf-level").value, preview: kind === "autolink-preview" }
+      : { kind, arg, by: whoIs() });
     msg.className = "msg good"; msg.textContent = `Task ${r.id} queued.`;
     if (kind === "ask") $("#tf-question").value = "";
     refreshTasks();
@@ -1644,8 +1928,9 @@ $("#task-form").addEventListener("submit", async (e) => {
 async function refreshTasks() {
   if (SNAPSHOT) return;
   try {
-    const r = await fetch("api/tasks");
-    if (r.ok) { TASKS = await r.json(); if (!typing()) renderTasks(); }
+    const asked = ++tasksAsked;
+    const r = await fetch(tasksUrl());
+    if (r.ok && asked === tasksAsked) { TASKS = await r.json(); renderTasks(); }   // the latest answer wins; notes in progress are kept (drafts)
   } catch { /* the main loader reports connection problems */ }
   clearTimeout(tasksTimer);
   const busy = TASKS && TASKS.tasks.some((t) => t.status === "queued" || t.status === "running");
@@ -1667,7 +1952,7 @@ function renderView() {
   const folded = [...V.stacks.keys()].reduce((n, id) => n + V.byId.get(id).props.total, 0);
   $("#scale-note").hidden = !folded;
   $("#scale-note").textContent = folded ? `This baseline has ${num(folded)} requirements and test cases in ${V.stacks.size} large document${V.stacks.size === 1 ? "" : "s"}. `
-    + "Each is drawn as one stack (“+ 4,988 more”). Select a requirement or a test case, from Find or from a list, and it is drawn with what it is linked to. Click a stack to list its entries." : "";
+    + "Each is drawn as one stack (“+ 4,988 more”). Select a requirement or a test case, from Find or from a list, and it is drawn with what it is linked to. Click a stack to open it, " + STEP + " entries at a time." : "";
   $("#canvas").replaceChildren(view === "tree" ? renderTree() : view === "network" ? renderNetwork() : renderCombined());
   if (selected) select(selected, true);
 }
@@ -1737,11 +2022,12 @@ function place() {
     scrollTo(page[0], page[1]);
   };
 }
-// Is the SE in the middle of typing something a redraw would wipe (a decision note, the finder)?
+// Is the SE in the middle of typing in the finder, which a redraw of the whole page would close? A decision
+// note does not count: it is kept across redraws (drafts), so a note that has been written never holds the
+// page back. (It used to: after an approval against the recommendation, which needs a note, nothing updated.)
 const typing = () => {
   const a = document.activeElement;
-  return !!a && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName) && !!a.closest("#awaiting, #task-clear, #finder")
-    || [...document.querySelectorAll("#awaiting input[type=text]")].some((n) => n.value.trim());
+  return !!a && a.tagName === "INPUT" && !!a.closest("#finder") && !!a.value;
 };
 
 function render(data, again) {
@@ -1764,7 +2050,9 @@ function render(data, again) {
   $("#footer").textContent = snap
     ? "Snapshot: the data is baked into this page and does not update. Re-export after each ingest."
     : "Live: the page follows the graph database and the baseline by itself. After an ingest, an undo, a graph reload or a change to the baseline or the ontology it draws again within a few seconds; no reload is needed.";
+  const lookedAt = !snap && TASKS && data.tasks && !traceDefault() ? TASKS.traces : null;   // the page's own view of the suggested traces
   SNAPSHOT = snap; TASKS = data.tasks || (again ? TASKS : null);
+  if (lookedAt) { TASKS.traces = lookedAt; refreshTasks(); }
   renderDashboard(); renderChecks(); renderOntology(); renderTasks(); renderLegend(); renderView();
   if (!selected || !M.byId.has(selected)) selected = M.byId.has("SUB-BRK-ECU") ? "SUB-BRK-ECU" : M.roots[0];
   select(selected);

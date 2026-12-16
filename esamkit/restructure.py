@@ -34,6 +34,7 @@ sets each drafted line beside its source. It enters the baseline only through
 """
 
 import re
+from collections import Counter
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -52,6 +53,51 @@ _ID_LINE = re.compile(rf"^(?P<lead>\s*(?:[-*]\s+)?\**)(?P<own>{_OWN}|{_NUMBER})\
 _HEADING = re.compile(r"^(#{1,6})\s+(?P<title>.+?)\s*$")
 _NUMBERED_HEADING = re.compile(rf"^(?P<n>{_NUMBER})\s+\S")
 _SENTENCE_END = re.compile(r"(?<=[.;])\s+(?=[A-Z(\[])")
+# Words that make a sentence in running text look like a requirement without saying "shall". Such a sentence
+# is only ever offered to the SE as a possible requirement (layout "weak"); it is not converted unasked.
+_WEAK = re.compile(r"^(?:(?:When|If|On|In|After|Before|While|During|Upon|Once|Unless)\b[^.;]{0,120}?,\s+)?"
+                   r"(?:The|Each|Every|All|Any|A|An|No)\b[^.;]{0,100}?"
+                   r"\b(must|is required to|are required to|needs? to|has to|have to|should|is to|are to|will)\b", re.I)
+_BULLET = re.compile(r"^\s*(?:[-*+•·▪◦‣○–]|\(?\d{1,3}[.)]|\(?[a-z][.)])\s+")
+_CAPS_ID = r"[A-Z][A-Z0-9]*(?:[-_.][A-Z0-9]+)*[-_.]?\d+[a-z]?"                  # REQ-77, BRK_REQ_7: an id, not a word
+# The document's id for a statement, written inside it: a tag "[REQ-77]", "(REQ-78)", "(ID: REQ-79)", or a
+# label "Req ID: REQ-80". A tag may stand at the start, at the end or in the middle of the sentence.
+_LABEL = r"(?i:(?:req(?:uirement)?\.?\s*)?(?:id|identifier|no\.?|ref\.?|#)\s*[:=.]?\s*)"
+# An id that says it is a requirement's may be written loosely: "req-88", "REQ 90", "Requirement 7".
+_REQ_WORD = r"(?i:(?:[a-z][a-z0-9]*[-_.])*(?:requirement|reqt?|rqm?t?|nfr|hlr|llr)(?:[-_.][a-z0-9]+)*[-_. ]?\d+[a-z]?)"
+_IN_TAG = rf"(?:{_CAPS_ID}|{_REQ_WORD})"
+_OPEN, _CLOSE = r"[\[({<]", r"[\])}>]"
+# One tag may name several ids, "[REQ-96, REQ-97]": the first is the statement's own.
+_TAG = rf"{_OPEN}\s*{_LABEL}?(?P<own>{_IN_TAG})(?P<more>(?:\s*[,/;&]\s*{_IN_TAG})*)\s*{_CLOSE}"
+_ID_ALONE = re.compile(rf"^\**\s*{_LABEL}?\**\s*(?P<own>{_OWN})\s*:?\**:?$")    # a paragraph that is an id and nothing else
+_TAG_FIRST = re.compile(rf"^\s*{_TAG}\s*[:.)—–-]*\s+")
+_NOT_ITS_WORDS = r"(?!(?i:shall|must|will|is|are|was|has|have)\b)"       # "REQ-5 shall be replaced": the id is the subject, not a label
+_THEN_WORDS = rf"(?:\s*[:.)—–-]+\s+|\s+(?=[A-Z(]))" + _NOT_ITS_WORDS
+# "Req ID: X-9 The ...", "Requirement ID BRK-91: The ...", "ID BRK-92 The ...", "Requirement BRK-93: The ..."
+_LABEL_FIRST = re.compile(rf"^\s*\**(?i:(?:req(?:uirement)?\.?\s*)?(?:id|identifier|no\.?|#)\s*[:=]?\s*|(?:requirement|req\.?)\s+)"
+                          rf"\**(?P<own>{_CAPS_ID})\**{_THEN_WORDS}")
+# A number in a tag at the start is the document's number for the statement: "[12345] The ...", "[3.2.1-4] The ...".
+# Not "(1) ...", a list item; not at the end, where "[3]" is a reference.
+_NUM_FIRST = re.compile(rf"^\s*(?:[\[{{<]\s*{_LABEL}?|\(\s*{_LABEL})(?P<own>\d+(?:[.-]\d+)*[a-z]?)\s*{_CLOSE}\s*[:.)—–-]*\s+")
+_BARE_FIRST = re.compile(rf"^\s*\**(?P<own>{_IN_TAG})\**{_THEN_WORDS}")                  # "REQ-81 The ...", "req-81: The ..."
+_BARE_LAST = re.compile(rf"\s+[-–—|:]\s*(?P<own>{_IN_TAG})\s*[.;]?\s*$")                # "... the brake - REQ-83"
+_TAGS_LAST = re.compile(rf"(?:\s*{_TAG})+\s*[.;]?\s*$")                                # "... the brake. [REQ-94] [REQ-95]"
+_TAGS_ONLY = re.compile(rf"^(?:\s*{_TAG}){{2,}}\s*[.;]?\s*$")
+_TAG_LAST = re.compile(rf"\s*{_TAG}\s*[.;]?\s*$")
+_TAG_ANY = re.compile(_TAG)
+_LABELLED = re.compile(rf"(?i:\b(?:req(?:uirement)?\.?\s*)?(?:id|identifier)\s*[:=]\s*)(?P<own>{_CAPS_ID})")
+_ID_ONLY = re.compile(rf"^\**\s*(?:{_TAG}|{_LABEL}?(?P<bare>{_IN_TAG}))\s*[.;]?\**$")   # a fragment that is an id and nothing else
+# Not a requirement's id: a standard, a bus, a unit ("ISO-26262", "J1939-71", "CAN-2").
+# In the middle of a sentence a bracketed id is as often a reference ("the variant (VAR-001)"), so there it
+# has to look like a requirement's id, or be labelled ("(ID: X-7)").
+_REQ_STEM = re.compile(r"(?:^|[-_.])(?:REQ|REQT|RQ|RQT|RQMT|FR|NFR|HLR|LLR|SRS|SSS|SR|UR|CR|R)(?=[-_.]|\d|$)")
+_NOT_AN_ID = re.compile(r"^(?:V|FAM|VAR|SYS|SUB|FN|TC|WBS)[-_ ]|^(?:ISO|IEC|IEEE|MIL|STD|SAE|DO|EN|DIN|RFC|AEC|ECE|FMVSS|STANAG|AUTOSAR|ASIL|SIL|CAN|LIN|USB|RS|J|V|REV|FIG|FIGURE|TABLE|TBD|TBC)"
+                        r"[-_. ]?\d", re.I)
+# A heading that carries the id of the one requirement under it: "### REQ-202 Brake hold", "### [REQ-202]", "### Requirement 12: ..."
+_HEADING_ID = re.compile(rf"^\**\s*(?:{_TAG}|(?P<bare>{_IN_TAG}))\**\s*(?:[:.)—–-]*\s+\S|[:.]?$)")
+_HEADING_WORD = re.compile(r"^\**(?P<own>(?:Requirement|Req\.?|REQ)\s*(?:No\.?\s*|#\s*)?\d+[a-z]?)\b")
+_WORD_ID = re.compile(r"^(?P<lead>\s*(?:[-*]\s+)?\**)(?P<own>(?:Requirement|Req\.?|REQ)\s*(?:No\.?\s*|#\s*)?\d+[a-z]?)\**\s*[:.)—–-]+\s+(?P<text>\S.*)$")
+_ATTR_NAMES = {"verification": "Verification", "traces_to": "Traces to", "safety": "Safety", "timing": "Timing", "basis": "Basis"}
 _TABLE_ID = {"id", "req id", "req. id", "req", "req no", "req no.", "req #", "requirement id", "requirement no", "requirement no.",
              "requirement number", "no", "no.", "number", "#", "identifier", "ref", "ref."}
 _TABLE_TEXT = {"requirement", "requirements", "requirement text", "text", "description", "statement", "shall statement",
@@ -75,7 +121,7 @@ class Statement:
     line: int                   # the 1-based line it starts on
     after: int                  # the 0-based line the drafted line is inserted after
     section: str
-    layout: str                 # table | numbered | prose
+    layout: str                 # table | numbered | heading | list | prose | weak (see find)
     own_id: str = ""            # the document's own id for it
     attrs: dict = field(default_factory=dict)
     flags: list = field(default_factory=list)
@@ -89,8 +135,9 @@ class Statement:
 
 
 def _plain(text: str) -> str:
-    """Text as it is compared: emphasis marks dropped, whitespace as single spaces."""
-    return " ".join(re.sub(r"[*_`]", "", text).split())
+    """Text as it is compared: emphasis marks dropped, whitespace as single spaces, and no bullet glyph
+    a PDF left at its start."""
+    return " ".join(re.sub(r"[*_`]|^[\s\ue000-\uf8ff•·▪◦‣○]+", "", text).split())
 
 
 def _cells(line: str) -> list[str] | None:
@@ -109,20 +156,227 @@ def _method(value: str) -> str:
     return ", ".join(dict.fromkeys(x for x in letters if x)) if letters and all(letters) else value.strip()
 
 
-def find(text: str) -> list[Statement]:
-    """The requirement statements of a document that are not already in ESAM's form, in document order."""
+def _compound(text: str) -> list[str]:
+    n = sum(bool(_MODAL.search(part)) for part in _SENTENCE_END.split(text))
+    return [f"holds {n} requirement sentences: it may be more than one requirement"] if n > 1 else []
+
+
+def _modal_flag(body: str) -> list[str]:
+    word = (_MODAL.search(body) or [""])[0].lower()
+    return ([] if word == "shall" else [f"says '{word}', not 'shall'"] if word else ["no 'shall'"]) + _compound(body)
+
+
+def _attributes_below(lines: list[str], i: int) -> tuple[dict, int]:
+    """The attribute paragraphs that follow a statement ("Verification: Test", "Parent: SYS-SSDD-SUSP-040"),
+    as the statement's attributes, and the line after the last of them."""
+    attrs: dict = {}
+    while True:
+        k = i
+        while k < len(lines) and not lines[k].strip():
+            k += 1
+        got = trace.read_attributes(lines[k]) if k < len(lines) and k - i <= 1 else None
+        if got is None or not trace._plausible(got) or trace.requirement_line(lines[k]):
+            return attrs, i
+        for key, value in got.items():
+            if key == "traces_to":                              # only ids ESAM can follow
+                value = list(dict.fromkeys(x for v in value for x in trace._ID.findall(v)))
+            if key in _ATTR_NAMES and value:
+                attrs[_ATTR_NAMES[key]] = ", ".join(value) if isinstance(value, list) else value
+        i = k + 1
+
+
+def _own(token: str) -> str:
+    """The token, if it can be a document's own id for a requirement: not an id ESAM follows (a parent, another
+    document), not a standard or a bus."""
+    token = (token or "").strip("[](){}<> ").rstrip(".:")
+    return "" if not token or trace._ID.fullmatch(token) or _NOT_AN_ID.match(token) else token
+
+
+def _reqish(token: str) -> bool:
+    """Does the id say it is a requirement's: REQ-12, BRK_REQ_7, req-88, "REQ 90", HLR-3."""
+    return bool(_REQ_STEM.search(token.upper().replace(" ", "-")) or re.fullmatch(_REQ_WORD, token))
+
+
+def _heading_id(title: str) -> str:
+    """The number or id a heading carries, which is the id of the one requirement under it."""
+    if m := _NUMBERED_HEADING.match(title):
+        return m["n"].rstrip(".")
+    if m := _HEADING_WORD.match(title):
+        return m["own"]
+    if m := _HEADING_ID.match(title):                         # "Phase2 Overview" and "CAN-FD2 Bus" are not ids
+        own = _own(m["own"] or m["bare"])
+        return own if own and (_reqish(own) or re.search(r"[-_.]\d+[a-z]?$", own)) else ""
+    return ""
+
+
+def _a_sentence(text: str) -> bool:
+    """Words before its 'shall' and a few in all: "Shall Statement", a table heading, is not a requirement."""
+    words = _plain(text).split()
+    said = (_MODAL.search(_plain(text)) or [""])[0]
+    return len(words) >= 4 and not _MODAL.match(words[0]) and not (said.istitle() and not _plain(text).isupper())
+
+
+def _id_only(fragment: str) -> str:
+    """The id, when the fragment is an id and nothing else ("[REQ-77]", "ID: REQ-12", "REQ-77.")."""
+    m = _ID_ONLY.match(fragment.strip())
+    return _own(m["own"] or m["bare"]) if m else ""
+
+
+def original_id_in(statement: str) -> tuple[str, list[str]]:
+    """The original id a requirement statement carries, for a requirement that is already written in ESAM's
+    form and has no `Original id:` line: (the id or "", notes). Stricter than for a statement that is being
+    converted, because this one has an id already: only a tag or label that names a requirement counts,
+    "[REQ-12]", "(BRK-REQ-7)", "(ID: X-9)", "Req ID: X-9". "(GW-1)" at the end of a sentence is a thing
+    the requirement speaks of."""
+    own, _, notes = _id_within(statement, strict=True)
+    return own, notes
+
+
+def _stem(own: str) -> str:
+    return re.sub(r"[-_. ]?\d+[a-z]?$", "", own)
+
+
+def _families(text: str) -> frozenset:
+    """The ids a document tags its requirements with, though the ids do not say they are a requirement's.
+    Each is written as a tag in one place only, and its stem is one the document uses for ids elsewhere
+    ("IF-012: ..." at the start of a paragraph, an id column, "[IF-3] ...") or one that three such tags share
+    ("(GW-1)", "(GW-2)", "(GW-3)"). "(ECU-1)" written once, or again and again, is a thing the document speaks of."""
+    seen = Counter(x for m in _TAG_ANY.finditer(text) if (x := _own(m["own"])))
+    once = [x for x, n in seen.items() if n == 1 and not _reqish(x)]
+    stems = Counter(_stem(x) for x in once)
+    used = set()                                                # stems of ids that stand where only an id can
+    for line in text.split("\n"):
+        cells = _cells(line)
+        if cells is not None:
+            own = _own(_plain(cells[0])) if cells and re.fullmatch(_OWN, _plain(cells[0])) else ""
+        elif m := _ID_ALONE.match(line.strip()) or _TAG_FIRST.match(line):
+            own = _own(m["own"])
+        elif (m := _ID_LINE.match(line)) and _MODAL.search(m["text"]) and not _is_subject(line, m):
+            own = _own(m["own"])
+        else:
+            own = ""
+        if own and _stem(own) and not _stem(own)[0].isdigit():
+            used.add(_stem(own))
+    return frozenset(x for x in once if stems[_stem(x)] >= 3 or _stem(x) in used)
+
+
+def _id_within(sentence: str, strict: bool = False, known: frozenset = frozenset()) -> tuple[str, str, list[str]]:
+    """The document's own id written inside a statement: (the id or "", the statement's words, flags).
+    It may be a tag "[REQ-77]", "(REQ-78)", "<REQ-79>", "[req 80]", "[REQ-81, REQ-82]", a label "Req ID: X-9",
+    "Requirement ID X-9:", "ID X-9", a number in a tag at the start "[12345]", or, when it says it is a
+    requirement's, the bare id at the start "REQ-83 The ..." or after a dash at the end "... - REQ-84".
+    One at the start or the end is taken off the words; one in the middle stays, so that the words remain
+    the document's, word for word. With several ids, the first is the statement's own.
+    At the end of a statement a tag is as often a thing it speaks of ("... report to the unit (ECU-1)."), so
+    there it must look like a requirement's id, be labelled, or be one of `known`: the ids the document tags
+    its statements with (_families).
+    `strict` (a requirement already in ESAM's form): a bare number in a tag needs three characters."""
+    words = sentence
+    labelled = lambda m: m.re is _LABEL_FIRST or bool(re.match(rf"\s*{_OPEN}?\s*{_LABEL}", m[0]))  # noqa: E731
+
+    def sure(m, at_start: bool = False) -> bool:
+        if not m or not _own(m["own"]):
+            return False
+        if m.re in (_BARE_FIRST, _BARE_LAST):
+            return _reqish(m["own"])
+        if m.re is _NUM_FIRST:
+            return not strict or labelled(m) or len(m["own"]) >= 3
+        return at_start or labelled(m) or _reqish(m["own"]) or _own(m["own"]) in known
+
+    def ids_of(m) -> list[str]:
+        more = m["more"] if "more" in m.re.groupindex and m["more"] else ""
+        return [x for x in [_own(m["own"])] + [_own(t) for t in re.findall(_IN_TAG, more)] if x]
+
+    first = _TAG_FIRST.match(words) or _NUM_FIRST.match(words) or _LABEL_FIRST.match(words) or _BARE_FIRST.match(words)
+    last = _TAG_LAST.search(words) or _BARE_LAST.search(words)
+    first = first if sure(first, True) else None
+    last = last if sure(last) and not (first and last.start() < first.end()) else None
+    middle = sorted((m for m in list(_TAG_ANY.finditer(words)) + list(_LABELLED.finditer(words))
+                     if _own(m["own"]) and (labelled(m) or _reqish(m["own"]))
+                     and not (first and m.start() < first.end()) and not (last and m.start() >= last.start())), key=lambda m: m.start())
+    found = ([first] if first else []) + middle + ([last] if last else [])
+    ids = list(dict.fromkeys(x for m in found for x in ids_of(m)))
+    if not ids:
+        return "", words, []
+    own = ids[0]
+    if first:
+        words = words[first.end():]
+    elif last and len(found) == 1:
+        words = words[:last.start()].rstrip()
+    elif last and (run := _TAGS_LAST.search(words)) and found[0].start() >= run.start():   # "... [REQ-94] [REQ-95]"
+        words = words[:run.start()].rstrip()
+    flags = [f"names other ids too ({', '.join(ids[1:])}): {own}, the first, was taken as its own"] if ids[1:] else []
+    if not first and found[0] is last and not labelled(last) and not _reqish(own):
+        flags.append(f"its id ({own}) does not say it is a requirement's: taken because the document uses such ids for other statements")
+    return own, words, flags
+
+
+def find(text: str, weak: bool = False) -> list[Statement]:
+    """The requirement statements of a document that are not already in ESAM's form, in document order.
+    `layout` says how each was found, which is also how sure it is that it is a requirement:
+
+        table     a row of a requirements table (with or without a heading row), or a small table per requirement
+        numbered  a paragraph that carries the document's own id or number: at its start ("REQ-012: ...",
+                  "3.2.1 ...", "Requirement 12: ..."), at its end ("... [REQ-77]"), or alone on the line above
+        heading   the one 'shall' sentence under a numbered heading ("### 3.2.1 Brake hold")
+        list      a 'shall' sentence that is a list item, in a section whose heading (or a heading above it)
+                  speaks of requirements
+        paragraph a 'shall' sentence of a paragraph, in such a section
+        prose     a 'shall' sentence anywhere else: often a design rule or an explanation
+        weak      (only with weak=True) a sentence in running text that says must, should, is required to,
+                  needs to ... : it may be a requirement; an SE has to say so
+    """
     lines = text.split("\n")
     found: list[Statement] = []
+    known = _families(text)
+    within = lambda x: _id_within(x, known=known)  # noqa: E731
     section, i = "", 0
+    under: list[int] = []                                           # for each statement found, which heading it is under
+    headings = 0
+    path: dict[int, str] = {}                                       # heading level -> its title, for the headings above here
+    stated = lambda: any("requirement" in t.lower() for t in path.values())  # noqa: E731
 
-    def modal_flag(body: str) -> list[str]:
-        word = (_MODAL.search(body) or [""])[0].lower()
-        return [] if word == "shall" else [f"says '{word}', not 'shall'"] if word else ["no 'shall'"]
+    def paragraph_end(k: int) -> int:
+        k += 1
+        while k < len(lines) and lines[k].strip() and not _HEADING.match(lines[k]) and _cells(lines[k]) is None \
+                and not _BULLET.match(lines[k]) and not lines[k].lstrip().startswith(">"):
+            k += 1
+        return k
+
+    def blank_from(k: int) -> int:
+        while k < len(lines) and not lines[k].strip():
+            k += 1
+        return k
+
+    def ids_stand_below(k: int) -> bool:
+        """Line k is an id alone, under a statement with none. Is it that statement's? Yes when the run of
+        statement, id, statement, id ... from here ends on an id; when it ends on a statement, the ids stand above."""
+        while True:
+            n = blank_from(k + 1)
+            if n >= len(lines) or _HEADING.match(lines[n]) or _cells(lines[n]) is not None or trace.requirement_line(lines[n]) \
+                    or _id_only(lines[n]):
+                return True
+            end = paragraph_end(n)
+            below = _BULLET.sub("", " ".join(x.strip() for x in lines[n:end]))
+            if not _MODAL.search(below) or _ID_LINE.match(below) or within(below)[0]:
+                return True
+            k = blank_from(end)
+            if k >= len(lines) or not _id_only(lines[k]):
+                return False
+
+    def identified(own: str, body: str, start: int, end: int) -> int:
+        """A statement the document marks with its own id; its attribute paragraphs come with it."""
+        attrs, after = _attributes_below(lines, end)
+        found.append(Statement(_plain(body), start + 1, after - 1, section, "numbered", own.strip("[]").rstrip(".:"), attrs,
+                               _modal_flag(body)))
+        return after
 
     while i < len(lines):
         line = lines[i]
+        under += [headings] * (len(found) - len(under))
         if m := _HEADING.match(line):
-            section = m["title"].strip()
+            section, headings = m["title"].strip(), headings + 1
+            path = {k: t for k, t in path.items() if k < len(m[1]) and k > 1} | {len(m[1]): section}   # not the title
             i += 1
         elif not line.strip() or line.lstrip().startswith(">"):
             i += 1
@@ -137,75 +391,178 @@ def find(text: str) -> list[Statement]:
             start = i
             while i < len(lines) and _cells(lines[i]) is not None:
                 i += 1
-            found += _from_table(lines, start, i, section)
+            found += _from_table(lines, start, i, section, known)
         else:                                                       # a paragraph or a list item, up to the next blank line
-            start = i
-            i += 1
-            while i < len(lines) and lines[i].strip() and not _HEADING.match(lines[i]) and _cells(lines[i]) is None \
-                    and not re.match(r"\s*[-*]\s+", lines[i]) and not lines[i].lstrip().startswith(">"):
-                i += 1
+            start, item = i, bool(_BULLET.match(line))
+            i = paragraph_end(i)
             body = " ".join(x.strip() for x in lines[start:i])
-            if m := _ID_LINE.match(body):
+            m = _WORD_ID.match(body) or _ID_LINE.match(body)                        # "REQ-012: ...", "Requirement 12: ..."
+            if m and _is_subject(body, m):                                          # "ECU-1 shall hold ...": not an id, its subject
+                m = None
+            if m:
                 if _MODAL.search(m["text"]):
-                    own = m["own"].strip("[]").rstrip(".")
-                    found.append(Statement(_plain(m["text"]), start + 1, i - 1, section, "numbered", own,
-                                           flags=modal_flag(m["text"])))
+                    i = identified(m["own"], m["text"], start, i)
                 continue
-            body = re.sub(r"^\s*[-*]\s+", "", body)
-            number = (_NUMBERED_HEADING.match(section) or {"n": ""})["n"].rstrip(".")
-            sentences = [s for s in _SENTENCE_END.split(body) if _SHALL.search(s)]
-            for s in sentences:
-                # a numbered heading with one requirement under it gives that requirement its number
-                found.append(Statement(_plain(s), start + 1, i - 1, section, "prose",
-                                       number if len(sentences) == 1 else "", flags=modal_flag(s)))
-    # A statement that an ESAM line of the document already carries, word for word, is done: restructuring twice adds nothing.
+            if m := _ID_ALONE.match(body):                                          # the id on a line of its own, the text below
+                k = i
+                while k < len(lines) and not lines[k].strip():
+                    k += 1
+                if k < len(lines) and k - i <= 1 and not _HEADING.match(lines[k]) and _cells(lines[k]) is None \
+                        and not trace.requirement_line(lines[k]):
+                    end = paragraph_end(k)
+                    below = _BULLET.sub("", " ".join(x.strip() for x in lines[k:end]))
+                    if _MODAL.search(below) and not _ID_LINE.match(below):
+                        i = identified(m["own"], below, start, end)
+                continue
+            body = _BULLET.sub("", body)
+            number = _heading_id(section)
+            # Sentence by sentence. A fragment that is only an id ("... shall beep. [REQ-77]") is the id of the sentence before it.
+            parts: list[list] = []
+            for x in _SENTENCE_END.split(body):
+                if (only := _id_only(x)) and parts and not parts[-1][1] and (
+                        _reqish(only) or only in known or re.match(rf"^\**\s*{_OPEN}?\s*{_LABEL}\S", x.strip())):
+                    parts[-1][1] = only
+                elif _TAGS_ONLY.match(x) and parts and not parts[-1][1]:    # "... shall beep. [REQ-94] [REQ-95]"
+                    parts[-1][0] += " " + x.strip()
+                elif x.strip():
+                    parts.append([x, ""])
+            # One id for a paragraph of several sentences, at its start or its end: it is the paragraph's.
+            with_id = [n for n, (x, tag) in enumerate(parts) if tag or within(x)[0]]
+            if len(parts) > 1 and len(with_id) == 1 and with_id[0] in (0, len(parts) - 1):
+                n = with_id[0]
+                x, tag = parts[n]
+                own, words, flags = within(x)
+                at_start = n == 0 and not tag and words != x and x.endswith(words)
+                at_end = n == len(parts) - 1 and (bool(tag) or (words != x and x.startswith(words)))
+                own = own or tag
+                named = _reqish(own) or bool(re.search(rf"{_LABEL}{re.escape(own)}", body))
+                if not flags and (at_start or (at_end and named)):
+                    said = [k for k, (y, _) in enumerate(parts) if _MODAL.search(words if k == n else y)]
+                    if len(said) > 1:                           # several 'shall' sentences under one id: one requirement
+                        i = identified(own, " ".join(words if k == n else y for k, (y, _) in enumerate(parts)).strip(), start, i)
+                        continue
+                    if len(said) == 1 and said[0] != n and words.strip():   # the id is on another sentence than the 'shall'
+                        parts[n] = [words, ""]
+                        parts[said[0]][1] = own
+            made: list[Statement] = []
+            unmarked = sum(1 for x, tag in parts if _SHALL.search(x) and _a_sentence(x) and not tag and not within(x)[0])
+            for x, tag in parts:
+                own, words, flags = within(x)
+                own = own or tag
+                if own and _MODAL.search(words):                # the document gives it an id of its own
+                    made.append(Statement(_plain(words), start + 1, i - 1, section, "numbered", own, flags=_modal_flag(words) + flags))
+                elif _SHALL.search(x) and _a_sentence(x):
+                    # a numbered heading with one requirement under it gives that requirement its number
+                    made.append(Statement(_plain(x), start + 1, i - 1, section, ("list" if item else "paragraph") if stated() else "prose",
+                                          number if unmarked == 1 else "", flags=_modal_flag(x)))
+                elif weak and (w := _WEAK.match(x.strip())) and len(x.split()) >= 4:
+                    made.append(Statement(_plain(x), start + 1, i - 1, section, "weak",
+                                          flags=[f"says '{w[1].lower()}', not 'shall': a requirement only if you say so"]))
+            marked = [st for st in made if st.layout != "weak"]
+            if len(marked) == 1:
+                st, k = marked[0], i
+                while k < len(lines) and not lines[k].strip():
+                    k += 1
+                if st.layout != "numbered" and k < len(lines) and k - i <= 1 and (below := _id_only(lines[k])) \
+                        and (re.match(rf"^\**\s*{_LABEL}\S", lines[k].strip())          # "ID: REQ-12" on the line below
+                             or ((_reqish(below) or re.match(rf"^\**\s*{_OPEN}", lines[k].strip()))
+                                 and ids_stand_below(k))):                              # "[REQ-12]" below each statement
+                    st.layout, st.own_id, i = "numbered", below, k + 1
+                if st.layout == "numbered":                     # its attribute paragraphs come with it
+                    st.attrs, i = _attributes_below(lines, i)
+                    st.after = i - 1
+            found += made
+    under += [headings] * (len(found) - len(under))
+    alone = {h for h in under if sum(1 for k, st in zip(under, found) if k == h and st.layout != "weak") == 1}
+    for h, st in zip(under, found):                                 # the heading's number is the id of the one statement under it
+        if st.layout in ("prose", "list", "paragraph") and st.own_id:
+            if h in alone:
+                st.layout = "heading"
+            else:
+                st.own_id = ""
     done = {_plain(v.props["text"]) for v in trace.read_requirements(text, "", "", doc_type="srs").vertices}
-    found = [st for st in found if st.text not in done]
-    seen: dict[str, int] = {}
-    for st in found:                                                # one heading number, several paragraphs under it
-        if st.layout == "prose" and st.own_id:
-            seen[st.own_id] = seen.get(st.own_id, 0) + 1
-    for st in found:
-        if st.layout == "prose" and seen.get(st.own_id, 0) > 1:
-            st.own_id = ""
-    return found
+    return [st for st in found if st.text not in done]
 
 
-def _from_table(lines: list[str], start: int, end: int, section: str) -> list[Statement]:
+def _is_subject(body: str, m) -> bool:
+    """`m` read an id at the start of `body`. Is it the subject of the sentence instead ("ECU-1 shall hold the
+    brake", "REQ-5 shall be superseded")? Yes when the verb follows it directly, with nothing to set it apart."""
+    return not re.search(r"[:.)\]—–-]", body[m.end("own"):m.start("text")]) and bool(re.match(r"(?i)(?:shall|must|will|is|are)\b", m["text"]))
+
+
+def _row_statement(text: str, own: str, n: int, end: int, section: str, attrs: dict, known: frozenset = frozenset()) -> Statement:
+    flags: list[str] = []
+    if not own.strip("[] "):                                      # no id cell: the id may be written in the requirement itself
+        if (m := _ID_LINE.match(text)) and _own(m["own"]) and _MODAL.search(m["text"]) and not _is_subject(text, m):
+            own, text = _own(m["own"]), m["text"]
+        else:
+            own, text, flags = _id_within(text, known=known)
+    return Statement(text, n + 1, end - 1, section, "table", own.strip("[]"), attrs, _modal_flag(text) + flags)
+
+
+def _table_attrs(get) -> dict:
+    """`get(names) -> the cell under (or beside) one of these labels`, as an attribute line's parts."""
+    attrs = {}
+    if v := get(_TABLE_SAFETY):
+        attrs["Safety"] = v
+    if v := get(_TABLE_VERIFY):
+        attrs["Verification"] = _method(v)
+    if (v := get(_TABLE_TRACE)) and trace._ID.search(v):          # only ids ESAM can follow; others stay in the table
+        attrs["Traces to"] = ", ".join(dict.fromkeys(trace._ID.findall(v)))
+    return attrs
+
+
+def _from_table(lines: list[str], start: int, end: int, section: str, known: frozenset = frozenset()) -> list[Statement]:
     rows = [(n, _cells(lines[n])) for n in range(start, end)]
     rows = [(n, c) for n, c in rows if not _is_rule(c)]
-    if len(rows) < 2:
+    if not rows:
         return []
-    head = [re.sub(r"[*_`]", "", c).strip().lower() for c in rows[0][1]]
+    label = lambda c: re.sub(r"[*_`:]", "", c).strip().lower()  # noqa: E731
+    plain = lambda c, k: _plain(c[k]) if k is not None and k < len(c) else ""  # noqa: E731
+
+    # One small table per requirement: labels down the first column ("ID | BRK-9", "Requirement | The ... shall ...").
+    if all(len(c) == 2 for _, c in rows):
+        beside = {label(c[0]): _plain(c[1]) for _, c in rows}
+        get = lambda names: next((v for k, v in beside.items() if k in names), "")  # noqa: E731
+        text = get(_TABLE_TEXT)
+        if text and _MODAL.search(text) and len(beside) == len(rows) and not (set(beside) - _TABLE_TEXT - _TABLE_ID
+                                                                               - _TABLE_VERIFY - _TABLE_TRACE - _TABLE_SAFETY
+                                                                               and not get(_TABLE_ID)):
+            return [_row_statement(text, get(_TABLE_ID), rows[0][0], end, section, _table_attrs(get), known)]
+
+    head = [label(c) for c in rows[0][1]]
     col = lambda names: next((k for k, h in enumerate(head) if h in names), None)  # noqa: E731
     text_col, id_col = col(_TABLE_TEXT), col(_TABLE_ID)
-    if text_col is None:
+    if text_col is not None:
+        body = [(n, c) for n, c in rows[1:] if text_col < len(c) and c[text_col].strip()]
+        if id_col is None and body:                             # a column of ids under a heading ESAM does not know ("Tag", "Key")
+            id_col = next((k for k in range(min(len(c) for _, c in body)) if k != text_col
+                           and all(re.fullmatch(_OWN, _plain(c[k])) and _own(_plain(c[k])) for _, c in body)), None)
+            if id_col is not None and not all(_MODAL.search(c[text_col]) for _, c in body):
+                return []
+        if id_col is None and not all(_MODAL.search(c[text_col]) for _, c in body):
+            return []                                               # a table with a Description column, not a requirements table
+        return [_row_statement(plain(c, text_col), plain(c, id_col), n, end, section,
+                               _table_attrs(lambda names: plain(c, col(names))), known)
+                for n, c in body if id_col is not None or _MODAL.search(plain(c, text_col))]
+
+    # No heading row: a table every row of which is "its own id | a requirement sentence".
+    width = min(len(c) for _, c in rows)
+    is_id = lambda v: bool(re.fullmatch(rf"{_OWN}|{_NUMBER}", _plain(v)))  # noqa: E731
+    id_col = next((k for k in range(width) if all(is_id(c[k]) for _, c in rows)), None)
+    text_col = next((k for k in range(width) if k != id_col and all(_MODAL.search(c[k]) for _, c in rows)), None)
+    if id_col is None or text_col is None:
         return []
-    body = [(n, c) for n, c in rows[1:] if text_col < len(c) and c[text_col].strip()]
-    if id_col is None and not all(_MODAL.search(c[text_col]) for _, c in body):
-        return []                                                   # a table with a Description column, not a requirements table
-    out = []
-    for n, c in body:
-        cell = lambda k: _plain(c[k]) if k is not None and k < len(c) else ""  # noqa: E731
-        text = cell(text_col)
-        if id_col is None and not _MODAL.search(text):
-            continue
-        attrs = {}
-        if v := cell(col(_TABLE_SAFETY)):
-            attrs["Safety"] = v
-        if v := cell(col(_TABLE_VERIFY)):
-            attrs["Verification"] = _method(v)
-        if (v := cell(col(_TABLE_TRACE))) and trace._ID.search(v):  # only ids ESAM can follow; others stay in the table
-            attrs["Traces to"] = ", ".join(dict.fromkeys(trace._ID.findall(v)))
-        word = (_MODAL.search(text) or [""])[0].lower()
-        out.append(Statement(text, n + 1, end - 1, section, "table", cell(id_col).strip("[]"), attrs,
-                             [] if word == "shall" else [f"says '{word}', not 'shall'"] if word else ["no 'shall'"]))
-    return out
+    return [_row_statement(plain(c, text_col), plain(c, id_col), n, end, section, {}, known) for n, c in rows]
 
 
-def number(statements: list[Statement], document: str, doc_type: str, taken: set[str] = frozenset(), rules: dict | None = None) -> None:
+def number(statements: list[Statement], document: str, doc_type: str, taken: set[str] = frozenset(), rules: dict | None = None,
+           before: dict | None = None) -> None:
     """Give each statement its ESAM id: the level of the document type, the code of the document
-    (SRS-BRK-001 -> BRK), numbers from 010. An own id already in ESAM's form keeps its number."""
+    (SRS-BRK-001 -> BRK), numbers from 010. An own id already in ESAM's form keeps its number.
+    `before` (ids_before) is what the previous revision's statements were numbered: a statement with
+    the same own id, or else the same words, keeps its id, and an id that revision used is not given
+    to a different statement."""
     rules = rules or trace.classification_rules()
     level = trace.level_of_document(doc_type, rules)
     if level is None:
@@ -222,6 +579,24 @@ def number(statements: list[Statement], document: str, doc_type: str, taken: set
         if own.startswith(form) and trace._REQUIREMENT.match(own) and own not in used:
             st.id = own
             used.add(own)
+    for st in statements:                                           # ... and ESAM ids of another document
+        if st.id or not trace._REQUIREMENT.match(st.own_id or ""):
+            continue
+        other, st.own_id = st.own_id, ""
+        if trace.level_above(level, rules) and trace.level_of_id(other, rules) == trace.level_above(level, rules):
+            traced = [x for x in (st.attrs.get("Traces to") or "").split(", ") if x]
+            st.attrs["Traces to"] = ", ".join(dict.fromkeys(traced + [other]))
+            st.flags.append(f"is marked with {other}, a requirement of the level above: taken as the one it traces to, not as its own id")
+        else:
+            st.flags.append(f"is marked with {other}, which is another document's requirement id: not taken as its own id")
+    before = before or {"own": {}, "text": {}, "ids": set()}
+    for by, key in (("own", lambda st: st.own_id), ("text", lambda st: _plain(st.text))):
+        for st in statements:                                       # the same statement as in the previous revision
+            was = before[by].get(key(st)) if not st.id and key(st) else None
+            if was and was.startswith(form) and was not in used:
+                st.id = was
+                used.add(was)
+    used |= set(before["ids"])                                      # a retired id is not reused for something else
     todo = [st for st in statements if not st.id]
     free = [n for n in range(10, MAX_REQUIREMENTS + 10) if f"{form}{n:03d}" not in used]
     tens = [n for n in free if n % 10 == 0]                         # 010, 020, ... while they fit: room to add between
@@ -341,10 +716,28 @@ def report(document: str, statements: list[Statement], left_out: list[Statement]
     return "\n".join(out) + "\n"
 
 
+def ids_before(previous: str, entry: dict, rules: dict | None = None) -> dict:
+    """From the previous revision of a document (its text as ingested): which ESAM id each statement had,
+    by the document's own id for it ("own": REQ-012 -> SW-SRS-BRK-070) and by its words ("text"), and
+    every requirement id that revision used ("ids")."""
+    rules = rules or trace.classification_rules()
+    doc_type = (entry.get("type") or entry["id"].split("-")[0]).lower()
+    out = {"own": {}, "text": {}, "ids": set()}
+    if not previous or trace.level_of_document(doc_type, rules) is None:
+        return out
+    for v in trace.read_requirements(previous, entry["id"], entry.get("attached_to", ""), rules, doc_type).vertices:
+        out["ids"].add(v.props["id"])
+        out["text"].setdefault(_plain(v.props["text"]), v.props["id"])
+        if v.props.get("original_id"):
+            out["own"].setdefault(v.props["original_id"], v.props["id"])
+    return out
+
+
 def restructure(text: str, entry: dict, taken: set[str] = frozenset(), choose=None, revision: str | None = None,
-                rules: dict | None = None) -> dict:
+                rules: dict | None = None, before: dict | None = None, weak: bool = False) -> dict:
     """Draft the requirement lines for a document. `entry` is its baseline entry (id, type, revision).
-    `choose(statement) -> bool` lets an SE leave statements out. Nothing is written.
+    `choose(statement) -> bool` lets an SE leave statements out. `weak` also finds sentences that only
+    look like requirements (find). Nothing is written.
 
     Returns {"document", "type", "level", "statements", "left_out", "already": requirements already in
     ESAM's form, "text": the candidate, "revision", "revision_written", "problems": from check()}."""
@@ -352,12 +745,12 @@ def restructure(text: str, entry: dict, taken: set[str] = frozenset(), choose=No
     doc_type = (entry.get("type") or entry["id"].split("-")[0]).lower()
     already = [v.props["id"] for v in trace.read_requirements(text, entry["id"], entry.get("attached_to", ""), rules, doc_type).vertices] \
         if trace.level_of_document(doc_type, rules) else []
-    found = find(text)
+    found = find(text, weak)
     if trace.level_of_document(doc_type, rules) is None and found:
         number(found, entry["id"], doc_type, taken, rules)             # raises: says why this type has none
     kept = [st for st in found if choose is None or choose(st)]
     left = [st for st in found if st not in kept]
-    number(kept, entry["id"], doc_type, set(taken) | set(already), rules) if kept else None
+    number(kept, entry["id"], doc_type, set(taken) | set(already), rules, before) if kept else None
     new_rev = revision or next_revision(entry.get("revision", ""))
     out, changed = build(text, kept, entry.get("revision", ""), new_rev) if kept else (text, None)
     return {"document": entry["id"], "type": doc_type, "level": trace.level_of_document(doc_type, rules), "statements": kept,

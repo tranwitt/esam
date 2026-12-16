@@ -245,7 +245,7 @@ def review_one(path: Path, args) -> int:
     import tempfile
 
     from esamkit.environment import settings_for
-    from esamkit.intake import conversion_attention, receive
+    from esamkit.intake import conversion_attention, conversion_summary, receive
     from esamkit.readers import UnsupportedDocument
 
     # Read the file once, before the run exists: a Word or picture file becomes
@@ -260,7 +260,10 @@ def review_one(path: Path, args) -> int:
             # Every step that can take long (LibreOffice, each picture, each model call) says so as it starts.
             with proc.reporting(lambda text: print(f"  [{time.monotonic() - started:5.1f} s] {text}", flush=True)):
                 got = receive(path, Path(tmp) / "incoming", settings_for(load_profile(args.env)), _parse_sets(args.set),
-                              diagram_baseline=getattr(args, "diagram_baseline", None))
+                              diagram_baseline=getattr(args, "diagram_baseline", None),
+                              convert_requirements=False if getattr(args, "no_convert", False) else None,
+                              convert_candidates=False if getattr(args, "no_convert_candidates", False)
+                              else True if getattr(args, "convert_candidates", False) else None)
         except UnsupportedDocument as e:
             print(f"{path.name}: {e}")
             return 1
@@ -286,6 +289,18 @@ def review_one(path: Path, args) -> int:
               f"{len(got['conversion']['pictures'])} picture(s). The review is of {folder / got['document']}.")
         for line in conversion_attention(got["conversion"])[1:]:
             print(f"  {line}")
+    converted = conversion_summary(got["requirement_conversion"])
+    if got["requirement_conversion"]:
+        # Requirements the document states in another layout were put in ESAM's form; the SE approves that text.
+        state["requirement_conversion"] = {**got["requirement_conversion"], "summary": converted}
+        if got["requirement_conversion"]["converted"]:
+            state.setdefault("original", got["original"])
+        if got["requirement_conversion"]["report"]:       # also when nothing was converted but statements were listed
+            shutil.copy2(folder / got["requirement_conversion"]["report"], folder / "requirement_conversion.md")
+        if converted:
+            print("Requirements in another layout:")
+            for line in converted:
+                print(f"  {line}")
     if got["diagram_baseline"] != "off":
         # What the document's diagrams show. "apply" adds it when the SE approves; "propose" only reports.
         from esamkit.diagram_baseline import summary as proposal_summary
@@ -314,6 +329,9 @@ def review_one(path: Path, args) -> int:
     else:
         out = _recommend(wb, folder, state, out)
     wb.save()
+    if converted:       # said here whatever the agents wrote: approving ingests the converted text
+        out += "\n\n## Requirements converted to ESAM's form\n\n" + "\n".join(
+            line if line.startswith("  ") else f"\n{line}" for line in converted).strip() + "\n"
     (folder / "approval_request.md").write_text(out)
     print(f"\n{out}\n\nSTOPPED for SE approval. Read {folder / 'approval_request.md'}, then:\n"
           f"  python -m crew.main approve {run_id}\n  python -m crew.main reject {run_id} --note \"why\"")
@@ -398,8 +416,9 @@ def cmd_approve(args) -> int:
     run_id, ledger = state["run_id"], new_run_ledger(state, profile)
     crew = EsamCrew(profile["name"], ledger, report)
     check_tools(crew, "ingest")
-    state["approval"] = {"decision": "approved", "by": args.by, "at": _now(), "note": args.note,
-                         "against_recommendation": state.get("recommendation") != "INGEST"}
+    from esamkit.runs import record_decision
+    record_decision(state, {"decision": "approved", "by": args.by, "at": _now(), "note": args.note,
+                            "against_recommendation": state.get("recommendation") != "INGEST"})
     if getattr(args, "apply_baseline", None) is not None:        # the SE's choice overrides the run's mode
         if args.apply_baseline and not state.get("diagram_baseline"):
             sys.exit("--apply-baseline: this run did not analyse its diagrams. Review the document again with "
@@ -677,7 +696,26 @@ def _handlers() -> dict:
         "author": lambda t: run(cmd_author, t, brief=t["payload"]["brief"]),
         "ask": lambda t: run(cmd_ask, t, question=t["payload"]["question"]),
         "env": lambda t: run(cmd_env, t, no_network=False),
+        "traces": _suggest_traces,
+        "autolink": lambda t: _suggest_traces(t, auto=True),
     }
+
+
+def _suggest_traces(task: dict, auto: bool = False) -> dict:
+    """A `traces` task: make the suggestions (esamkit/trace_work.py). No agent, no chat model, no run folder.
+    The SE confirms or rejects each one afterwards, in the Cockpit or with `crew.main traces`.
+    An `autolink` task (`auto`) links the clear cases as one batch, under the name of who queued it."""
+    from esamkit import trace_work
+    from esamkit.environment import load_profile, settings_for
+    from esamkit.factory import get_embedder, get_graph_store
+    s = settings_for(load_profile(task["environment"] or None))
+    graph, embed = get_graph_store(s), get_embedder(s).embed_documents
+    # Each stage and each link, as it happens: kept for the Cockpit (the task's "output") and shown by the worker.
+    from esamkit import task_output
+    say = task_output.writer(task["id"], also=lambda text: print(text, flush=True))
+    if auto:
+        return trace_work.run_autolink_task(task["payload"], graph, s, embed, by=task["created_by"], say=say)
+    return trace_work.run_task(task["payload"], graph, s, embed, say=say)
 
 
 def cmd_tasks(args) -> int:
@@ -688,10 +726,11 @@ def cmd_tasks(args) -> int:
         if not args.rest or args.rest[0] not in KINDS:
             sys.exit(f"tasks add <kind> ...: kind is one of {', '.join(KINDS)}")
         args.kind, arg = args.rest[0], " ".join(args.rest[1:])
-        if not arg and args.kind != "env":
+        if not arg and args.kind not in ("env", "traces", "autolink"):
             sys.exit(f"tasks add {args.kind} needs its argument (a file, brief, run id or question)")
         payload = {"review": lambda: {"file": arg, "set": args.set or []}, "author": lambda: {"brief": arg},
-                   "ask": lambda: {"question": arg}, "env": lambda: {},
+                   "ask": lambda: {"question": arg}, "env": lambda: {}, "traces": lambda: {"only": arg, "k": 3, "min_score": 0.3},
+                   "autolink": lambda: {"only": arg, "level": args.level, "preview": args.preview},
                    "approve": lambda: {"run": arg, "note": args.note,
                                        "against_recommendation": args.against_recommendation}}[args.kind]()
         for key in ("file", "brief"):
@@ -774,6 +813,14 @@ def main() -> None:
             p.add_argument("file")
         p.add_argument("--set", action="append", metavar="KEY=VALUE",
                        help="supply a field the document doesn't state (revision=A, attached_to=SUB-...)")
+        p.add_argument("--no-convert", action="store_true",
+                       help="review the document exactly as written: do not convert requirements it states in another "
+                            "layout (a table, numbered paragraphs, its own ids) to ESAM's form")
+        p.add_argument("--no-convert-candidates", action="store_true",
+                       help="leave as text the sentences that only read like requirements (a 'shall' outside a requirements "
+                            "section; must, should, is required to) and list them. By default they are converted and flagged")
+        p.add_argument("--convert-candidates", action="store_true",
+                       help="convert them even when ESAM_CONVERT_CANDIDATES=0")
         p.add_argument("--diagram-baseline", choices=["off", "propose", "apply"], default=None,
                        help="analyse the document's picture diagrams for systems and subsystems: propose = list what "
                             "the baseline lacks; apply = also add them, as candidates, when the run is approved "
@@ -798,7 +845,7 @@ def main() -> None:
 
     tk = add("tasks", cmd_tasks, "the task list: add, list, show, cancel, requeue, clear (remove the history)")
     tk.add_argument("action", choices=["add", "list", "show", "cancel", "requeue", "clear"])
-    tk.add_argument("rest", nargs="*", help="add: <kind> <file | brief | run id | question>;  show/cancel/requeue: <task id>")
+    tk.add_argument("rest", nargs="*", help="add: <kind> <file | brief | run id | question>, or `traces [document id]`;  show/cancel/requeue: <task id>")
     tk.add_argument("--by", default=getpass.getuser(), help="who adds it (an approve task records this person)")
     tk.add_argument("--note", default="")
     tk.add_argument("--priority", type=int, default=0)
@@ -809,6 +856,9 @@ def main() -> None:
                     help="clear: also start task numbers again (the next task is 1 when none is left in the list)")
     tk.add_argument("--set", action="append", metavar="KEY=VALUE")
     tk.add_argument("--against-recommendation", action="store_true")
+    tk.add_argument("--level", choices=["strict", "standard", "loose"], default="standard",
+                    help="add autolink: how sure a candidate has to be to be linked without asking")
+    tk.add_argument("--preview", action="store_true", help="add autolink: only say what would be linked")
     w = add("worker", cmd_worker, "process the task list")
     w.add_argument("--once", action="store_true", help="one task, then stop")
     w.add_argument("--drain", action="store_true", help="stop when the list is empty")

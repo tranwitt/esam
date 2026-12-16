@@ -33,6 +33,113 @@ Branch `feature/word-diagrams-endpoint-failover` (not merged).
   `paged()` for long lists, `kinds()` groups health findings, `find()` + `#finder` search, link indexes on `M`
   (`tracesTo`, `tracedBy`, `verifiedBy`, `verifiesOf`), flow-down per-SSDD `<tbody>` opened on demand. Checked in Chrome with
   a 10,296-vertex snapshot: load 0.7 s (was 2.6 s), 1,900 DOM nodes (was 102,780), no console errors.
+- **The finder is wider** (`restructure.find`): layouts `table` (also without a heading row, and one two-column
+  table per requirement), `numbered` (own id at the start, at the end `[REQ-77]`, on the line above or below, or
+  "Requirement 12:"; attribute paragraphs below are taken with it, `_attributes_below`), `heading` (the only
+  statement under a numbered heading), `list` / `paragraph` ('shall' sentences under a heading path that says
+  "requirement"), `prose` ('shall' elsewhere), `weak` (must/should/is required to/needs to/has to/"The … will",
+  only with `find(text, weak=True)`). At review `convert_stated_requirements` converts everything but `prose`
+  (unless the document has nothing else) and `weak`; those go to `left_as_text` with `why`;
+  `receive(convert_candidates=True)` / `review --convert-candidates` converts them too. Compound statements are
+  flagged, not split. The document's own id is looked for inside each statement (`_id_within`: tag or label at
+  the start or end is stripped, mid-sentence stays; `_own` rejects ids ESAM follows, baseline nodes, standards;
+  a mid-sentence tag needs a requirement stem or a label; first of several wins, rest flagged), in a fragment
+  after the sentence (`_id_only`), on a labelled line below, and in a table's requirement cell or an id column
+  with an unknown heading. Fixture `tests/fixtures/word/requirements_loose.doc` (+ `make_loose_requirements.py`);
+  tests `tests/test_find_requirements.py`. `restructure` CLI output shows the new layout names.
+- **Automatic linking** (`trace_work.auto_link`): for each untraced requirement the best of its two top
+  candidates is linked when it passes `RULES[level]` (score, margin over the runner-up, and for strict/standard
+  a shared fact: a number both state, same subsystem, or `branches()`: the requirement's subsystem is part of
+  the System/Subsystem the candidate is allocated to). Recorded with `td.record_many` as `confirmed`, `origin:
+  auto`, `batch: auto-YYYYMMDD-HHMMSS`, `rule`; `td.apply` marks the edge `origin: auto` and lists it under
+  `traces_linked_automatically` (counted by `load_traceability`). `measure()` hides document-stated parents and
+  reports precision/reach; `describe()` puts it in the task outcome. `undo_batch` / `td.remove_batch` take a batch
+  back except pairs an SE re-decided. Task kind `autolink` (payload `only`, `level`, `preview`), CLI `traces
+  autolink|undo-batch`, `POST /api/traces/undo-batch`, page options `autolink-preview` / `autolink` with
+  `#tf-level`. With the stand-in embedder the sample baseline links nothing at strict/standard and measures 50%
+  at loose; the real model was not run here. A page-wide `[hidden] { display: none !important }` was added
+  (labels and chips with their own display ignored `hidden`).
+- **Linking at scale, and cards that close**: `trace_work.overview(s, document=, min_score=, limit=)` is a view
+  (counts `total/open/matching/decided`, `documents`, capped `decisions` + `decisions_total`); `decide_many`
+  (filter -> batch `bulk-…`, origin `bulk`, an SE's decision; or explicit `pairs`, no batch); `batches()` lists
+  auto and bulk; `saved()`/`td._read` cache by file stamp (C YAML loader); `suggest` ranks in `_BLOCK`s;
+  `remembering(embed)`. CLI `traces confirm-all|reject-all`; `GET /api/tasks?trace_document&trace_min_score&
+  trace_limit`, `POST /api/traces/decide-many`. Page: `traceView`, `traceGone` (card closes on click, comes back
+  with the reason on failure), `kept()` details, `decideShown` (two clicks), "None of these".
+- **A confirmation always has its link**: `trace_work.decide` / `decide_many` / `auto_link` refuse a confirm whose
+  document cannot be rebuilt (`_cannot_rebuild`) and, after the rebuild, look for each link in the graph
+  (`_not_linked`); a missing one is dropped from the decisions (`td.discard`, no record) and reported (`ValueError`
+  for one, `not_linked` + examples for many).
+- **Running output**: `say=` through `suggest` / `make_suggestions` / `auto_link` / `decide_many` /
+  `link_and_refresh` / `run_task` / `run_autolink_task`; CLI prints it (`--quiet` off); a worker writes it with
+  `esamkit/task_output.py` (`work/tasks/<id>.log`, `writer/read/summary/prune`), Cockpit `t.output`,
+  `GET /api/tasks/{id}/output`, page `outputOpen` / `followOutput`.
+- **Suggested traces are a job with decisions and undo**: task kind `traces` (`tasks.KINDS`; payload `only`, `k`,
+  `min_score`; worker handler `_suggest_traces` -> `esamkit/trace_work.run_task`). `esamkit/trace_work.py` is
+  shared by the CLI (`crew/traces_admin.py`, new `traces undo`), the worker and the Cockpit: `make_suggestions`,
+  `decide`, `undo`, `overview`. `trace_decisions.remove` takes a decision back and logs it under `undone:`
+  (`record` keeps that key). Cockpit: `tasks_payload()["traces"]`, `POST /api/traces/decide|undo`, add-task kind
+  `traces` (document list in `choices.requirement_documents`), `renderTraces()` panel, and the version
+  fingerprint's `work` part covers the suggestions and decisions files. Checked in Chrome with a stand-in server
+  (`/tmp/ck/traces.py`, not in the repo). Tests: `tests/test_trace_work.py`. Not run: the worker and endpoints
+  against PostgreSQL / FastAPI.
+- **Every reviewed requirement is analysed for an original id**: `read_requirements` sets `original_id` from the
+  `Original id:` line, else from the statement (`restructure.original_id_in`, the strict form of `_id_within`:
+  a tag at the end must have a requirement stem or a label; one at the start counts as it is). Forms read
+  (`tests/test_original_id_forms.py`): brackets `[] () {} <>`, loose ids `[req-88]` `[REQ 90]`, a number in a
+  tag at the start `[12345]`, a label without a colon `Requirement ID BRK-91:` / `ID BRK-92`, a bare
+  requirement-like id at the start or after a dash at the end, several ids in or beside one tag (first taken,
+  rest noted), an id in the heading above the one requirement, ids on the line below (`ids_stand_below`), one id
+  for a paragraph of several sentences. Not taken: a tag at the end that neither says it is a requirement's id nor is
+  one of the document's (`_families`: stem used elsewhere as an id, or three tags alike; flagged when taken), an id
+  that is the sentence's subject (`_is_subject`), another document's ESAM id (`number`: level above -> `Traces to`), with `original_id_from` ("its Original id: line" | "its
+  statement") and `original_id_note` when several ids are named. The text is not changed. `review_document` rows
+  carry `original_id` (None when there is none), the result has `original_ids` counts and a note naming those
+  read from the statement. It is a graph property; the Cockpit labels it. Tests in `tests/test_find_requirements.py`.
+- **Decision reasons are listed in the Cockpit**: `runs.record_decision(state, decision)` (used by `cmd_approve`
+  and `runs.reject`) sets `state["approval"]` and appends to `state["decisions"]`; `runs.decisions_of` /
+  `summary()["decisions"]` give who, when, which, note, against_recommendation (old runs with only `approval`
+  still list it). The page's `decisionsOf(r)` renders them in Recent runs and on decision cards; approve tasks
+  show `payload.note` in the task list and on the pending card. Before, the page said only "approved by X".
+  Checked in Chrome (`/tmp/ck/reasons.py`, not in the repo). Tests: `tests/test_decision_reasons.py`.
+- **Candidates are converted by default** (`settings.convert_candidates`, `ESAM_CONVERT_CANDIDATES`, default on;
+  `review --no-convert-candidates` / `--convert-candidates`; `receive(convert_candidates=None)` follows the
+  setting). A converted `weak` statement, or a `prose` one in a document with other requirements, has
+  `"candidate": True` and a `look_at` reason; `conversion_summary` names them and the report lists them under
+  "Candidates, converted". Effect on a well-formed document: its stray 'shall' sentences become requirements on
+  the next review (SSDD-LTV-001 gains one). The tests' fixtures set `convert_candidates=False` except where the
+  default is the subject.
+- **Other formats and types** (`esamkit/readers.py`): `.odt` (LibreOffice to .docx), `.pdf` (`_pdf_text`: pdftotext,
+  else pypdf, else UnsupportedDocument; text only) and `.txt` now pass through `plain_structure` (first line with
+  a document id -> `# title`, "3. Requirements" lines -> headings, one-line paragraphs, PDF paragraph splitting).
+  Fixtures `tests/fixtures/word/requirements_loose.{doc,docx,rtf,odt,pdf,txt}` are the same document; all give
+  the same 11 requirements. For a type with no requirement level (ICD, SDD, STD, STP, STR)
+  `convert_stated_requirements` converts nothing and returns the marked statements in `left_as_text` with
+  `states_requirements: False` (summary and report say why). `_a_sentence` keeps table headings ("Shall
+  Statement") from counting as statements.
+- **Approving with a note left the Cockpit stuck** (fixed): `typing()` counted any decision note with text, and an
+  approval against the recommendation needs one, so neither `renderTasks` nor `loadLive` ran again. Now
+  `typing()` is the finder only; notes and the "against" tick live in `drafts` (run id -> values) and are restored
+  with focus and caret on each `renderTasks`; after a decision the draft is dropped, `refreshTasks()` awaited and
+  `watch()` kicked. A run with a queued or running `approve` task shows a status line instead of the form
+  (`decisionCard(r, pending)`). Reproduced on the old page and checked on the new one in Chrome
+  (`/tmp/ck/approve.py`, not in the repo).
+- **Clicking a stack opens it** (Cockpit): `openStack(doc)` adds `STEP` (24) to `opened[doc]`, selects the document
+  and redraws; `viewModel` keeps the first `opened` entries beside the ones in focus and drops the stack when
+  nothing is hidden; `closeStack` (panel button "Fold them into a stack") undoes it and `drawAll`. Before, a click
+  only selected the document, so nothing changed in the drawing. Checked in Chrome on the 10,250-entry corpus in
+  all three views (`/tmp/ck/stack.py`, not in the repo).
+- **Requirements in another layout are converted at review** (`intake.convert_stated_requirements`, called by
+  `receive`; `settings.convert_requirements` / `ESAM_CONVERT_REQUIREMENTS`, `review --no-convert`). It runs
+  `restructure.restructure` on the staged markdown with the current revision (no bump), writes the converted
+  text over `incoming/<ID>.md`, keeps `incoming/as_received/<ID>.md` (becomes the run's `original` when the
+  delivery was markdown) and `requirement_conversion.md`. Prose "shall" sentences are converted only when the
+  document has no structured requirements (`left_as_text` otherwise). Stable ids: `restructure.ids_before`
+  (previous revision in the documents folder: by `Original id`, else by words; retired ids not reused) passed as
+  `before=` to `number`. Shown by `conversion_summary` in the terminal, appended to `approval_request.md`, in
+  the review tool result (`requirements_converted_to_esam_form`), `runs.summary()["converted_requirements"]`
+  and the Cockpit decision card. Tests: `tests/test_convert_at_review.py`. Not verified: the agents' wording
+  about conversions, a Word file written by Word.
 - **The Cockpit follows changes without a page reload**: `GET /api/version` (`cockpit/version.py`, no FastAPI in
   it so it is tested) gives `data` (graph `fingerprint()`, baseline, ontology, documents, chunks) and `work`
   (tasks, runs). The page's `watch()` polls every 4 s (not for snapshots or hidden tabs), reloads via

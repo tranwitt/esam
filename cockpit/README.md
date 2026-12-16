@@ -25,6 +25,65 @@ uvicorn cockpit.app:app --port 8080          # then open http://127.0.0.1:8080
 
 The graph must be loaded first (`python lessons/04_graph/load_graph.py`). It already is if you've done lesson 04.
 
+## Suggested traces
+
+A requirement that no document joins to a parent can be given one here. Under **Add a task**, "Suggest traces for
+requirements with no parent" queues the job for a worker (every document, or the requirements of one). When it
+is done the **Suggested traces** panel shows each such requirement with its likeliest parents: the wording score,
+the numbers and terms both state, and whether both sit on the same subsystem. **Confirm** makes the link (it is
+in the graph, and in the Graph tab, at once); **Reject** keeps the pair from being suggested again; a note is
+optional. **Undo**, on the card or in the list of every decision, takes either back. The score only ranks the
+candidates of one requirement: when none fits, the parent may not be written yet, and the right decision is to
+reject.
+
+For a large backlog, "Preview automatic linking" and "Link requirements automatically" (also under **Add a
+task**, with how sure a link has to be) link the clear cases as one batch without asking. The panel shows the
+last preview, with how often the rule picked the stated parent on this baseline, and every batch with an
+**Undo batch** button; each automatic link is also in the list of decisions, marked as automatic, with its own
+**Undo**. Automatic links count as traces at once and the Graph tab marks them "linked automatically".
+`POST /api/traces/undo-batch` is the endpoint. `POST /api/traces/decide` and `/api/traces/undo` are the endpoints; `crew.main traces` does the same
+from the command line.
+
+**What a task is doing.** A "Suggest traces" or "Link requirements automatically" task says each stage and each
+link while the worker runs it, the same lines `crew.main traces` prints. In the task list the row shows the
+latest line while it runs, and **show output** opens all of it; an open output follows the task by itself and is
+kept after the task has finished. The worker writes it to `work/tasks/<task>.log` (and to its own terminal);
+`GET /api/tasks/{id}/output?after=N` is the endpoint. Clearing the task list removes the output of the tasks
+it removes.
+
+A confirmation is checked: after the document's traces are rebuilt, the link has to be in the graph. If it is
+not (the document is not in the baseline, its file is missing, or it no longer states the requirement) the
+confirmation is not kept, the card comes back and says why. The same check runs on every link of a batch and
+of an automatic run; the ones that could not be linked stay to decide and are counted in the result.
+
+A card closes the moment you decide it: on **Confirm**, on **None of these** (rejects every candidate left), or when
+its last candidate is rejected. The server records the decision afterwards; if that fails the card comes back
+and says why. A rejected candidate leaves its card; it is in the list of every decision, where it can be undone.
+The lists ("Decided in these suggestions", "Every decision") stay open or closed as you left them.
+
+**Many requirements.** The panel never holds all of them: it shows a page of the suggestions still to decide,
+the surest first, with the counts. Above the cards, choose a **Document** and a least **Score** to look at one
+part; **Show more** brings the next cards. **Confirm the best suggestion of all N** confirms, for every
+requirement the filter matches, its best candidate still to decide. It asks for a second click, records them
+under your name as one batch (`bulk-...`), and the batch is listed under **Batches** with **Undo batch**.
+These are your decisions, not automatic links. `GET /api/tasks?trace_document=&trace_min_score=&trace_limit=`
+and `POST /api/traces/decide-many` are the endpoints.
+
+## Decisions and their reasons
+
+Every decision on a run is listed with who made it, when, and the reason they gave, in full:
+
+- **Recent runs** shows it under the run's state: "Approved against the recommendation by T. Witt · …" or
+  "Rejected by …", then `Reason: "…"`. A decision made without a note says "No reason was given."
+- **The task list** shows the reason on an approval's row, and whether it goes against the recommendation.
+- **A decision card** whose approval is queued or running shows the reason too, and a run that is waiting
+  again (its ingest was refused and undone) shows the earlier decision.
+
+A rejection always needs a reason, and so does an approval against the reviewer's recommendation; a plain
+approval may have one. A run can be decided more than once; each decision is kept (`decisions` in the run's
+`state.json`), and the list shows them in order. `crew.main approve --note` and `reject --note` record the
+same thing.
+
 ## It follows changes by itself
 
 The live page does not need reloading. Every few seconds it asks `GET /api/version`, which answers with two
@@ -38,8 +97,11 @@ short fingerprints (`cockpit/version.py`):
   decisions are refreshed.
 
 A change is acted on once the fingerprint has stopped moving, because a graph reload empties the graph before it
-fills it; so a change shows after 4 to 10 seconds. The page does not draw again while you are typing a decision
-note or in the finder, and does not ask while its browser tab is hidden. If the server or the database goes
+fills it; so a change shows after 4 to 10 seconds. The page does not draw again while you are typing in the finder,
+and does not ask while its browser tab is hidden. A decision note you are writing is kept when the Tasks tab is
+drawn again, cursor included. Once you approve, the run's card says the approval is waiting for a worker (or
+being ingested), without the form, and goes when the run is done; the graph and the dashboard then show the
+document. If the server or the database goes
 away, the pill at the top says "Not connected", what was loaded stays on the page, and it catches up when they
 are back. The server also reads the ontology file again when it changes, so an ontology edit needs no restart.
 **Refresh** still fetches at once. A snapshot does not update.
@@ -91,7 +153,8 @@ test cases (a 10,000-vertex graph opens in under a second, with about 2,000 page
 - *Graph.* A document with more than 12 requirements or test cases is drawn as its document plus one stack
   ("+ 4,988 more software requirements"). Select a requirement or a test case and it is drawn with what it is
   linked to: the system requirement it traces to, the software requirements that trace to it, its test
-  cases. Click a stack to list its entries in the panel. A document of up to 400 entries can be drawn in full
+  cases. Click a stack to open it: the next 24 entries are drawn (and the document is selected, so the panel lists them
+  all); click what is left of the stack for the next 24. **Fold them into a stack** in the panel puts them back. A document of up to 400 entries can be drawn in full
   from its panel ("Draw all 137").
 - *Find.* The box beside the view switch finds any node, folded or not, by id or by words in its text, and
   jumps to it.

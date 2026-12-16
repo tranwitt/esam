@@ -79,5 +79,5 @@ def test_traceability_reports_unknown_requirement(graph, data, baseline, tmp_pat
     load_traceability(graph, overlay, tmp_path, only={"STD-BRK-001"})
     _, c = run(graph, data)
     msgs = [f["where"] + ": " + f["message"] for f in c[4]["findings"]]
-    assert "TC-BRK-001: verifies SRS-BRK-999, which no SRS defines" in msgs
+    assert "TC-BRK-001: verifies SRS-BRK-999, which no SRS or SSDD defines" in msgs
     assert not any(m.startswith("SW-SRS-BRK-011:") for m in msgs)       # now verified

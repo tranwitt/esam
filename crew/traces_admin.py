@@ -6,8 +6,18 @@ No agent, no chat model.
     python -m crew.main traces suggest --k 5 --min-score 0.6 --only SRS-BRK-001
     python -m crew.main traces confirm SW-SRS-BRK-010 SYS-SSDD-SUSP-040 [--note "..."]
     python -m crew.main traces reject  SW-SRS-BRK-010 SYS-SSDD-SUSP-043 [--note "..."]
+    python -m crew.main traces undo    SW-SRS-BRK-010 SYS-SSDD-SUSP-040   # take a decision back
+    python -m crew.main traces autolink [--level strict|standard|loose] [--only SRS-BRK-001] [--dry-run]
+                                                             # link the clear cases without asking, as one batch
+    python -m crew.main traces confirm-all --only SRS-BRK-001 --min-score 0.7
+                                                             # an SE confirms the best suggestion of every requirement
+                                                             # that scores that or more, as one batch (reject-all likewise)
+    python -m crew.main traces undo-batch auto-20261214-123000   # take a whole batch back
     python -m crew.main traces decisions                     # every decision so far
-    (each takes --env <profile> and --by <who>)
+    python -m crew.main tasks add traces [SRS-BRK-001]       # the same suggestions as a task for a worker;
+                                                             # decide them in the Cockpit (Tasks tab)
+    (each takes --env <profile> and --by <who>; suggest, autolink and confirm-all show each link while they
+     work, --quiet shows the result only)
 
 `suggest` reads the requirements from the graph and ranks candidates with the
 local embedding model (esamkit/trace_suggestions.py). It writes nothing but
@@ -44,23 +54,25 @@ from esamkit.config import Settings  # noqa: E402
 from esamkit.graphstores.base import GraphStore  # noqa: E402
 from esamkit.traceability import classification_rules, level_above, load_traceability  # noqa: E402
 
-SUGGESTIONS = ROOT / "work" / "traces" / "suggestions.json"
+from esamkit import trace_work  # noqa: E402
+from esamkit.trace_work import SUGGESTIONS, requirements_in  # noqa: E402,F401
+
 TEST_SUGGESTIONS = ROOT / "work" / "traces" / "test_links.json"
 
 
-def requirements_in(graph: GraphStore) -> dict[str, dict]:
-    """Every requirement in the graph: {id: props}."""
-    return {v["eid"]: dict(v["props"]) for v in graph.snapshot()["vertices"] if v["label"] == "Requirement"}
-
-
 def add_arguments(p: argparse.ArgumentParser) -> None:
-    p.add_argument("action", choices=["suggest", "confirm", "reject", "decisions"])
-    p.add_argument("pair", nargs="*", metavar="ID", help="confirm/reject: the requirement, then the parent")
+    p.add_argument("action", choices=["suggest", "confirm", "reject", "undo", "autolink", "confirm-all", "reject-all", "undo-batch", "decisions"])
+    p.add_argument("pair", nargs="*", metavar="ID", help="confirm/reject/undo: the requirement, then the parent")
     p.add_argument("--k", type=int, default=3, help="suggest: candidates per requirement (default 3)")
     p.add_argument("--min-score", type=float, default=0.3, help="suggest: lowest wording score shown (default 0.3)")
     p.add_argument("--only", default=None, help="suggest: only requirements of this document (SRS-BRK-001)")
     p.add_argument("--by", default=getpass.getuser(), help="confirm/reject: who decides (default: your login)")
     p.add_argument("--note", default="")
+    p.add_argument("--level", choices=["strict", "standard", "loose"], default="standard",
+                   help="autolink: how sure a candidate has to be (default standard)")
+    p.add_argument("--dry-run", action="store_true", help="autolink: say what would be linked; link nothing")
+    p.add_argument("--quiet", action="store_true",
+                   help="suggest/autolink/confirm-all: do not show each link while the command works, only the result")
 
 
 def run(args, graph: GraphStore | None = None, s: Settings | None = None, embed=None) -> int:
@@ -80,23 +92,51 @@ def run(args, graph: GraphStore | None = None, s: Settings | None = None, embed=
     if not reqs:
         print("The graph holds no requirements. Load it first: python -m crew.main graph reload")
         return 1
-    if args.action == "suggest":
+    if args.action in ("suggest", "autolink"):
         if embed is None:
             from esamkit.factory import get_embedder
             embed = get_embedder(s).embed_documents
-        return _suggest(args, reqs, s, embed)
+        return _suggest(args, reqs, s, embed) if args.action == "suggest" else _autolink(args, reqs, graph, s, embed)
+    if args.action in ("confirm-all", "reject-all"):
+        try:
+            res = trace_work.decide_many(graph, s, td.CONFIRMED if args.action == "confirm-all" else td.REJECTED, args.by, args.note,
+                                         document=args.only or "", min_score=args.min_score, requirements=reqs, path=SUGGESTIONS,
+                                         say=_say(args))
+        except ValueError as e:
+            print(str(e))
+            return 1
+        print(f"{res['decision'].capitalize()}: the best suggestion of {res['decided']} requirement(s) "
+              f"({args.only or 'every document'}, score {args.min_score:.2f} or more), batch {res['batch']}, by {res['by']}.\n"
+              f"To take the batch back: python -m crew.main traces undo-batch {res['batch']}")
+        if res.get("not_linked"):
+            print(f"{res['not_linked']} could not be linked and stay to decide: {res['not_linked_examples'][0]['why']}.")
+        return 0
+    if args.action == "undo-batch":
+        if len(args.pair) != 1:
+            print("undo-batch takes the batch's name (python -m crew.main traces decisions lists them)")
+            return 2
+        try:
+            res = trace_work.undo_batch(graph, s, args.pair[0], args.by, requirements=reqs)
+        except LookupError as e:
+            print(f"Nothing to undo: {e}")
+            return 1
+        print(f"Undone: batch {res['batch']}, {res['undone']} link(s) taken out of the graph "
+              f"({', '.join(res['documents']) or 'no document'} rebuilt).")
+        return 0
     return _decide(args, reqs, graph, s)
 
 
-def _suggest(args, reqs: dict, s: Settings, embed) -> int:
-    from esamkit.trace_suggestions import suggest
+def _say(args):
+    """Where a run shows its work as it goes: the terminal, at once (None with --quiet)."""
+    return None if getattr(args, "quiet", False) else (lambda text: print(text, flush=True))
 
-    rejected = td.pairs(td.load(s.trace_decisions_yaml), td.REJECTED)
-    found = suggest(reqs, embed, rejected=rejected, k=args.k, min_score=args.min_score)
-    if args.only:
-        found = [x for x in found if reqs[x["requirement"]].get("source_artifact") == args.only]
-    SUGGESTIONS.parent.mkdir(parents=True, exist_ok=True)
-    SUGGESTIONS.write_text(json.dumps(found, indent=1))
+
+def _suggest(args, reqs: dict, s: Settings, embed) -> int:
+    say = _say(args)
+    found = trace_work.make_suggestions(None, s, trace_work.remembering(embed, say), k=args.k, min_score=args.min_score, only=args.only,
+                                        requirements=reqs, path=SUGGESTIONS, say=say)
+    if say:
+        print()
     if not found:
         print("No suggestions: every requirement that needs a parent has one, or no candidate scores "
               f"{args.min_score} or more.")
@@ -121,25 +161,47 @@ def _decide(args, reqs: dict, graph: GraphStore, s: Settings) -> int:
         print(f"{args.action} takes two ids: the requirement, then the parent")
         return 2
     child, parent = args.pair
-    for rid in (child, parent):
-        if rid not in reqs:
-            print(f"{rid} is not a requirement in the graph")
+    if args.action == "undo":
+        try:
+            res = trace_work.undo(graph, s, child, parent, args.by, requirements=reqs)
+        except LookupError as e:
+            print(f"Nothing to undo: {e}")
             return 1
-    rules = classification_rules()
-    if level_above(reqs[child].get("level"), rules) != reqs[parent].get("level"):
-        print(f"{parent} ({reqs[parent].get('level')}) is not a level above {child} ({reqs[child].get('level')}): "
-              "a trace runs from a requirement to one a level above it")
+        was = res["undone"]
+        print(f"Undone: {child} -> {parent} was {was['decision']} by {was.get('by', '?')} on {was.get('at', '?')}; {res['effect']}.")
+        return 0
+    try:
+        entry = trace_work.decide(graph, s, child, parent, td.CONFIRMED if args.action == "confirm" else td.REJECTED,
+                                  args.by, args.note, requirements=reqs, path=SUGGESTIONS)
+    except ValueError as e:
+        print(str(e))
         return 1
-    score = next((c["score"] for x in _saved() if x["requirement"] == child
-                  for c in x["candidates"] if c["parent"] == parent), None)
-    decision = td.CONFIRMED if args.action == "confirm" else td.REJECTED
-    entry = td.record(s.trace_decisions_yaml, child, parent, decision, args.by, args.note, score)
-    document = reqs[child].get("source_artifact")
-    res = load_traceability(graph, load_baseline(s.baseline_yaml), s.documents_dir, only={document},
-                            decisions_path=s.trace_decisions_yaml)
-    print(f"{decision.capitalize()}: {child} -> {parent} (by {entry['by']}, {entry['at']}). Saved in {s.trace_decisions_yaml}.")
-    print(f"Traceability of {document} rebuilt: {res['traces']} trace(s), "
-          f"{res.get('traces_confirmed_by_se', 0)} of them confirmed by an SE.")
+    print(f"{entry['decision'].capitalize()}: {child} -> {parent} (by {entry['by']}, {entry['at']}). Saved in {s.trace_decisions_yaml}.")
+    print(f"Traceability of {entry['document']} rebuilt: {entry['traces']} trace(s), "
+          f"{entry['confirmed_by_se']} of them confirmed by an SE.\n"
+          f"To take it back: python -m crew.main traces undo {child} {parent}")
+    return 0
+
+
+def _autolink(args, reqs: dict, graph: GraphStore, s: Settings, embed) -> int:
+    # The same run a worker does for the Cockpit's "Link requirements automatically" task.
+    say = _say(args)
+    name, rule = trace_work.rule_of(args.level)
+    print(f"Rule ({name}): score at least {rule['score']:.2f}, at least {rule['margin']:.2f} ahead of the next candidate"
+          + (", and a shared number or branch of the baseline." if rule["evidence"] else "."), flush=True)
+    res = trace_work.link_and_refresh(graph, s, embed, args.level, args.only, args.by, dry_run=getattr(args, "dry_run", False),
+                                      requirements=reqs, path=SUGGESTIONS, say=say)
+    if say:
+        print()
+    print(trace_work.describe(res))
+    if not say:                                    # with --quiet the links were not shown as they were made
+        for x in res["links"][:12]:
+            print(f"  {x['requirement']} -> {x['parent']}  {x['score']:.2f} (+{x['margin']:.2f})  {'; '.join(x['evidence'])}")
+        if len(res["links"]) > 12:
+            print(f"  ... and {len(res['links']) - 12} more")
+    if "suggestions" in res:
+        print(f"The suggestions were made again: {res['suggestions']} requirement(s){' of ' + args.only if args.only else ''} "
+              "still have one to decide (python -m crew.main traces suggest, or the Cockpit's Tasks tab).")
     return 0
 
 
@@ -149,9 +211,10 @@ def _decisions(s: Settings) -> int:
     if not (traces or tests):
         print(f"No decisions yet ({s.trace_decisions_yaml}).")
         return 0
-    note = lambda d: f"  ({d['note']})" if d.get("note") else ""  # noqa: E731
+    note = lambda d: (f"  [{d['batch']}]" if d.get("batch") else "") + (f"  ({d['note']})" if d.get("note") else "")  # noqa: E731
     for d in traces:
-        print(f"trace  {d['decision']:<9} {d['requirement']} -> {d['parent']}  by {d.get('by', '?')} on {d.get('at', '?')}{note(d)}")
+        how = "auto" if d.get("origin") == "auto" else d["decision"]       # linked automatically, not decided by an SE
+        print(f"trace  {how:<9} {d['requirement']} -> {d['parent']}  by {d.get('by', '?')} on {d.get('at', '?')}{note(d)}")
     for d in tests:
         print(f"test   {d['decision']:<9} {d['test_case']} verifies {d['requirement']}  by {d.get('by', '?')} on {d.get('at', '?')}{note(d)}")
     return 0

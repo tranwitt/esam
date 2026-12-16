@@ -326,6 +326,15 @@ def read_requirements(text: str, artifact_id: str, subsystem: str, rules: dict |
             body = " ".join(cur["lines"]).strip()
             level, how = (of_document, "document") if of_document else classify(body, cur["attrs"], rules, cur["id"])
             attrs = {k: v for k, v in cur["attrs"].items() if k != "level"}
+            if attrs.get("original_id"):
+                attrs["original_id_from"] = "its Original id: line"
+            else:                                               # no such line: the statement itself may carry the id
+                from .restructure import original_id_in
+                own, notes = original_id_in(body)
+                if own:
+                    attrs.update(original_id=own, original_id_from="its statement")
+                    if notes:
+                        attrs["original_id_note"] = notes[0]
             said, said_by = classify(body, cur["attrs"], rules)  # the cross-checks
             if cur["attrs"].get("level") and said_by != "stated":
                 attrs["level_as_written"] = cur["attrs"]["level"]  # e.g. "Level: hardware"
@@ -497,6 +506,7 @@ def load_traceability(graph: GraphStore, baseline: Baseline, documents_dir: Path
             "system_requirements": by_level("system"), "software_requirements": by_level("software"),
             "traces": sum(e.type == "TRACES_TO" for e in edges),
             "traces_confirmed_by_se": sum(e.type == "TRACES_TO" and e.props.get("origin") == "se_decision" for e in edges),
+            "traces_linked_automatically": sum(e.type == "TRACES_TO" and e.props.get("origin") == "auto" for e in edges),
             "sourced": sum(e.type == "SOURCED_FROM" for e in edges), "sources_not_in_graph": not_in_graph,
             "test_cases": sum(v.label == "TestCase" for v in ex.vertices),
             "verifies": sum(e.type == "VERIFIES" for e in edges),

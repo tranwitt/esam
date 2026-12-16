@@ -28,7 +28,7 @@ def test_statements_are_found_in_a_table_numbered_paragraphs_and_prose(sample):
     found = rs.find(text)
     assert [(st.layout, st.own_id, st.line) for st in found] == [
         ("table", "PDU-REQ-001", 18), ("table", "PDU-REQ-002", 19), ("table", "PDU-REQ-003", 20),
-        ("numbered", "REQ-PDU-10", 24), ("numbered", "3.2.2", 26), ("prose", "3.3", 31)]
+        ("numbered", "REQ-PDU-10", 24), ("numbered", "3.2.2", 26), ("heading", "3.3", 31)]
     assert found[0].attrs == {"Safety": "SwCI 2", "Verification": "T", "Traces to": "SYS-SSDD-LTV-041"}
     assert found[1].attrs == {"Verification": "T, A"}                 # "System spec 4.2" is not an id ESAM can follow
     assert found[2].flags == ["says 'will', not 'shall'"] and found[4].flags == ["says 'must', not 'shall'"]
@@ -146,7 +146,7 @@ def test_more_statements_than_fit_on_the_grid_of_ten_still_get_ids(monkeypatch):
 
 def test_the_se_can_leave_statements_out(sample):
     text, entry = sample
-    res = rs.restructure(text, entry, choose=lambda st: "will" not in st.text and st.layout != "prose")
+    res = rs.restructure(text, entry, choose=lambda st: "will" not in st.text and st.layout != "heading")
     assert [st.own_id for st in res["statements"]] == ["PDU-REQ-001", "PDU-REQ-002", "REQ-PDU-10", "3.2.2"]
     assert [st.own_id for st in res["left_out"]] == ["PDU-REQ-003", "3.3"] and res["problems"] == []
     assert res["text"].count("will log every trip") == 1                                  # not drafted, still in its table

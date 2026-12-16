@@ -113,3 +113,24 @@ def test_the_page_follows_along():
     app = (PROJECT_ROOT / "cockpit" / "app.py").read_text()
     assert '@app.get("/api/version")' in app and "default_ontology.cache_clear()" in app
     assert "Restart the Cockpit" not in PAGE                     # an ontology edit shows without a restart
+
+
+def test_a_click_on_a_stack_opens_it():
+    # A stack ("+ 4,988 more") used to only select its document: nothing changed in the drawing.
+    assert "function openStack(doc)" in PAGE and "function closeStack(doc)" in PAGE
+    assert PAGE.count("openStack(v.props.of)") == 3              # the tree row, the layered drawing and the network
+    assert "select(v.props.of)" not in PAGE
+    assert "const open = new Set(entries.slice(0, opened.get(p) || 0));" in PAGE
+    assert "if (!hidden.length) { children.set(p, kids); continue; }" in PAGE
+    assert '"Fold them into a stack"' in PAGE and "${STEP} entries" not in PAGE
+
+
+def test_a_written_note_does_not_hold_the_page_back():
+    # Approving against the recommendation needs a note. A note with text in it used to count as "typing",
+    # which stopped the Tasks tab and the whole page from drawing again, so nothing updated after the approval.
+    typing = PAGE[PAGE.index("const typing = () => {"):PAGE.index("function render(data, again)")]
+    assert "#awaiting" not in typing and 'closest("#finder")' in typing
+    assert "TASKS = await r.json(); renderTasks();" in PAGE                      # the Tasks tab is always drawn again
+    assert "const drafts = new Map();" in PAGE and "drafts.delete(r.run_id); note.value = \"\"; against.checked = false;" in PAGE
+    assert "await refreshTasks();\n      if (watching) watch();" in PAGE          # and the page looks for the change at once
+    assert "decisionCard(r, approving(r))" in PAGE and "Approved: waiting for a worker to ingest and verify it" in PAGE
