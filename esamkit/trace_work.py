@@ -105,16 +105,26 @@ def make_suggestions(graph: GraphStore, s: Settings, embed, k: int = 3, min_scor
     return found
 
 
+def link_and_refresh(graph: GraphStore, s: Settings, embed, level: str = "standard", only: str | None = None, by: str = "",
+                     dry_run: bool = False, requirements: dict | None = None, path: Path | None = None) -> dict:
+    """An automatic run, whole: link the clear cases (auto_link), then make the suggestions again so that what
+    is saved is what an SE still has to decide. The command line and a worker's `autolink` task both do exactly
+    this, so the two leave the same links and the same suggestions. A preview (`dry_run`) changes neither.
+    Returns auto_link's result, with `suggestions`: how many requirements are left with a suggestion."""
+    embed = remembering(embed)
+    res = auto_link(graph, s, embed, level, only, by, dry_run=dry_run, requirements=requirements)
+    if not res["dry_run"]:
+        res["suggestions"] = len(make_suggestions(graph, s, embed, only=only, path=path))    # from the graph as it is now
+    return res
+
+
 def run_autolink_task(payload: dict, graph: GraphStore, s: Settings, embed, by: str = "") -> dict:
     """What a worker does for an `autolink` task. `payload`: {"only", "level", "preview": bool}."""
     reqs = requirements_in(graph)
     if not reqs:
         return {"ok": False, "run_id": "", "outcome": "the graph holds no requirements: python -m crew.main graph reload", "result": {}}
-    embed = remembering(embed)
-    res = auto_link(graph, s, embed, payload.get("level") or "standard", payload.get("only") or None, by,
-                    dry_run=bool(payload.get("preview")), requirements=reqs)
-    if not res["dry_run"]:      # what is left is what an SE still decides: refresh the suggestions to match
-        make_suggestions(graph, s, embed, only=payload.get("only") or None)
+    res = link_and_refresh(graph, s, embed, payload.get("level") or "standard", payload.get("only") or None, by,
+                           dry_run=bool(payload.get("preview")), requirements=reqs)
     return {"ok": True, "run_id": "", "outcome": describe(res),
             "result": {k: res[k] for k in ("batch", "level", "untraced", "linked", "left", "measured", "only", "dry_run")}}
 

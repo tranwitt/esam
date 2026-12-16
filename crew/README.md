@@ -204,6 +204,10 @@ not count: everything is part of them. What does not pass stays in the suggestio
   link on its own. A link an SE has confirmed since is the SE's and stays. Undone links are untraced again.
 - In the Cockpit: under *Add a task*, "Preview automatic linking" and "Link requirements automatically", with the
   level and the document. The Suggested traces panel shows the last preview and every batch.
+  The command and the task run the same code (`trace_work.link_and_refresh`): both link, then make the suggestions
+  again, so the panel shows the same thing whichever was used. They can still differ in who the batch is recorded
+  under (`--by`, default your login; the task uses "Your name") and in the environment: the task runs under the
+  worker's `ESAM_ENV` and `.env`, the command under your shell's or `--env`.
 - **What the rule leaves.** An SE can decide the rest many at a time: `traces confirm-all --only SRS-BRK-001
   --min-score 0.7 --by "T. Witt"` confirms the best suggestion of every requirement of that document scoring 0.7
   or more (`reject-all` likewise), as one batch (`bulk-...`) that `traces undo-batch` takes back. In the Cockpit

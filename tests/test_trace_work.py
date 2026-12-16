@@ -513,3 +513,32 @@ def test_of_many_confirmed_only_the_linked_are_kept(bench, monkeypatch):
     out = trace_work.run_autolink_task({"level": "loose"}, graph, s, embed, by="ana")
     assert out["result"]["linked"] == len(found) - 1 and "1 more passed the rule but could not be linked and were left undecided" in out["outcome"]
     assert lost["requirement"] not in {d["requirement"] for d in td.load(s.trace_decisions_yaml)}
+
+
+def test_the_autolink_command_does_what_the_cockpits_task_does(bench, capsys, monkeypatch):
+    from crew import traces_admin
+
+    def left_by(how) -> tuple:
+        graph, s = bench
+        for f in (trace_work.SUGGESTIONS, trace_work.PREVIEW, s.trace_decisions_yaml):
+            f.unlink(missing_ok=True)
+        load_traceability(graph, load_baseline(s.baseline_yaml), s.documents_dir, decisions_path=s.trace_decisions_yaml)
+        trace_work.run_task({"min_score": 0.0}, graph, s, embed)
+        how(graph, s)
+        made = [{k: d.get(k) for k in ("requirement", "parent", "decision", "by", "origin", "rule", "score", "note")} for d in td.load(s.trace_decisions_yaml)]
+        links = sorted((e.from_eid, e.to_eid, e.props.get("origin")) for e in graph.edges if e.type == "TRACES_TO")
+        return made, links, trace_work.saved(), trace_work.overview(s)["open"]
+
+    monkeypatch.setattr(traces_admin, "SUGGESTIONS", trace_work.SUGGESTIONS)
+    a = args("autolink", by="ana")
+    a.level, a.dry_run = "loose", False
+    by_command = left_by(lambda graph, s: run(a, graph, s, embed))
+    out = capsys.readouterr().out
+    by_task = left_by(lambda graph, s: trace_work.run_autolink_task({"level": "loose", "only": ""}, graph, s, embed, by="ana"))
+    assert by_command == by_task and by_command[0] and by_command[2] == []          # same links, same decisions, same suggestions left
+    assert "The suggestions were made again: 0 requirement(s) still have one to decide" in out
+    # a preview changes nothing, from either
+    a.dry_run = True
+    before = left_by(lambda graph, s: None)
+    assert left_by(lambda graph, s: run(a, graph, s, embed)) == before
+    assert "The suggestions were made again" not in capsys.readouterr().out

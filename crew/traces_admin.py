@@ -172,8 +172,9 @@ def _decide(args, reqs: dict, graph: GraphStore, s: Settings) -> int:
 
 
 def _autolink(args, reqs: dict, graph: GraphStore, s: Settings, embed) -> int:
-    res = trace_work.auto_link(graph, s, embed, args.level, args.only, args.by, dry_run=getattr(args, "dry_run", False),
-                               requirements=reqs)
+    # The same run a worker does for the Cockpit's "Link requirements automatically" task.
+    res = trace_work.link_and_refresh(graph, s, embed, args.level, args.only, args.by, dry_run=getattr(args, "dry_run", False),
+                                      requirements=reqs, path=SUGGESTIONS)
     rule = res["rule"]
     print(f"Rule ({res['level']}): score at least {rule['score']:.2f}, at least {rule['margin']:.2f} ahead of the next candidate"
           + (", and a shared number or branch of the baseline." if rule["evidence"] else "."))
@@ -182,6 +183,9 @@ def _autolink(args, reqs: dict, graph: GraphStore, s: Settings, embed) -> int:
         print(f"  {x['requirement']} -> {x['parent']}  {x['score']:.2f} (+{x['margin']:.2f})  {'; '.join(x['evidence'])}")
     if len(res["links"]) > 12:
         print(f"  ... and {len(res['links']) - 12} more")
+    if "suggestions" in res:
+        print(f"The suggestions were made again: {res['suggestions']} requirement(s){' of ' + args.only if args.only else ''} "
+              "still have one to decide (python -m crew.main traces suggest, or the Cockpit's Tasks tab).")
     return 0
 
 
