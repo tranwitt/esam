@@ -385,3 +385,17 @@ def test_the_original_id_reaches_the_graph_and_keeps_the_id_in_the_next_revision
     res = rs.restructure(HEAD.replace("Revision: A", "Revision: B") + "| ID | Requirement |\n|---|---|\n| REQ-12 | The software shall hold brake pressure for 2 s. |\n",
                          {"id": "SRS-BRK-002", "type": "srs", "revision": "B"}, revision="B", before=before)
     assert [(st.own_id, st.id) for st in res["statements"]] == [("REQ-12", "SW-SRS-BRK-070")]
+
+
+def test_rtf_without_libreoffice_keeps_its_title_and_tables(tmp_path, s, monkeypatch):
+    """With no LibreOffice an RTF is read as text: its id line must still be its title (or the document has no
+    id) and its tables must stay tables (or each requirement in one keeps the '|' of its row)."""
+    monkeypatch.setattr(readers.office, "soffice", lambda *a, **k: None)
+    got = receive(WORD / "requirements_loose.rtf", tmp_path / "incoming", s)
+    conv = got["requirement_conversion"]
+    assert got["entry"]["id"] == "SRS-BRK-002" and got["entry"]["revision"] == "A"
+    done = {c["text"]: c for c in conv["converted"]}
+    assert set(done) == ALL_ELEVEN
+    assert done["The software shall start in 2 s."]["attributes"] == {"Verification": "T"}
+    assert got["conversion"]["converter"].startswith("built-in RTF text reader")
+    assert any(n.startswith("RTF read as text only") for n in got["conversion"]["notes"])
