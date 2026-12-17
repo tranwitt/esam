@@ -1,0 +1,22 @@
+#!/usr/bin/env bash
+# esam: the crew commands from any folder, with ESAM's own Python.
+#
+#     esam review work/inbox/SRS-ENG-001.docx     is   python -m crew.main review work/inbox/SRS-ENG-001.docx
+#     esam cockpit --worker
+#     esam --help
+#
+# It uses this repository's .venv whatever environment is active (another
+# project's venv lacks ESAM's packages), and paths you give are read from the
+# folder you are in. Set up once, then `esam` works in every new terminal:
+#
+#     ln -s ~/source/esam/bin/esam ~/.local/bin/esam      # ~/.local/bin is on PATH on most Linux setups
+#
+# or add ~/source/esam/bin to PATH in ~/.bashrc.
+set -e
+ROOT="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/.." && pwd)"
+PY="$ROOT/.venv/bin/python"
+if [ ! -x "$PY" ]; then
+    PY="${PYTHON:-python3}"
+    echo "esam: no .venv in $ROOT, so using $PY (create it as the README says)" >&2
+fi
+ESAM_PROG=esam PYTHONPATH="$ROOT${PYTHONPATH:+:$PYTHONPATH}" exec "$PY" -m crew.main "$@"

@@ -20,8 +20,12 @@ graph and vector stores) rather than its own SQL, and is grown one tab at a time
 cd /home/dev/Documents/kirahi/aidev/esam
 source .venv/bin/activate
 docker compose up -d --wait                  # the database
-uvicorn cockpit.app:app --port 8080          # then open http://127.0.0.1:8080
+python -m crew.main cockpit --worker         # prints the address; Ctrl+C stops it and the worker
 ```
+
+It takes the first free port from 8765 (8080 is often taken on work machines; `--port N` chooses one) and, with
+`--worker`, runs a worker alongside so tasks queued here are done. The page alone, as before:
+`uvicorn cockpit.app:app --port 8765`.
 
 The graph must be loaded first (`python lessons/04_graph/load_graph.py`). It already is if you've done lesson 04.
 
