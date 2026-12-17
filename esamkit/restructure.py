@@ -627,7 +627,8 @@ def find_all(text: str, weak: bool = False) -> tuple[list[Statement], list[dict]
                     st.after = i - 1
             found += made
     under += [headings] * (len(found) - len(under))
-    alone = {h for h in under if sum(1 for k, st in zip(under, found) if k == h and st.layout != "weak") == 1}
+    stated = Counter(h for h, st in zip(under, found) if st.layout != "weak")       # counted once: a document has thousands
+    alone = {h for h, n in stated.items() if n == 1}
     for h, st in zip(under, found):                                 # the heading's number is the id of the one statement under it
         if st.layout in ("prose", "list", "paragraph") and st.own_id:
             if h in alone:

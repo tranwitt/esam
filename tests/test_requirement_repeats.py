@@ -3,12 +3,8 @@ in a summary and the body, in the body and a table that lists the requirements a
 a sentence that points back. What may be two requirements is kept apart and flagged."""
 
 import time
-from dataclasses import replace
-
 from esamkit import restructure as rs
-from esamkit.intake import conversion_report, conversion_summary
 from esamkit.traceability import read_requirements
-from test_convert_at_review import arrive, s  # noqa: F401  (fixture)
 
 HEAD = "# SRS-BRK-002 — Brake ECU software requirements, increment 2\n\nRevision: A\n\n"
 HOLD = "The software shall hold the brake on a slope."
@@ -70,7 +66,7 @@ def test_what_the_document_already_has_in_esams_form_is_not_converted_again():
 
 def test_what_may_be_two_requirements_is_kept_apart_and_flagged():
     # a refinement is its own requirement
-    kept, dropped = found(f"## 3 Requirements\n\n- The software shall hold the brake.\n- The software shall hold the brake within 200 ms.\n")
+    kept, dropped = found("## 3 Requirements\n\n- The software shall hold the brake.\n- The software shall hold the brake within 200 ms.\n")
     assert len(kept) == 2 and not dropped
     # two ids, one wording
     sts = rs.find(HEAD + f"## 3 Requirements\n\nREQ-1: {HOLD}\n\nREQ-9: {HOLD}\n")
@@ -90,24 +86,6 @@ def test_what_may_be_two_requirements_is_kept_apart_and_flagged():
     # ... but twice in one list is once
     kept, dropped = found("## 3 Requirements\n\n- The controller shall limit the torque.\n- The controller shall report a fault.\n- The controller shall limit the torque.\n")
     assert len(kept) == 2 and len(dropped) == 1
-
-
-def test_the_review_says_what_was_stated_more_than_once(tmp_path, s):  # noqa: F811
-    text = (HEAD + f"## 1 Summary\n\n{HOLD}\n\n## 3. Requirements\n\n| Req ID | Requirement | Verification |\n|---|---|---|\n"
-            f"| REQ-012 | {HOLD} | Test |\n| REQ-013 | The software shall log every fault. | Analysis |\n\n"
-            "As stated in REQ-013, the software shall log every fault.\n")
-    got, _ = arrive(tmp_path, replace(s, convert_candidates=True), text)
-    conv = got["requirement_conversion"]
-    first, second = (c["id"] for c in conv["converted"])
-    assert [(c["original_id"], c["also_at"], c["candidate"]) for c in conv["converted"]] == [("REQ-012", [7], False), ("REQ-013", [16], False)]
-    assert [(r["line"], r["same_as"]) for r in conv["repeats"]] == [(7, first), (16, second)]
-    summary = " ".join(conversion_summary(conv))
-    assert "2 requirement(s) the document states in another layout were converted" in summary
-    assert "2 statement(s) repeat a requirement the document states elsewhere" in summary and f"line 7 repeats {first}" in summary
-    assert "need a look" not in summary and "candidates" not in summary        # a repeat is not a problem with the one that was taken
-    report = conversion_report({"id": "SRS-BRK-002"}, conv)
-    assert "## Stated more than once" in report and f"| 7 | prose | — | the same words are stated again | {first} |" in report
-    assert f"| 16 | paragraph | — | it points back at a requirement stated elsewhere | {second} |" in report
 
 
 def test_ten_thousand_statements_half_of_them_repeats_are_settled_quickly():

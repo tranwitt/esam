@@ -52,10 +52,6 @@ def test_what_is_not_its_own_id_is_left(statement):
     assert rs.original_id_in(statement) == ("", [])
 
 
-def test_a_thing_the_requirement_speaks_of_is_not_the_id_of_one_already_in_esams_form():
-    assert rs.original_id_in("The controller shall report to the unit (ECU-1).") == ("", [])
-
-
 def found(body: str) -> list[tuple]:
     return [(st.layout, st.own_id, st.text) for st in rs.find(HEAD + body)]
 

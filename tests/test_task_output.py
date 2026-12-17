@@ -2,9 +2,7 @@
 
 from pathlib import Path
 
-from esamkit import task_output, tasks, trace_decisions as td, trace_work
-from test_trace_suggestions import embed
-from test_trace_work import bench  # noqa: F401  (fixture)
+from esamkit import task_output, tasks
 
 PAGE = (Path(__file__).parent.parent / "cockpit" / "static" / "index.html").read_text()
 
@@ -44,26 +42,6 @@ def test_output_of_tasks_no_longer_listed_is_dropped(tmp_path, monkeypatch):
         def list(self, **k):
             raise RuntimeError("no database")
     tasks.forget_output(Broken())                               # tidying up never fails a clear
-
-
-def test_an_autolink_task_says_each_link_and_ends_with_its_outcome(bench, tmp_path):  # noqa: F811
-    graph, s = bench
-    say = task_output.writer(3, folder=tmp_path)
-    out = trace_work.run_autolink_task({"level": "loose"}, graph, s, embed, by="ana", say=say)
-    lines = task_output.read(3, folder=tmp_path)["lines"]
-    made = td.load(s.trace_decisions_yaml)
-    assert made and all(any(x.startswith(f"  link     {d['requirement']} -> {d['parent']}") for x in lines) for d in made)
-    assert lines[0].startswith("Reading the wording of ") and lines[-1] == out["outcome"]
-    assert f"Checked in the graph: {len(made)} of {len(made)} link(s) made." in lines
-
-
-def test_a_traces_task_says_each_suggestion(bench, tmp_path):  # noqa: F811
-    graph, s = bench
-    out = trace_work.run_task({"min_score": 0.0}, graph, s, embed, say=task_output.writer(4, folder=tmp_path))
-    lines = task_output.read(4, folder=tmp_path)["lines"]
-    assert all(any(x.startswith(f"  suggest  {y['requirement']} -> {y['candidates'][0]['parent']}") for x in lines) for y in trace_work.saved())
-    assert lines[-1] == out["outcome"]
-    assert trace_work.run_task({"min_score": 0.0}, graph, s, embed)["ok"]            # without `say` it runs as before
 
 
 def test_the_worker_keeps_the_output_and_the_cockpit_shows_it():

@@ -181,7 +181,7 @@ def test_a_confirmed_test_link_is_applied_when_the_documents_are_read(documents)
 
 # ── The command line, over a stand-in graph store ────────────────────────────
 
-from tests.test_trace_suggestions import Graph  # noqa: E402
+from test_trace_suggestions import Graph  # noqa: E402
 
 
 def targs(action, *pair, **kw):

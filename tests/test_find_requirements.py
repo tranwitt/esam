@@ -9,6 +9,7 @@ from pathlib import Path
 
 import pytest
 
+from esamkit import readers
 from esamkit import restructure as rs
 from esamkit.config import settings
 from esamkit.intake import conversion_summary, receive
@@ -103,7 +104,8 @@ def s(tmp_path):
 def test_a_doc_file_with_requirements_in_every_other_form(tmp_path, s, converter):
     got = receive(WORD / "requirements_loose.doc", tmp_path / "incoming", replace(s, doc_converter=converter))
     conv = got["requirement_conversion"]
-    assert got["entry"]["id"] == "SRS-BRK-002" and conv["not_converted"] == "" and conv["already"] == 0
+    assert got["entry"]["id"] == "SRS-BRK-002" and got["entry"]["revision"] == "A"
+    assert conv["not_converted"] == "" and conv["already"] == 0
     assert [(c["found_as"], c["original_id"], c["text"], c["attributes"]) for c in conv["converted"]] == [
         ("numbered", "REQ-012", "The software shall release the brake on throttle.", {"Verification": "T", "Traces to": "SYS-SSDD-SUSP-040"}),
         ("numbered", "BRK-REQ-13", "The software shall dim the lamp. The software shall then confirm it.", {}),
@@ -134,7 +136,7 @@ def test_a_doc_file_with_requirements_in_every_other_form(tmp_path, s, converter
     assert any(x.startswith("3 more sentence(s) read like requirements and were left as text for you to judge") for x in lines)
     report = (tmp_path / conv["report"]).read_text()
     assert "## Possible requirements, left as text" in report and "| The harness must be shielded. |" in report
-    assert got["original"].endswith("requirements_loose.doc")       # the Word file stays the original
+    assert got["original"].endswith("requirements_loose.doc") and (tmp_path / got["original"]).exists()   # the Word file stays the original
 
 
 def test_candidates_are_converted_by_default_each_marked_for_a_check(tmp_path, s):
@@ -241,21 +243,17 @@ def test_several_ids_in_one_statement():
 
 # ── Every file format, and every document type ───────────────────────────────
 
-import shutil as _shutil  # noqa: E402
-
-from esamkit import readers  # noqa: E402
-
 ALL_ELEVEN = {"The software shall release the brake on throttle.", "The software shall dim the lamp. The software shall then confirm it.",
               "The software shall beep twice.", "The software shall chirp.", "The software shall log every fault.",
               "The software shall time-stamp every fault.", "The software shall hold the brake on a slope.",
               "The software shall start in 2 s.", "The software must stop in 1 s.", "The software shall latch the fault.",
               "In normal operation the software shall poll the sensor at 100 Hz."}
-NEEDS = {".odt": lambda: _shutil.which("soffice") or _shutil.which("libreoffice"),
-         ".pdf": lambda: _shutil.which("pdftotext") or __import__("importlib").util.find_spec("pypdf")}
+NEEDS = {".odt": lambda: shutil.which("soffice") or shutil.which("libreoffice"),
+         ".pdf": lambda: shutil.which("pdftotext") or __import__("importlib").util.find_spec("pypdf")}
 
 
-@pytest.mark.parametrize("ext", [".doc", ".docx", ".rtf", ".odt", ".pdf", ".txt"])
-def test_the_same_document_in_every_file_format(tmp_path, s, ext):
+@pytest.mark.parametrize("ext", [".docx", ".rtf", ".odt", ".pdf", ".txt"])       # .doc: the test of that file above, line by line
+def test_the_same_document_in_every_other_file_format(tmp_path, s, ext):
     if ext in NEEDS and not NEEDS[ext]():
         pytest.skip(f"{ext} needs a tool that is not installed here")
     got = receive(WORD / f"requirements_loose{ext}", tmp_path / "incoming", s)

@@ -197,8 +197,8 @@ def test_docx_heading_levels_without_a_title_style(tmp_path):
 
 
 def test_docx_tracked_changes_and_table_pipes():
-    body = (f'<w:p><w:r><w:t>kept </w:t></w:r><w:ins><w:r><w:t>inserted</w:t></w:r></w:ins>'
-            f'<w:del><w:r><w:delText>deleted</w:delText></w:r></w:del></w:p>' + wf.table([["a|b", "c"], ["d", ""]]))
+    body = ('<w:p><w:r><w:t>kept </w:t></w:r><w:ins><w:r><w:t>inserted</w:t></w:r></w:ins>'
+            '<w:del><w:r><w:delText>deleted</w:delText></w:r></w:del></w:p>' + wf.table([["a|b", "c"], ["d", ""]]))
     assert to_markdown(parse_docx(wf.make_docx(body))[0]) == "kept inserted\n\n| a\\|b | c |\n|---|---|\n| d |  |\n"
 
 

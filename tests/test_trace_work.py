@@ -7,7 +7,7 @@ import json
 
 import pytest
 
-from esamkit import tasks, trace_decisions as td, trace_work
+from esamkit import task_output, tasks, trace_decisions as td, trace_work
 from esamkit.baseline import load_baseline
 from esamkit.config import PROJECT_ROOT, settings
 from esamkit.traceability import load_traceability
@@ -584,7 +584,7 @@ def test_a_link_that_is_not_made_is_shown_as_such(bench, capsys, monkeypatch):
     from crew import traces_admin
     graph, s = bench
     monkeypatch.setattr(traces_admin, "SUGGESTIONS", trace_work.SUGGESTIONS)
-    run(args("suggest", min_score=0.0, quiet=True), graph, s, embed)
+    run(args("suggest", min_score=0.0), graph, s, embed)
     lost = trace_work.saved()[0]
     real = trace_work._in_graph
     monkeypatch.setattr(trace_work, "_in_graph", lambda g: ({p for p in real(g)[0] if p[0] != lost["requirement"]}, real(g)[1]))
@@ -608,3 +608,25 @@ def test_the_model_is_fed_in_steps_that_are_reported():
     assert once(texts + texts[:5]) == [[float(len(t))] for t in texts + texts[:5]]
     assert sizes == [256, 256, 88] and said == ["  embedded 256 of 600", "  embedded 512 of 600", "  embedded 600 of 600"]
     assert once(texts[:3]) and sizes == [256, 256, 88]           # known: not asked again
+
+
+# ── What a task says while it runs is kept for the Cockpit (esamkit/task_output.py) ──
+
+def test_an_autolink_task_says_each_link_and_ends_with_its_outcome(bench, tmp_path):
+    graph, s = bench
+    say = task_output.writer(3, folder=tmp_path)
+    out = trace_work.run_autolink_task({"level": "loose"}, graph, s, embed, by="ana", say=say)
+    lines = task_output.read(3, folder=tmp_path)["lines"]
+    made = td.load(s.trace_decisions_yaml)
+    assert made and all(any(x.startswith(f"  link     {d['requirement']} -> {d['parent']}") for x in lines) for d in made)
+    assert lines[0].startswith("Reading the wording of ") and lines[-1] == out["outcome"]
+    assert f"Checked in the graph: {len(made)} of {len(made)} link(s) made." in lines
+
+
+def test_a_traces_task_says_each_suggestion(bench, tmp_path):
+    graph, s = bench
+    out = trace_work.run_task({"min_score": 0.0}, graph, s, embed, say=task_output.writer(4, folder=tmp_path))
+    lines = task_output.read(4, folder=tmp_path)["lines"]
+    assert all(any(x.startswith(f"  suggest  {y['requirement']} -> {y['candidates'][0]['parent']}") for x in lines) for y in trace_work.saved())
+    assert lines[-1] == out["outcome"]
+    assert trace_work.run_task({"min_score": 0.0}, graph, s, embed)["ok"]            # without `say` it runs as before

@@ -6,13 +6,12 @@ The conversion is word for word, insert-only, shown to the SE, and can be switch
 import json
 import shutil
 from dataclasses import replace
-from pathlib import Path
 
 import pytest
 
 from esamkit import intake, restructure, runs
 from esamkit.config import PROJECT_ROOT, settings
-from esamkit.intake import conversion_summary, read_header, receive
+from esamkit.intake import conversion_report, conversion_summary, read_header, receive
 from esamkit.traceability import read_requirements
 
 HEAD = "# SRS-BRK-002 — Brake ECU software requirements, increment 2\n\nRevision: {rev}\n\n## 3. Requirements\n\n"
@@ -204,3 +203,26 @@ def test_the_review_then_finds_them_and_the_run_says_so(tmp_path, s):
     assert "r.converted_requirements ?" in page and '"requirement_conversion.md": "converted requirements"' in page
     main = (PROJECT_ROOT / "crew" / "main.py").read_text()
     assert '"--no-convert"' in main and "## Requirements converted to ESAM's form" in main
+
+
+# ── A requirement the document states more than once (esamkit.restructure.unique) ──
+
+REPEATS_HEAD = "# SRS-BRK-002 — Brake ECU software requirements, increment 2\n\nRevision: A\n\n"
+
+
+def test_the_review_says_what_was_stated_more_than_once(tmp_path, s):
+    text = (REPEATS_HEAD + "## 1 Summary\n\nThe software shall hold the brake on a slope.\n\n## 3. Requirements\n\n| Req ID | Requirement | Verification |\n|---|---|---|\n"
+            "| REQ-012 | The software shall hold the brake on a slope. | Test |\n| REQ-013 | The software shall log every fault. | Analysis |\n\n"
+            "As stated in REQ-013, the software shall log every fault.\n")
+    got, _ = arrive(tmp_path, replace(s, convert_candidates=True), text)
+    conv = got["requirement_conversion"]
+    first, second = (c["id"] for c in conv["converted"])
+    assert [(c["original_id"], c["also_at"], c["candidate"]) for c in conv["converted"]] == [("REQ-012", [7], False), ("REQ-013", [16], False)]
+    assert [(r["line"], r["same_as"]) for r in conv["repeats"]] == [(7, first), (16, second)]
+    summary = " ".join(conversion_summary(conv))
+    assert "2 requirement(s) the document states in another layout were converted" in summary
+    assert "2 statement(s) repeat a requirement the document states elsewhere" in summary and f"line 7 repeats {first}" in summary
+    assert "need a look" not in summary and "candidates" not in summary        # a repeat is not a problem with the one that was taken
+    report = conversion_report({"id": "SRS-BRK-002"}, conv)
+    assert "## Stated more than once" in report and f"| 7 | prose | — | the same words are stated again | {first} |" in report
+    assert f"| 16 | paragraph | — | it points back at a requirement stated elsewhere | {second} |" in report

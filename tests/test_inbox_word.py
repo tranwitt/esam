@@ -11,7 +11,6 @@ notices the lost rows and uses the built-in reader instead."""
 
 import shutil
 from dataclasses import replace
-from pathlib import Path
 
 import pytest
 
