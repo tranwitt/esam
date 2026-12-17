@@ -74,6 +74,11 @@ Branch `feature/word-diagrams-endpoint-failover` (not merged).
   `link_and_refresh` / `run_task` / `run_autolink_task`; CLI prints it (`--quiet` off); a worker writes it with
   `esamkit/task_output.py` (`work/tasks/<id>.log`, `writer/read/summary/prune`), Cockpit `t.output`,
   `GET /api/tasks/{id}/output`, page `outputOpen` / `followOutput`.
+- **Each requirement converted once** (branch `requirement-fixes`): `restructure.find_all` -> `unique(found,
+  existing)` drops repeats (same words by `_key`, same own id, contents entries `_LEADERS`, pointers `_restates`,
+  already in ESAM's form), keeps the best-marked one (`_STRENGTH`), merges attributes, records `Statement.repeats`;
+  ambiguous pairs are kept and flagged. `restructure()["repeats"]`, conversion `repeats` / `also_at`,
+  "Stated more than once" in both reports. Tests: `tests/test_requirement_repeats.py`.
 - **Suggested traces are a job with decisions and undo**: task kind `traces` (`tasks.KINDS`; payload `only`, `k`,
   `min_score`; worker handler `_suggest_traces` -> `esamkit/trace_work.run_task`). `esamkit/trace_work.py` is
   shared by the CLI (`crew/traces_admin.py`, new `traces undo`), the worker and the Cockpit: `make_suggestions`,

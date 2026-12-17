@@ -161,7 +161,7 @@ def convert_stated_requirements(incoming: Path, entry: dict, s: Settings = defau
     dtype = (entry.get("type") or entry["id"].split("-")[0]).lower()
     staged = incoming / entry["file"]
     text = staged.read_text()
-    out = {"converted": [], "left_as_text": [], "already": 0, "as_received": None, "report": None, "not_converted": "",
+    out = {"converted": [], "left_as_text": [], "repeats": [], "already": 0, "as_received": None, "report": None, "not_converted": "",
            "states_requirements": level_of_document(dtype, rules) is not None, "type": dtype}
     if not out["states_requirements"]:
         # An ICD, an SDD, a test document: the ontology has no requirements of theirs, so there is no id to
@@ -192,6 +192,7 @@ def convert_stated_requirements(incoming: Path, entry: dict, s: Settings = defau
         out["not_converted"] = f"{type(e).__name__}: {e}"
         return out
     out["already"] = len(res["already"])
+    out["repeats"] = res["repeats"]                     # stated elsewhere in the document too: taken once
     out["left_as_text"] = [{"line": st.line, "section": st.section, "text": st.text,
                             "why": "says 'shall', outside a requirements section" if st.layout == "prose" else st.flags[0]}
                            for st in res["left_out"]]
@@ -207,7 +208,7 @@ def convert_stated_requirements(incoming: Path, entry: dict, s: Settings = defau
     out["report"] = f"{incoming.name}/requirement_conversion.md"
     candidate = lambda st: st.layout == "weak" or (st.layout == "prose" and structured)  # noqa: E731
     out["converted"] = [{"id": st.id, "original_id": st.own_id, "line": st.line, "section": st.section, "found_as": st.layout,
-                         "text": st.text, "attributes": dict(st.attrs), "candidate": candidate(st),
+                         "text": st.text, "attributes": dict(st.attrs), "candidate": candidate(st), "also_at": [r["line"] for r in st.repeats],
                          "look_at": list(st.flags) + (["a candidate: it says 'shall' outside a requirements section; check it is "
                                                        "a requirement"] if st.layout == "prose" and structured else []),
                          "id_kept_from_previous_revision": st.id in before["ids"]} for st in res["statements"]]
@@ -266,10 +267,19 @@ def conversion_summary(conv: dict | None, document: str = "") -> list[str]:
     if flagged:
         lines.append(f"{len(flagged)} of {'the others' if cands else 'them'} need a look (e.g. {flagged[0]['id']}: {'; '.join(flagged[0]['look_at'])}): "
                      "check them before approving.")
+    if again := conv.get("repeats") or []:
+        lines.append(f"{len(again)} statement(s) repeat a requirement the document states elsewhere (a summary, a table that lists "
+                     f"them again, the contents) and were not converted a second time, e.g. line {again[0]['line']}"
+                     + (f" repeats {again[0]['same_as']}" if again[0]["same_as"] else "") + ". They are listed in the conversion report.")
     lines += aside
     lines.append(f"Every converted line beside its source: {conv['report']}. The document as it came: {conv['as_received']}. "
                  "To review it exactly as written instead: review --no-convert.")
     return lines
+
+
+def rs_repeats(repeats: list[dict]) -> list[str]:
+    from .restructure import repeats_section
+    return repeats_section(repeats)
 
 
 def conversion_report(entry: dict, conv: dict) -> str:
@@ -303,6 +313,7 @@ def conversion_report(entry: dict, conv: dict) -> str:
                 "| ESAM id | Original id | Line | Section | Found as | Look at | Text |", "|---|---|---|---|---|---|---|"]
         out += [row(c) for c in done if c.get("candidate")]
     out += ["", "\"(kept)\" marks an id the same statement had in the previous revision."]
+    out += rs_repeats(conv.get("repeats") or [])
     if conv.get("left_as_text"):
         out += ["", "## Possible requirements, left as text", "", "Sentences that read like requirements but that the document "
                 "does not mark as one. They were left as text (--no-convert-candidates or ESAM_CONVERT_CANDIDATES=0). "

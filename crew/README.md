@@ -874,6 +874,24 @@ form is written in that form before the agents see it, so that it reaches the gr
 
 Attribute paragraphs below a statement (`Verification: Test`, `Parent: SYS-SSDD-SUSP-040`) go with it.
 
+**Each requirement once.** Documents repeat their requirements, and a repeat is not converted into a second
+requirement:
+
+- the same words in a summary and in the body, or twice in one list (case, spacing, quotes and the punctuation at
+  the end do not count);
+- the same id of the document's with the same words, as in a compliance or traceability table that lists the
+  requirements again; the table's verification method and parent are added to the one requirement, and the full
+  wording is kept when the table cuts it short;
+- an entry of the table of contents (`3.1 The software shall … ........ 4`);
+- a sentence that points back: `As stated in REQ-1, the software shall …`;
+- a statement the document already has in ESAM's form, by its words or by its original id.
+
+The one the document marks most clearly is kept: one with an id of its own, then a table row or numbered
+paragraph, then a list item, then running text. The conversion report lists every repeat under "Stated more
+than once" with the requirement it repeats. Kept apart and flagged for the SE, since they may be two
+requirements: two ids with the same wording, one id with two wordings, and the same words listed as a requirement
+in two different sections. A row number that starts again in each table is not a clash.
+
 What only looks like an id stays in the statement's words:
 
 - a tag at the end that does not say it is a requirement's id, `… report to the unit (ECU-1).`, `… AES-256 (FIPS-197).`

@@ -126,6 +126,7 @@ class Statement:
     attrs: dict = field(default_factory=dict)
     flags: list = field(default_factory=list)
     id: str = ""                # the ESAM id it is drafted under
+    repeats: list = field(default_factory=list)     # where else the document states it: [{"line", "layout"}] (unique)
 
     def drafted(self) -> list[str]:
         attrs = [f"{k}: {v}" for k, v in self.attrs.items() if v]
@@ -312,6 +313,159 @@ def _id_within(sentence: str, strict: bool = False, known: frozenset = frozenset
 
 
 def find(text: str, weak: bool = False) -> list[Statement]:
+    """The requirements a document states in a layout ESAM does not read, each once (see find_all, which
+    also says what was left out as a repeat)."""
+    return find_all(text, weak)[0]
+
+
+# ── One requirement, stated once ──────────────────────────────────────────────
+# Documents repeat their requirements: in a summary and again in the body, in the body and again in a
+# compliance or traceability table, in the table of contents, in a sentence that points back ("As stated in
+# REQ-1, ..."). Each repeat would become a second requirement with the same words. `unique` keeps one.
+
+_LEADERS = re.compile(r"\s*\.{3,}\s*\d*\s*$|\s*(?:\. ){3,}\.?\s*\d*\s*$")          # "........ 4": an entry of the contents
+_POINTS_BACK = re.compile(r"^(?:as (?:stated|required|specified|defined|described|noted|given|set out|shown)?\s*(?:in|by|above|under|per)?"
+                          r"|per|see|according to|in accordance with|in line with|following|to (?:meet|satisfy)|recall that|to repeat|again)\b")
+_STRENGTH = {"table": 5, "numbered": 5, "heading": 4, "list": 3, "paragraph": 3, "prose": 2, "weak": 1}
+
+
+def _key(text: str) -> str:
+    """A statement's words with what does not change their meaning taken off: case, spacing, quotes and
+    dashes of either kind, quotes and punctuation at its ends, contents leaders."""
+    t = _LEADERS.sub("", _plain(text)).lower()
+    t = t.translate(str.maketrans({"“": '"', "”": '"', "‘": "'", "’": "'", "–": "-", "—": "-", "\u00a0": " "}))
+    return re.sub(r"\s+", " ", t).strip(" .;:,\"'")
+
+
+def _shortened(a: str, b: str) -> bool:
+    """Is one key the start of the other, as a table that quotes a requirement cuts it short ("The software shall hold…")?"""
+    short, long = sorted((a.rstrip(" .…"), b.rstrip(" .…")), key=len)
+    return len(short.split()) >= 4 and long.startswith(short)
+
+
+def _restates(repeat: Statement, first: Statement) -> bool:
+    """Does `repeat` only point back at `first`: "As stated in REQ-1, the software shall hold the brake."?
+    Its words end with the other's, and what stands before them is a reference, not more of a requirement."""
+    a, b = _key(repeat.text), _key(first.text)
+    if repeat.own_id or len(b.split()) < 4 or a == b or not a.endswith(b):
+        return False
+    lead = a[:-len(b)].strip(" ,:")
+    return bool(lead) and len(lead.split()) <= 8 and bool(_POINTS_BACK.match(lead))
+
+
+def unique(found: list[Statement], existing: list[dict] = ()) -> tuple[list[Statement], list[dict]]:
+    """(the statements, each requirement once; what was left out as a repeat: {"statement", "of", "why"}).
+    `existing`: the requirements the document already has in ESAM's form ({"id", "text", "original_id"}).
+
+    A statement is a repeat, and left out, when
+      - it is an entry of the table of contents;
+      - the document already has it in ESAM's form: the same words, or the same original id;
+      - an earlier statement has the same id of the document's and the same words (or the words cut short);
+      - an earlier statement has the same words and they do not both carry an id of their own;
+      - it only points back at another statement ("As stated in REQ-1, ...").
+    Of two that are the same, the one the document marks more clearly is kept (an id of its own, then a table
+    or numbered paragraph over a list item over running text), with the attributes of both; `repeats` on it
+    says where else it is stated.
+
+    Kept apart and flagged, for an SE to settle: two statements that carry different ids, whatever their
+    words; two with one id and different words; and the same words listed as a requirement in two different
+    sections (the front axle's and the rear axle's), which may well be two requirements."""
+    out: list[Statement] = []
+    dropped: list[dict] = []
+    known_text = {_key(e["text"]): e["id"] for e in existing}
+    known_id = {str(e["original_id"]).lower(): e["id"] for e in existing if e.get("original_id")}
+    numeric = lambda own: own.replace(".", "").replace(" ", "").isdigit()  # noqa: E731  a row or heading number starts again elsewhere
+
+    by_id: dict[str, Statement] = {}            # the first statement under each id of the document's, and each wording
+    by_key: dict[str, Statement] = {}
+    pointing: list[Statement] = []              # kept statements that begin like a reference ("As stated in ...")
+    gone: set[int] = set()
+
+    def index(st: Statement) -> None:
+        if st.own_id:
+            by_id.setdefault(st.own_id.lower(), st)
+        by_key.setdefault(_key(st.text), st)
+
+    def settle(keep: Statement, lose: Statement, why: str) -> None:
+        """`lose` repeats `keep`: one requirement, with what either says about it."""
+        if id(lose) in kept_ids:                                                # the later one is the better: it takes the place
+            gone.add(id(lose))
+            kept_ids.discard(id(lose))
+            for table in (by_id, by_key):
+                for k in [k for k, v in table.items() if v is lose]:
+                    table[k] = keep
+            out.append(keep)
+            kept_ids.add(id(keep))
+        for k, v in lose.attrs.items():
+            if v and not keep.attrs.get(k):
+                keep.attrs[k] = v
+        keep.own_id = keep.own_id or lose.own_id
+        keep.repeats += [{"line": lose.line, "layout": lose.layout}] + lose.repeats
+        dropped.append({"statement": lose, "of": keep, "why": why})
+        index(keep)
+
+    def both(a: Statement, b: Statement, say) -> None:
+        a.flags.append(say(a, b))
+        b.flags.append(say(b, a))
+        out.append(b)
+        kept_ids.add(id(b))
+        index(b)
+
+    kept_ids: set[int] = set()
+
+    for st in found:
+        key = _key(st.text)
+        if _LEADERS.search(st.text):
+            dropped.append({"statement": st, "of": None, "why": "an entry of the table of contents"})
+            continue
+        if key in known_text or (st.own_id and st.own_id.lower() in known_id):
+            dropped.append({"statement": st, "of": known_text.get(key) or known_id[st.own_id.lower()],
+                            "why": "already a requirement of this document" if key in known_text
+                            else f"already a requirement of this document (original id {st.own_id}), there with other words"})
+            continue
+        twin = by_id.get(st.own_id.lower()) if st.own_id else None
+        if twin is not None:                                                    # one id, twice
+            if _key(twin.text) == key or (_shortened(_key(twin.text), key) and not numeric(st.own_id)):
+                keep, lose = (twin, st) if len(_key(twin.text)) >= len(key) else (st, twin)      # the full words, not the cut ones
+                settle(keep, lose, f"{lose.own_id} is stated again" + ("" if _key(twin.text) == key else ", cut short"))
+            elif numeric(st.own_id):
+                out.append(st)
+                kept_ids.add(id(st))
+                index(st)
+            else:
+                both(twin, st, lambda a, b: f"the document uses {a.own_id} for two different statements (also line {b.line}): check which is meant")
+            continue
+        same = by_key.get(key)
+        if same is not None:                                                    # one wording, twice
+            listed = {"list", "paragraph", "table"}
+            if same.own_id and st.own_id:
+                both(same, st, lambda a, b: f"same wording as {b.own_id} (line {b.line}): one requirement or two?")
+            elif (same.section != st.section and {same.layout, st.layout} <= listed
+                    and (same.layout == "table") == (st.layout == "table")):
+                both(same, st, lambda a, b: f"same wording as line {b.line} ({b.section or 'no section'}): one requirement or two?")
+            else:
+                better = (bool(st.own_id), _STRENGTH.get(st.layout, 0)) > (bool(same.own_id), _STRENGTH.get(same.layout, 0))
+                settle(*((st, same) if better else (same, st)), "the same words are stated again")
+            continue
+        if not st.own_id and _POINTS_BACK.match(key):                           # "As stated in REQ-1, the software shall ..."
+            back = next((k for k in out if id(k) not in gone and _restates(st, k)), None)
+            if back is not None:
+                settle(back, st, "it points back at a requirement stated elsewhere")
+                continue
+            pointing.append(st)
+        for k in [k for k in pointing if k is not st and _restates(k, st)]:     # the sentence that points came first
+            pointing.remove(k)
+            gone.add(id(k))
+            st.repeats += [{"line": k.line, "layout": k.layout}]
+            dropped.append({"statement": k, "of": st, "why": "it points back at a requirement stated elsewhere"})
+        out.append(st)
+        kept_ids.add(id(st))
+        index(st)
+    out = sorted((st for st in out if id(st) not in gone), key=lambda st: st.line)     # numbered in the document's order
+    return out, dropped
+
+
+def find_all(text: str, weak: bool = False) -> tuple[list[Statement], list[dict]]:
     """The requirement statements of a document that are not already in ESAM's form, in document order.
     `layout` says how each was found, which is also how sure it is that it is a requirement:
 
@@ -480,8 +634,10 @@ def find(text: str, weak: bool = False) -> list[Statement]:
                 st.layout = "heading"
             else:
                 st.own_id = ""
-    done = {_plain(v.props["text"]) for v in trace.read_requirements(text, "", "", doc_type="srs").vertices}
-    return [st for st in found if st.text not in done]
+    existing = [{"id": v.props["id"], "text": v.props["text"], "original_id": v.props.get("original_id")}
+                for v in trace.read_requirements(text, "", "", doc_type="srs").vertices]
+    exact = {_plain(e["text"]) for e in existing}                   # the source of a line already in ESAM's form: not a repeat, the same statement
+    return unique([st for st in found if st.text not in exact], existing)
 
 
 def _is_subject(body: str, m) -> bool:
@@ -703,6 +859,7 @@ def report(document: str, statements: list[Statement], left_out: list[Statement]
             f"{esc('; '.join(st.flags)) or '—'} | {esc(st.text)} |" for st in statements]
     if left_out:
         out += ["", "## Left out", ""] + [f"- line {st.line}: {st.text}" for st in left_out]
+    out += repeats_section(result.get("repeats") or [])
     out += ["", "## What the review will ask next", ""]
     if result["level"] == "software":
         need = [st.id for st in statements if "Traces to" not in st.attrs]
@@ -714,6 +871,20 @@ def report(document: str, statements: list[Statement], left_out: list[Statement]
     out += ["", "## Next", "", f"    python -m crew.main review {result['draft']}", "",
             "The review checks the candidate like any delivered document; only `approve` puts it in the baseline."]
     return "\n".join(out) + "\n"
+
+
+def repeats_section(repeats: list[dict]) -> list[str]:
+    """For a report: the statements that were not drafted because the document states them elsewhere."""
+    if not repeats:
+        return []
+    esc = lambda s: str(s).replace("|", "\\|")  # noqa: E731
+    return ["", "## Stated more than once", "",
+            f"{len(repeats)} statement(s) repeat a requirement the document states elsewhere (a summary, a table that lists "
+            "the requirements again, the contents, a sentence that points back). Each requirement was taken once; these "
+            "were not made into a second one. If one of them is a requirement of its own, give it its own wording or id.", "",
+            "| Line | Found as | Original id | Why it was not taken | The requirement it repeats | Text |", "|---|---|---|---|---|---|"] + [
+            f"| {x['line']} | {x['found_as']} | {esc(x['original_id']) or '—'} | {esc(x['why'])} | {esc(x['same_as']) or '—'} | {esc(x['text'])} |"
+            for x in repeats[:500]] + ([f"", f"… and {len(repeats) - 500} more."] if len(repeats) > 500 else [])
 
 
 def ids_before(previous: str, entry: dict, rules: dict | None = None) -> dict:
@@ -739,13 +910,14 @@ def restructure(text: str, entry: dict, taken: set[str] = frozenset(), choose=No
     `choose(statement) -> bool` lets an SE leave statements out. `weak` also finds sentences that only
     look like requirements (find). Nothing is written.
 
-    Returns {"document", "type", "level", "statements", "left_out", "already": requirements already in
+    Returns {"document", "type", "level", "statements", "left_out", "repeats": statements left out because
+    they state a requirement the document states elsewhere (unique), "already": requirements already in
     ESAM's form, "text": the candidate, "revision", "revision_written", "problems": from check()}."""
     rules = rules or trace.classification_rules()
     doc_type = (entry.get("type") or entry["id"].split("-")[0]).lower()
     already = [v.props["id"] for v in trace.read_requirements(text, entry["id"], entry.get("attached_to", ""), rules, doc_type).vertices] \
         if trace.level_of_document(doc_type, rules) else []
-    found = find(text, weak)
+    found, repeats = find_all(text, weak)
     if trace.level_of_document(doc_type, rules) is None and found:
         number(found, entry["id"], doc_type, taken, rules)             # raises: says why this type has none
     kept = [st for st in found if choose is None or choose(st)]
@@ -753,8 +925,12 @@ def restructure(text: str, entry: dict, taken: set[str] = frozenset(), choose=No
     number(kept, entry["id"], doc_type, set(taken) | set(already), rules, before) if kept else None
     new_rev = revision or next_revision(entry.get("revision", ""))
     out, changed = build(text, kept, entry.get("revision", ""), new_rev) if kept else (text, None)
+    stated_again = [{"line": d["statement"].line, "section": d["statement"].section, "text": d["statement"].text,
+                     "original_id": d["statement"].own_id, "found_as": d["statement"].layout, "why": d["why"],
+                     "same_as": d["of"] if isinstance(d["of"], str) else (d["of"].id or f"line {d['of'].line}") if d["of"] else "",
+                     "same_as_line": d["of"].line if isinstance(d["of"], Statement) else None} for d in repeats]
     return {"document": entry["id"], "type": doc_type, "level": trace.level_of_document(doc_type, rules), "statements": kept,
-            "left_out": left, "already": already, "text": out, "revision": new_rev, "revision_written": changed is not None,
+            "left_out": left, "already": already, "repeats": stated_again, "text": out, "revision": new_rev, "revision_written": changed is not None,
             "problems": check(text, out, kept, changed) if kept else []}
 
 
