@@ -186,3 +186,21 @@ def test_the_cockpit_takes_the_next_free_port():
 def test_the_esam_shortcut_runs_the_commands_from_any_folder(tmp_path):
     out = subprocess.run([str(ROOT / "bin" / "esam"), "--help"], cwd=tmp_path, capture_output=True, text=True, timeout=120)
     assert out.returncode == 0 and out.stdout.startswith("usage: esam") and "cockpit" in out.stdout
+
+
+def test_every_crew_command_is_logged():
+    """Each command that runs agents captures its output (crew/terminal_log.logged); a helper put between a
+    decorator and its command once took the approve command's log, and its panels went to the screen."""
+    from crew import main
+
+    for name in ("cmd_env", "review_one", "cmd_approve", "cmd_undo", "cmd_author", "cmd_ask"):
+        assert hasattr(getattr(main, name), "__wrapped__"), f"{name} is not logged"
+    assert not hasattr(main._ask_note, "__wrapped__")
+
+
+def test_an_approve_is_logged_in_its_run_folder(refused_run, monkeypatch):
+    main, folder = refused_run
+    monkeypatch.setattr(main.sys.stdin, "isatty", lambda: False, raising=False)
+    with pytest.raises(SystemExit):
+        main.cmd_approve(approve_args(folder.name, against=True))
+    assert (folder / "terminal.log").exists() and "needs a note" in (folder / "error.log").read_text()

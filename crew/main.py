@@ -439,7 +439,6 @@ def cmd_runs(args) -> int:
     return 0
 
 
-@logged("approve", LAST_RUN, LOGS)
 def _ask_note() -> str | None:
     """At a terminal, ask for the note an approval against the recommendation needs. Elsewhere (the
     worker, a script) there is no one to ask: None."""
@@ -451,6 +450,7 @@ def _ask_note() -> str | None:
         return None
 
 
+@logged("approve", LAST_RUN, LOGS)
 def cmd_approve(args) -> int:
     folder = find_run(args.run)
     LAST_RUN.update(run_id=folder.name, folder=folder)
