@@ -193,3 +193,28 @@ def test_page_lists_system_level_documents():
     # an SSDD attached to a variant or a system is not a row of the per-subsystem table
     page = render_page()
     assert 'id="syslevel"' in page and "renderSystemLevel" in page and '"Attaches to"' in page
+
+
+# ── At scale: the payload is built once per change, and sent compressed ──────
+
+def test_the_payload_is_built_once_until_something_changes(client, monkeypatch, baseline):
+    import cockpit.app as A
+    built, tasks = [], []
+    real_collect, real_tasks = A.collect, A.tasks_payload
+    monkeypatch.setattr(A, "collect", lambda *a, **k: built.append(1) or real_collect(*a, **k))
+    monkeypatch.setattr(A, "tasks_payload", lambda *a, **k: tasks.append(1) or real_tasks(*a, **k))
+    A._PAYLOAD.update(key=None, data=None)
+    first = client.get("/api/cockpit").json()
+    again = client.get("/api/cockpit").json()
+    assert len(built) == 1 and {k: v for k, v in again.items() if k != "tasks"} == {k: v for k, v in first.items() if k != "tasks"}
+    assert len(tasks) == 2 and "tasks" in again        # the Tasks part is built every time: a running task changes it
+    A.app.dependency_overrides[A.get_graph]().load(baseline)     # the graph changes
+    client.get("/api/cockpit")
+    assert len(built) == 2
+    client.get("/api/cockpit?types=srs")                         # another request: its own payload
+    assert len(built) == 3
+
+
+def test_the_payload_is_sent_compressed(client):
+    r = client.get("/api/cockpit", headers={"Accept-Encoding": "gzip"})
+    assert r.headers.get("content-encoding") == "gzip" and r.json()["graph"]["vertices"]

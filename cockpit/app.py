@@ -17,11 +17,13 @@ can also be written out as one file with the data baked in: export_snapshot.py.
 """
 
 import json
+import threading
 from datetime import datetime, timezone
 from functools import lru_cache
 from pathlib import Path
 
 from fastapi import Body, Depends, FastAPI, HTTPException, Query
+from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import FileResponse, HTMLResponse, PlainTextResponse
 
 import yaml
@@ -77,6 +79,9 @@ _SHELL = ('<!doctype html><html lang="en"><head><meta charset="utf-8">'
 _DATA_SLOT = '<script id="esam-data" type="application/json">null</script>'
 
 app = FastAPI(title="ESAM SE Cockpit (learning build)")
+# The page's payload is the whole graph: 8 MB of JSON at 13,000 entries, 0.4 MB compressed (level 5 is nearly
+# as small as level 9 at a quarter of the time). Browsers ask for it compressed.
+app.add_middleware(GZipMiddleware, minimum_size=1024, compresslevel=5)
 
 
 @lru_cache(maxsize=1)
@@ -142,8 +147,9 @@ def health_of(graph: GraphStore, dsn: str) -> dict:
 
 
 def collect(graph: GraphStore, doc_types: list[str], runs: list[dict] | None = None,
-            dsn: str | None = None) -> dict:
-    """Everything the page draws, in one payload (also what a snapshot embeds)."""
+            dsn: str | None = None, tasks: bool = True) -> dict:
+    """Everything the page draws, in one payload (also what a snapshot embeds). tasks=False leaves out the
+    Tasks tab's part, which changes while a task runs (see the cache in front of /api/cockpit)."""
     onto = current_ontology()
     snapshot = graph.snapshot()
     return {
@@ -159,7 +165,7 @@ def collect(graph: GraphStore, doc_types: list[str], runs: list[dict] | None = N
         "ontology": ontology_payload(),
         "health": health_of(graph, dsn or settings.pg_dsn),
         "runs": runs or [],
-        "tasks": tasks_payload(dsn or settings.pg_dsn),
+        **({"tasks": tasks_payload(dsn or settings.pg_dsn)} if tasks else {}),
     }
 
 
@@ -240,12 +246,32 @@ def version(graph: GraphStore = Depends(get_graph), runs_dsn: str = Depends(get_
     return version_of(graph, runs_dsn)
 
 
+# The payload, kept until what it shows changes. Building it takes about a second at 13,000 entries and three
+# at 38,000 (the health report and the graph snapshot, mostly), and every open page asks for it again after a
+# change: one build serves them all. The key is /api/version's `data` fingerprint (the graph, the baseline, the
+# ontology, the documents, the chunks) and the request. The runs and the Tasks tab's part are built every time:
+# they are quick, and a running task changes them without changing any fingerprint.
+_PAYLOAD: dict = {"key": None, "data": None}
+_PAYLOAD_LOCK = threading.Lock()
+
+
+def payload_key(graph: GraphStore, runs_dsn: str, doc_types: list[str]) -> tuple:
+    from .version import version_of
+    return (id(graph), runs_dsn, tuple(doc_types), version_of(graph, runs_dsn)["data"])
+
+
 @app.get("/api/cockpit")
 def cockpit(types: str = Query("", description="comma-separated document types; default: every type a rule can require"),
             graph: GraphStore = Depends(get_graph), runs_dsn: str = Depends(get_runs_dsn)) -> dict:
     current_ontology()
     doc_types = [t.strip().lower() for t in types.split(",") if t.strip()] or list(DOC_TYPES)
-    return collect(graph, doc_types, last_runs(runs_dsn), runs_dsn)
+    key = payload_key(graph, runs_dsn, doc_types)
+    with _PAYLOAD_LOCK:                     # two pages asking at once after a change: one build
+        if _PAYLOAD["key"] != key:
+            _PAYLOAD.update(key=None, data=collect(graph, doc_types, [], runs_dsn, tasks=False))
+            _PAYLOAD["key"] = key
+        data = _PAYLOAD["data"]
+    return {**data, "runs": last_runs(runs_dsn), "tasks": tasks_payload(runs_dsn)}
 
 
 # ── Tasks tab ────────────────────────────────────────────────────────────────
