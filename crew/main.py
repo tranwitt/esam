@@ -34,6 +34,7 @@ ESAM crew runner. (Full guide: crew/README.md.)
     python -m crew.main traces suggest | confirm REQ PARENT | reject REQ PARENT | decisions   # suggested traces
     python -m crew.main tests suggest | confirm TC REQ | reject TC REQ | decisions          # suggested test links
     python -m crew.main analyze [DOCUMENT]          # after an ingest: suggested links, gaps to write, draft briefs
+    python -m crew.main cockpit [--worker]          # the web dashboard on a free port (and the task worker)
     python -m crew.main baseline edit | show [ID] | check | standard | add <kind> "Name" ... | set ID ... | remove ID | undo | history
     python -m crew.main ontology edit | show | check | add <kind> ... | set attribute ... | remove <kind> ... | undo | history
     python -m crew.main ingest status | reload [--only ID ...] [--fresh] [--with-graph] | reset --yes
@@ -48,6 +49,7 @@ call goes to the usage ledger (the database, or work/usage/usage.jsonl).
 
 import argparse
 import getpass
+import os
 import json
 import re
 import shutil
@@ -60,11 +62,14 @@ import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
+# The embedding model's "Loading weights" bar on every command says nothing; set before transformers loads.
+os.environ.setdefault("HF_HUB_DISABLE_PROGRESS_BARS", "1")
 
 from esamkit.environment import apply_telemetry, inspect, load_profile, resolve  # noqa: E402
 from esamkit.usage import UsageLedger  # noqa: E402
 
 from crew import analysis_admin, baseline_admin, graph_admin, ingest_admin, ontology_admin, traces_admin  # noqa: E402
+from crew.console import crew_progress  # noqa: E402
 from crew.terminal_log import logged  # noqa: E402
 
 RUNS = ROOT / "work" / "runs"
@@ -115,8 +120,9 @@ def cmd_env(args) -> int:
     t = time.perf_counter()
     esam_crew = EsamCrew(profile["name"], ledger, report)
     crew = esam_crew.environment_crew()
-    result = crew.kickoff(inputs={"environment": profile["name"],
-                                  "needed_tools": ", ".join(report["capabilities"]["enabled"]) or "none"})
+    with crew_progress():
+        result = crew.kickoff(inputs={"environment": profile["name"],
+                                      "needed_tools": ", ".join(report["capabilities"]["enabled"]) or "none"})
     usage = record_crew_usage(ledger, result, resolve(profile)["roles"]["reasoning"]["model"], "environment_engineer")
     routes = endpoint_report(esam_crew.llm)
     ledger.record("run", duration_ms=round((time.perf_counter() - t) * 1000),
@@ -145,6 +151,40 @@ def prepare(env: str | None, pipeline: str):
     return profile, report, EsamCrew
 
 
+def out_of_step(profile: dict) -> list[str]:
+    """Quick checks that the graph and the search store hold every document of the baseline. An ingest's
+    health check is blocked otherwise, whatever the document; say so before the run, with the fix.
+    Only whether each document is there: `graph status` and `ingest status` check everything."""
+    from esamkit.baseline import load_baseline
+    from esamkit.environment import settings_for
+    out = []
+    try:
+        s = settings_for(profile)
+        docs = {a["id"] for a in load_baseline(s.baseline_yaml).artifacts}
+    except Exception:                                   # noqa: BLE001  the review reports a bad baseline itself
+        return out
+    try:
+        stored = ingest_admin._stored_counts(s)
+        if missing := sorted(d for d in docs if not stored.get(d)):
+            out.append(f"the search store has nothing for {len(missing)} document(s) of the baseline "
+                       f"({', '.join(missing[:4])}{' …' if len(missing) > 4 else ''}). Fix: python -m crew.main ingest reload")
+    except Exception:                                   # noqa: BLE001
+        pass
+    try:
+        from esamkit.factory import get_graph_store
+        if missing := sorted(docs - get_graph_store(s).existing_ids("DesignArtifact")):
+            out.append(f"the graph lacks {len(missing)} document(s) of the baseline "
+                       f"({', '.join(missing[:4])}{' …' if len(missing) > 4 else ''}). Fix: python -m crew.main graph reload")
+    except Exception:                                   # noqa: BLE001
+        pass
+    return out
+
+
+def warn_out_of_step(profile: dict) -> None:
+    for line in out_of_step(profile):
+        print(f"  ! Out of step: {line}. The health check after an ingest is blocked until it is fixed.")
+
+
 def check_tools(crew, pipeline: str) -> None:
     missing = crew.missing_tools(pipeline)
     if missing:
@@ -160,7 +200,8 @@ def kickoff(crew, pipeline: str, wb, folder: Path, ledger: UsageLedger, inputs: 
     t = time.perf_counter()
     c = crew.pipeline_crew(pipeline, wb, folder)
     try:
-        result = c.kickoff(inputs=inputs)
+        with crew_progress():
+            result = c.kickoff(inputs=inputs)
     except BudgetExceeded as e:
         return _stopped(crew, pipeline, wb, ledger, t, e)
     except Exception as e:                      # CrewAI may wrap it
@@ -276,6 +317,7 @@ def review_one(path: Path, args) -> int:
             return 1
         print(f"Read {path.name} as {entry['id']} in {time.monotonic() - started:.1f} s. Checking the environment ...", flush=True)
         profile, report, EsamCrew = prepare(args.env, "review")
+        warn_out_of_step(profile)
         run_id, folder, ledger = new_run(f"review_{entry['id']}", profile["name"])
         crew = EsamCrew(profile["name"], ledger, report)
         check_tools(crew, "review")
@@ -397,6 +439,17 @@ def cmd_runs(args) -> int:
     return 0
 
 
+def _ask_note() -> str | None:
+    """At a terminal, ask for the note an approval against the recommendation needs. Elsewhere (the
+    worker, a script) there is no one to ask: None."""
+    if not sys.stdin.isatty():
+        return None
+    try:
+        return input("Approving against ESAM's recommendation. Why? (one line, recorded with your name): ").strip()
+    except EOFError:
+        return None
+
+
 @logged("approve", LAST_RUN, LOGS)
 def cmd_approve(args) -> int:
     folder = find_run(args.run)
@@ -408,11 +461,20 @@ def cmd_approve(args) -> int:
         state.pop("ingest_refusal", None)
     if state["state"] != "awaiting_approval":
         sys.exit(f"{state['run_id']} is {state['state']}, not awaiting approval.")
-    if state.get("recommendation") != "INGEST" and not args.against_recommendation:
-        sys.exit(f"The SE Reviewer recommended {state.get('recommendation')!r}. To approve anyway, add "
-                 "--against-recommendation and a --note saying why.")
+    against = state.get("recommendation") != "INGEST"
+    if against and not args.against_recommendation:
+        stops = (state.get("decision") or {}).get("blocks", []) + (state.get("decision") or {}).get("se_decides", [])
+        sys.exit(f"ESAM recommends {state.get('recommendation')!r} for {state['run_id']}"
+                 + ("".join(f"\n  - {x}" for x in stops[:6]) if stops else "") +
+                 f"\nTo approve anyway: python -m crew.main approve {state['run_id']} --against-recommendation "
+                 '--note "why"')
+    if against and not args.note.strip():
+        args.note = _ask_note() or ""
+        if not args.note:
+            sys.exit("Approving against the recommendation needs a note saying why: add --note \"...\".")
     LAST_RUN.update(run_id=state["run_id"], folder=folder)
     profile, report, EsamCrew = prepare(args.env or state["environment"], "ingest")
+    warn_out_of_step(profile)
     run_id, ledger = state["run_id"], new_run_ledger(state, profile)
     crew = EsamCrew(profile["name"], ledger, report)
     check_tools(crew, "ingest")
@@ -438,6 +500,8 @@ def cmd_approve(args) -> int:
         state["state"] = "ingest_refused"
     _undo_a_failed_ingestion(wb, folder, state)
     lines = _verification_lines(state)
+    from esamkit.recommendation import unwrapped
+    out = unwrapped(out)                                 # the model sometimes puts its whole report in ```markdown
     (folder / "verification_report.md").write_text("```\n" + "\n".join(lines) + "\n```\n\n" + out)
     # The document is in whether or not health passed (health may be blocked by findings older than this ingest).
     analysis = _analyse_after_ingest(wb, folder, state) if state["state"] in INGESTED else ""
@@ -766,6 +830,49 @@ def cmd_tasks(args) -> int:
     return 0 if ok else 1
 
 
+def free_port(host: str, first: int = 8765, tries: int = 20) -> int | None:
+    """The first port from `first` that nothing is listening on (8080 is often taken on work machines)."""
+    import socket
+    for port in range(first, first + tries):
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+            try:
+                sock.bind((host, port))
+            except OSError:
+                continue
+            return port
+    return None
+
+
+def cmd_cockpit(args) -> int:
+    """The Cockpit in the browser, on a free port, with a worker for its tasks if asked (Ctrl+C stops both)."""
+    import subprocess
+
+    port = args.port or free_port(args.host)
+    if port is None or (args.port and free_port(args.host, args.port, 1) is None):
+        sys.exit(f"Port {args.port or '8765-8784'} is in use on {args.host}: choose another with --port N.")
+    if args.host not in ("127.0.0.1", "localhost"):
+        print(f"! --host {args.host}: other machines on the network can open the Cockpit. Only do this where that "
+              "has been approved.")
+    worker = None
+    if args.worker:
+        worker = subprocess.Popen([sys.executable, "-m", "crew.main", "worker"] + (["--env", args.env] if args.env else []),
+                                  cwd=ROOT)
+        print(f"Worker started (process {worker.pid}): it takes the tasks queued in the Cockpit.")
+    print(f"Cockpit: http://{'127.0.0.1' if args.host in ('0.0.0.0', 'localhost') else args.host}:{port}   (Ctrl+C stops it"
+          + (" and the worker)" if worker else ")") + ("" if worker else ".  Queued tasks need a worker: add --worker"))
+    import uvicorn
+    try:
+        uvicorn.run("cockpit.app:app", host=args.host, port=port, log_level="warning")
+    finally:
+        if worker is not None:
+            worker.terminate()
+            try:
+                worker.wait(timeout=10)
+            except subprocess.TimeoutExpired:
+                worker.kill()
+    return 0
+
+
 def cmd_worker(args) -> int:
     from esamkit.tasks import process_one, worker_name
 
@@ -794,7 +901,7 @@ def cmd_worker(args) -> int:
 
 
 def main() -> None:
-    ap = argparse.ArgumentParser(description="ESAM crew runner")
+    ap = argparse.ArgumentParser(prog=os.environ.get("ESAM_PROG", "python -m crew.main"), description="ESAM crew runner")
     sub = ap.add_subparsers(dest="cmd", required=True)
 
     def add(name, fn, help_, env=True):
@@ -802,6 +909,8 @@ def main() -> None:
         p.set_defaults(fn=fn)
         if env:
             p.add_argument("--env", default=None, help="environment profile (default: ESAM_ENV or local)")
+            p.add_argument("--verbose", action="store_true",
+                           help="show CrewAI's full panels on the screen too (they are always in terminal.log)")
         return p
 
     e = add("env", cmd_env, "step 0: check the environment")
@@ -859,6 +968,10 @@ def main() -> None:
     tk.add_argument("--level", choices=["strict", "standard", "loose"], default="standard",
                     help="add autolink: how sure a candidate has to be to be linked without asking")
     tk.add_argument("--preview", action="store_true", help="add autolink: only say what would be linked")
+    ck = add("cockpit", cmd_cockpit, "open the Cockpit (the web dashboard) on a free port; --worker runs the task worker too")
+    ck.add_argument("--port", type=int, default=None, help="this port (default: the first free one from 8765)")
+    ck.add_argument("--host", default="127.0.0.1", help="listen on this address (default: this machine only)")
+    ck.add_argument("--worker", action="store_true", help="also run a worker, so tasks queued in the Cockpit are done")
     w = add("worker", cmd_worker, "process the task list")
     w.add_argument("--once", action="store_true", help="one task, then stop")
     w.add_argument("--drain", action="store_true", help="stop when the list is empty")
@@ -883,6 +996,8 @@ def main() -> None:
     a = add("ask", cmd_ask, "answer a question with the three agents")
     a.add_argument("question")
     args = ap.parse_args()
+    if getattr(args, "verbose", False):
+        os.environ["ESAM_VERBOSE"] = "1"
     sys.exit(args.fn(args))
 
 

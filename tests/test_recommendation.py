@@ -245,3 +245,10 @@ def test_the_review_command_records_the_rules_decision(graph, tmp_path):
     assert state["decision"]["verdicts"]["TC-BRK-030"] == "STRICTER"
     assert out.rstrip().endswith("RECOMMENDATION: INGEST") and out.count("RECOMMENDATION:") == 1
     json.dumps(state)                                                     # state.json can hold it
+
+
+def test_a_request_the_model_put_in_a_code_block_is_unwrapped():
+    model = "```markdown\n# Approval request\n\nAll good.\n```\n"
+    assert without_model_recommendation(model) == "# Approval request\n\nAll good."
+    kept = "# Request\n\n```\nsome quoted text\n```\n\nMore."
+    assert without_model_recommendation(kept) == kept                     # a block inside it stays

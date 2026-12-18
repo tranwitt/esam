@@ -22,18 +22,39 @@ from pathlib import Path
 from ansi2html import Ansi2HTMLConverter
 
 
+_CURRENT: list["TeeLogger"] = []
+
+
+def current() -> "TeeLogger | None":
+    """The log capturing this command's output, if any."""
+    return _CURRENT[-1] if _CURRENT else None
+
+
 class TeeLogger:
     """Replaces sys.stdout and sys.stderr so all output goes to the original
-    terminal (colours kept) and to a raw .log file (ANSI codes kept)."""
+    terminal (colours kept) and to a raw .log file (ANSI codes kept).
+
+    `screen = False` sends what is written to the log only: crew/console.py does
+    that while a crew works, so CrewAI's panels are kept but not shown, and
+    writes its own step lines with `say`, which go to both."""
 
     def __init__(self, log_path: Path):
         self._stdout, self._stderr = sys.stdout, sys.stderr
         self._log = open(log_path, "w", encoding="utf-8")
         self.path = Path(log_path)
+        self.screen = True
         sys.stdout = sys.stderr = self
+        _CURRENT.append(self)
 
     def write(self, message: str):
+        if self.screen:
+            self._stdout.write(message)
+        self._log.write(message)
+
+    def say(self, message: str):
+        """Write to the screen and the log, whatever `screen` is."""
         self._stdout.write(message)
+        self._stdout.flush()
         self._log.write(message)
 
     def flush(self):
@@ -50,6 +71,8 @@ class TeeLogger:
 
     def close(self):
         sys.stdout, sys.stderr = self._stdout, self._stderr
+        if self in _CURRENT:
+            _CURRENT.remove(self)
         self._log.flush()
         self._log.close()
 

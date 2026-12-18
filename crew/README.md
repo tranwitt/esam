@@ -43,7 +43,19 @@ python -m crew.main ingest reload --with-graph      # ... and rebuild the graph 
 python -m crew.main tasks add review work/inbox/STD-BRK-001.md     # queue work in PostgreSQL
 python -m crew.main tasks list
 python -m crew.main worker [--once | --drain]                     # process the list
+python -m crew.main cockpit [--worker]                            # the web dashboard, on a free port
 ```
+
+**The `esam` shortcut.** `bin/esam` runs the same commands from any folder, always with this repository's
+`.venv` (another project's venv lacks ESAM's packages): `esam review FILE`, `esam approve <run>`,
+`esam cockpit --worker`. Set it up once with `ln -s ~/source/esam/bin/esam ~/.local/bin/esam`.
+
+**What the terminal shows.** While agents work, each step is one line (`▶` a task starts, `·` a tool it uses,
+`!` a failed model call it retries, `✓` the task is done) and CrewAI's panels go to the run's `terminal.log` only
+(see Run logs). `--verbose` on any command (or `ESAM_VERBOSE=1`) shows the panels on the screen as well. CrewAI's
+update notice and "Tracing is disabled" box are never shown. Before a review or an approval, ESAM checks that the
+graph and the search store hold every document of the baseline and, if not, says which and how to fix it: the
+health check after an ingest is blocked until then.
 
 | Step | Status |
 |---|---|
@@ -1137,7 +1149,8 @@ under the task list, with a box to tick for restarting the numbers. A cleared ta
 ## Run logs (same mechanism as the aidev RTOS crew)
 
 Every command that runs agents or changes the stores (`env`, `review`/`inbox`, `approve`, `undo`, `author`, `ask`,
-and the same commands run by the worker) captures everything it prints, CrewAI's agent and tool panels included:
+and the same commands run by the worker) captures everything it prints, CrewAI's agent and tool panels included,
+also when the screen showed only one line per step (`--verbose` shows them there too):
 
 | File (in the run folder) | What |
 |---|---|

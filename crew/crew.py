@@ -97,7 +97,7 @@ class EsamCrew:
     def task(self, name: str, agent: Agent, context: list[Task] | None = None, output_file: str | None = None) -> Task:
         cfg = dict(self.tasks_cfg[name])
         cfg.pop("agent", None)
-        return Task(config=cfg, agent=agent, context=context or [], output_file=output_file)
+        return Task(config=cfg, name=name, agent=agent, context=context or [], output_file=output_file)
 
     def environment_crew(self) -> Crew:
         """Step 0: the Environment Engineer reads the probes and gives a green light or fixes."""
