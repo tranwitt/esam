@@ -53,7 +53,9 @@ python -m crew.main cockpit [--worker]                            # the web dash
 **What the terminal shows.** While agents work, each step is one line (`▶` a task starts, `·` a tool it uses,
 `!` a failed model call it retries, `✓` the task is done) and CrewAI's panels go to the run's `terminal.log` only
 (see Run logs). `--verbose` on any command (or `ESAM_VERBOSE=1`) shows the panels on the screen as well. CrewAI's
-update notice and "Tracing is disabled" box are never shown. Before a review or an approval, ESAM checks that the
+update notice and "Tracing is disabled" box are never shown. When `approve` ends it shows ESAM's two result lines
+(ingestion, health), the findings that block health if any, and the analysis; the agents' report, which says the
+same at length, is in `verification_report.md` and on the screen only with `--verbose` or when a step did not run. Before a review or an approval, ESAM checks that the
 graph and the search store hold every document of the baseline and, if not, says which and how to fix it: the
 health check after an ingest is blocked until then.
 

@@ -69,7 +69,7 @@ from esamkit.environment import apply_telemetry, inspect, load_profile, resolve 
 from esamkit.usage import UsageLedger  # noqa: E402
 
 from crew import analysis_admin, baseline_admin, graph_admin, ingest_admin, ontology_admin, traces_admin  # noqa: E402
-from crew.console import crew_progress  # noqa: E402
+from crew.console import crew_progress, verbose  # noqa: E402
 from crew.terminal_log import logged  # noqa: E402
 
 RUNS = ROOT / "work" / "runs"
@@ -506,9 +506,21 @@ def cmd_approve(args) -> int:
     # The document is in whether or not health passed (health may be blocked by findings older than this ingest).
     analysis = _analyse_after_ingest(wb, folder, state) if state["state"] in INGESTED else ""
     wb.save()
-    print(f"\n{out}\n\n" + "\n".join(lines) + f"\n\nRun {run_id}: {state['state'].replace('_', ' ')}. "
-          f"Report: {folder / 'verification_report.md'}" + (f"\n{analysis}" if analysis else ""))
+    print(approve_screen(state, lines, out, folder, analysis))
     return 0 if state["state"] == "verified" else 1
+
+
+def approve_screen(state: dict, lines: list[str], report: str, folder: Path, analysis: str = "") -> str:
+    """What approve shows when it ends. ESAM's own lines say what happened, with the findings that block the
+    health check; the agents' report says it again at length, so it is shown only when the lines point to it
+    (a step did not run) or with --verbose. It is always in verification_report.md."""
+    blocking = ((state.get("verification") or {}).get("health") or {}).get("blocking") or []
+    report_needed = verbose() or any("see the report" in x for x in lines)
+    return (("\n" + report + "\n" if report_needed else "") + "\n" + "\n".join(lines)
+            + "".join(f"\n  blocking: {b}" for b in blocking[:8])
+            + (f"\n  … and {len(blocking) - 8} more in the report" if len(blocking) > 8 else "")
+            + f"\n\nRun {state['run_id']}: {state['state'].replace('_', ' ')}. Report: {folder / 'verification_report.md'}"
+            + (f"\n{analysis}" if analysis else ""))
 
 
 INGESTED = ("verified", "ingested_health_blocked")
