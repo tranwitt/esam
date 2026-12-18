@@ -500,6 +500,8 @@ def cmd_approve(args) -> int:
         state["state"] = "ingest_refused"
     _undo_a_failed_ingestion(wb, folder, state)
     lines = _verification_lines(state)
+    from esamkit.recommendation import unwrapped
+    out = unwrapped(out)                                 # the model sometimes puts its whole report in ```markdown
     (folder / "verification_report.md").write_text("```\n" + "\n".join(lines) + "\n```\n\n" + out)
     # The document is in whether or not health passed (health may be blocked by findings older than this ingest).
     analysis = _analyse_after_ingest(wb, folder, state) if state["state"] in INGESTED else ""

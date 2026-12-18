@@ -206,10 +206,14 @@ _MODEL_LINE = re.compile(r"^\W*RECOMMENDATION\W*:.*$", re.I | re.M)
 _FENCE = re.compile(r"^\s*```[a-zA-Z]*\s*\n(.*?)\n\s*```\s*$", re.S)
 
 
-def without_model_recommendation(text: str) -> str:
-    """The model's approval request with any recommendation line of its own taken out, and unwrapped when the
-    model put the whole of it in a code block (```markdown ... ```), which would show it as code."""
+def unwrapped(text: str) -> str:
+    """A model's answer without the code block (```markdown ... ```) it sometimes puts the whole of it in,
+    which would show it as code. A block inside the answer is left alone."""
     text = text or ""
-    if m := _FENCE.match(text):
-        text = m[1]
-    return re.sub(r"\n{3,}", "\n\n", _MODEL_LINE.sub("", text)).rstrip()
+    m = _FENCE.match(text)
+    return m[1] if m else text
+
+
+def without_model_recommendation(text: str) -> str:
+    """The model's approval request, unwrapped, with any recommendation line of its own taken out."""
+    return re.sub(r"\n{3,}", "\n\n", _MODEL_LINE.sub("", unwrapped(text))).rstrip()
