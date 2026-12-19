@@ -204,3 +204,32 @@ def test_an_approve_is_logged_in_its_run_folder(refused_run, monkeypatch):
     with pytest.raises(SystemExit):
         main.cmd_approve(approve_args(folder.name, against=True))
     assert (folder / "terminal.log").exists() and "needs a note" in (folder / "error.log").read_text()
+
+
+# ── What approve shows when it ends ─────────────────────────────────────────
+
+REPORT = "## Ingestion\n- chunks stored: expected 6, found 6\n**Ingestion: SUCCEEDED**"
+
+
+def test_approve_shows_esams_lines_not_the_agents_report(tmp_path, monkeypatch):
+    from crew.main import approve_screen
+    monkeypatch.delenv("ESAM_VERBOSE", raising=False)
+    state = {"run_id": "r1", "state": "verified", "verification": {"health": {"blocking": []}}}
+    lines = ["Ingestion:           SUCCEEDED  in (5 of 5 checks)", "Health verification: PASSED     ..."]
+    out = approve_screen(state, lines, REPORT, tmp_path, "Analysis: 0 gap(s) to write.")
+    assert "## Ingestion" not in out and lines[0] in out and "Run r1: verified." in out and out.endswith("to write.")
+    monkeypatch.setenv("ESAM_VERBOSE", "1")
+    assert "## Ingestion" in approve_screen(state, lines, REPORT, tmp_path)
+
+
+def test_approve_shows_the_report_when_a_step_did_not_run_and_the_blocking_findings(tmp_path, monkeypatch):
+    from crew.main import approve_screen
+    monkeypatch.delenv("ESAM_VERBOSE", raising=False)
+    refused = {"run_id": "r1", "state": "ingest_refused"}
+    out = approve_screen(refused, ["Ingestion:           REFUSED    nothing was ingested (see the report)"], REPORT, tmp_path)
+    assert "## Ingestion" in out
+    blocked = {"run_id": "r1", "state": "ingested_health_blocked",
+               "verification": {"health": {"blocking": [f"finding {i}" for i in range(10)]}}}
+    out = approve_screen(blocked, ["Health verification: BLOCKED    ..."], REPORT, tmp_path)
+    assert "  blocking: finding 0" in out and "  blocking: finding 7" in out and "finding 8" not in out
+    assert "… and 2 more in the report" in out and "## Ingestion" not in out
